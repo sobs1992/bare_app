@@ -67,12 +67,19 @@ F5 сворачивает игру, удержание F6 закрывает е�
 
 Пункт меню появляется для каждого файла:
 
-- `/usr/share/bare_app/games/<игра>.ini` — так игру ставит пакет образа;
-- `/games/<игра>/game.ini` — так приходит игра, скопированная с ПК.
+- `/games/<игра>/game.ini` — игра на карте вместе со своим описанием: так SDK ставит
+  все игры с файлами на карте (`games/<игра>/overlay/game.ini` в SDK, его кладёт
+  `scripts/games-image.py`), даже если движок — пакет образа (DOOM 3, RTCW, UT2004);
+- `/usr/share/bare_app/games/<игра>.ini` — игра целиком в образе (пакет Buildroot,
+  например Chocolate Doom с WAD из rootfs).
 
 `<игра>` — имя файла или каталога. От него зависит каталог данных `/data/<игра>`,
 поэтому его лучше не менять после первого запуска. Список каталогов задаёт
-`GAME_NATIVE_DIRS` в Kconfig. Файлы читаются заново при каждом показе главного меню.
+`GAME_NATIVE_DIRS` в Kconfig (`/games /usr/share/bare_app/games`); одно имя берётся из
+первого каталога, где оно есть, так что описание на карте заменяет описание пакета.
+Файлы читаются заново при каждом показе главного меню и когда меняются каталоги игр
+(проверка раз в 2 секунды, пока открыт главный экран). Игра, у которой нет файлов
+из `exe` и `needs`, в меню не показывается.
 
 Короткий пример:
 
@@ -196,28 +203,26 @@ $(eval $(cmake-package))
 `board/common/buildroot/Config.in`. Хеш архива кладут в `mygame.hash`, им Buildroot
 проверяет загрузку.
 
-**2. Описание** `board/common/buildroot/package/mygame/mygame.ini` — рядом с пакетом,
-который его и ставит (строка в `mygame.mk`, как у `rbdoom3-bfg` и `iortcw`):
-
-```make
-define MYGAME_POST_INSTALL_TARGET_INI
-	$(INSTALL) -D -m 0644 $(MYGAME_PKGDIR)/mygame.ini \
-		$(TARGET_DIR)/usr/share/bare_app/games/mygame.ini
-endef
-MYGAME_POST_INSTALL_TARGET_HOOKS += MYGAME_POST_INSTALL_TARGET_INI
-```
-
-Сам файл:
+**2. Описание** — `games/mygame/overlay/game.ini` в SDK: его кладёт на карту вместе с
+данными `scripts/games-image.py` (`overlay = games/mygame/overlay` в секции
+`[mygame]` манифеста `games/games.manifest`), как у DOOM 3, RTCW и UT2004. Пакет в
+образе ставит только движок: пункт меню появляется и пропадает вместе с игрой на
+карте, а исправить описание (кнопки, подсказку, аргументы) можно без нового rootfs.
 
 ```ini
 name = My Game
 exe = /usr/bin/mygame
-; данные не в образе: без них меню скажет, что не найдено
-needs = /games/mygame/data.pak
-args = --data /games/mygame
+; относительные пути — от каталога этого файла (/games/mygame)
+needs = data.pak
+args = --data {dir}
 hint = A  jump    B  fire    Start  menu\nF5  minimise    F6 (hold)  quit
 hint.ru = A  прыжок    B  огонь    Start  меню\nF5  свернуть    F6 (держать)  выйти
 ```
+
+Без `data.pak` игры нет в меню. Если игра вся в образе (данные тоже ставит пакет),
+описание можно положить и в образ: `$(INSTALL) -D -m 0644 ... mygame.ini
+$(TARGET_DIR)/usr/share/bare_app/games/mygame.ini` в `mygame.mk`; описание с тем же
+именем на карте всё равно заменит его.
 
 Если игра понимает контроллер SDL, строка `keys` не нужна. Если игра рисует меньшим
 окном и мелкие пиксели размываются, помогает `filter = nearest` или
@@ -243,17 +248,20 @@ APPS_CONFIG += bare-app.MYGAME=y      # configs/ogu_defconfig
 ```
 
 ```sh
-make rootfs        # пакет, ini, bare_app
+make rootfs        # пакет, bare_app
 make               # или весь образ
+scripts/games-image.py --card /media/$USER/GAMES --games mygame   # данные и game.ini на карту
 ```
 
 Пересобирать образ для проверки не обязательно. Достаточно скопировать на плату
-программу и ini и вернуться в главное меню:
+программу, а на карту — `game.ini`; главное меню само заметит новую игру (каталоги
+игр проверяются раз в 2 секунды):
 
 ```sh
 T=output/ogu/buildroot/target
-tar -C $T -cf - usr/bin/mygame usr/share/bare_app/games/mygame.ini | \
-    ssh root@192.168.7.2 'tar -C / -xf -'
+tar -C $T -cf - usr/bin/mygame | ssh root@192.168.7.2 'tar -C / -xf -'
+tar -C games/mygame/overlay -cf - . | ssh root@192.168.7.2 \
+    'mount -o remount,rw /games && tar -C /games/mygame -xf - && mount -o remount,ro /games'
 ```
 
 ## Пример: игра, скопированная на /games
