@@ -68,7 +68,6 @@ static void battery_create(struct statusbar *s, lv_obj_t *parent)
 {
 	s->battery = lv_obj_create(parent);
 	lv_obj_remove_style_all(s->battery);
-	lv_obj_set_size(s->battery, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
 	lv_obj_set_scrollable(s->battery, false);
 	s->bat_bolt = lv_label_create(s->battery);
 	lv_obj_set_style_text_font(s->bat_bolt, UI_FONT_MID, 0);
@@ -76,6 +75,9 @@ static void battery_create(struct statusbar *s, lv_obj_t *parent)
 	lv_obj_center(s->bat_bolt);
 	s->bat_icon = battery_icon_create(s->battery);
 	lv_obj_center(s->bat_icon);
+	/* as big with the bolt alone as with the level */
+	lv_obj_update_layout(s->bat_icon);
+	lv_obj_set_size(s->battery, lv_obj_get_width(s->bat_icon), lv_obj_get_height(s->bat_icon));
 	lv_obj_set_hidden(s->battery, true);
 }
 
@@ -110,11 +112,11 @@ static void on_tick(lv_timer_t *t)
 	update_clock(lv_timer_get_user_data(t));
 }
 
-static lv_obj_t *icon_new(lv_obj_t *parent, const char *symbol)
+/* An icon in its box (ui_icon_create: all of one size), hidden */
+static lv_obj_t *icon_new(lv_obj_t *parent, const char *symbol, lv_text_align_t align)
 {
-	lv_obj_t *l = lv_label_create(parent);
+	lv_obj_t *l = ui_icon_create(parent, UI_FONT_MID, align);
 
-	lv_obj_set_style_text_font(l, UI_FONT_MID, 0);
 	lv_label_set_text(l, symbol);
 	lv_obj_set_hidden(l, true);
 	return l;
@@ -159,15 +161,10 @@ static void *statusbar_init(lv_obj_t *parent, lv_obj_t **root)
 	lv_obj_set_flex_align(right, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	s->right = right;
 	lv_obj_set_style_pad_column(right, ui_px(GAP_PX), 0);
-	s->devices = icon_new(right, LV_SYMBOL_USB);
-	s->volume = lv_label_create(right);
-	lv_obj_set_style_text_font(s->volume, UI_FONT_MID, 0);
-	lv_label_set_text(s->volume, "");
-	lv_obj_set_hidden(s->volume, true);
-	s->wifi = lv_label_create(right);
-	lv_obj_set_style_text_font(s->wifi, UI_FONT_MID, 0);
-	lv_label_set_text(s->wifi, LV_SYMBOL_WIFI);
-	lv_obj_set_hidden(s->wifi, true);
+	s->devices = icon_new(right, LV_SYMBOL_USB, LV_TEXT_ALIGN_CENTER);
+	/* the speaker stays where it is whatever the level */
+	s->volume = icon_new(right, "", LV_TEXT_ALIGN_LEFT);
+	s->wifi = icon_new(right, LV_SYMBOL_WIFI, LV_TEXT_ALIGN_CENTER);
 	battery_create(s, right);
 	s->shown_minute = -2;
 	update_clock(s);

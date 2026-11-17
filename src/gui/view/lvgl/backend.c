@@ -64,6 +64,43 @@ const char *ui_volume_symbol(int percent)
 	return percent == 0 ? LV_SYMBOL_MUTE : percent < 50 ? LV_SYMBOL_VOLUME_MID : LV_SYMBOL_VOLUME_MAX;
 }
 
+/* The symbols an icon box may show: it is as wide as the widest of them */
+static const char *const icon_symbols[] = {
+	LV_SYMBOL_USB, LV_SYMBOL_WIFI, LV_SYMBOL_MUTE, LV_SYMBOL_VOLUME_MID, LV_SYMBOL_VOLUME_MAX,
+	LV_SYMBOL_CHARGE,
+};
+
+/* The code point of a symbol (one UTF-8 character, U+F000..: three bytes) */
+static uint32_t symbol_code(const char *s)
+{
+	const unsigned char *u = (const unsigned char *)s;
+
+	if ((u[0] & 0xf0) == 0xe0)
+		return (uint32_t)(u[0] & 0x0f) << 12 | (uint32_t)(u[1] & 0x3f) << 6 | (u[2] & 0x3f);
+	return u[0];
+}
+
+int32_t ui_icon_w(const lv_font_t *font)
+{
+	int32_t w = 0;
+
+	for (size_t i = 0; i < sizeof(icon_symbols) / sizeof(icon_symbols[0]); i++)
+		w = LV_MAX(w, (int32_t)lv_font_get_glyph_width(font, symbol_code(icon_symbols[i]), 0));
+	return w;
+}
+
+lv_obj_t *ui_icon_create(lv_obj_t *parent, const lv_font_t *font, lv_text_align_t align)
+{
+	lv_obj_t *l = lv_label_create(parent);
+
+	lv_obj_set_style_text_font(l, font, 0);
+	lv_obj_set_style_text_align(l, align, 0);
+	lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_CLIP);
+	lv_obj_set_size(l, ui_icon_w(font), lv_font_get_line_height(font));
+	lv_label_set_text(l, "");
+	return l;
+}
+
 void ui_volume_osd(int percent)
 {
 	if (!osd.box) {
@@ -78,8 +115,8 @@ void ui_volume_osd(int percent)
 		lv_obj_set_flex_flow(osd.box, LV_FLEX_FLOW_ROW);
 		lv_obj_set_flex_align(osd.box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
 				      LV_FLEX_ALIGN_CENTER);
-		osd.icon = lv_label_create(osd.box);
-		lv_obj_set_style_text_font(osd.icon, UI_FONT_MID, 0);
+		/* the speaker stays where it is whatever the level */
+		osd.icon = ui_icon_create(osd.box, UI_FONT_MID, LV_TEXT_ALIGN_LEFT);
 		osd.bar = lv_bar_create(osd.box);
 		lv_obj_set_size(osd.bar, ui_px(180), ui_px(10));
 		osd.value = lv_label_create(osd.box);
