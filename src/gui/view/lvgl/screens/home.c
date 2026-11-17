@@ -19,8 +19,12 @@
  *
  * A minimised game has a pause mark; picking another entry that needs
  * the video layer (another game) or the games partition (the USB disk)
- * first asks whether to close it. A game whose files are missing is
- * dimmed: its screen says what is missing.
+ * first asks whether to close it. A game whose files are missing is not
+ * shown (the running one stays; game_available()): the menu is what the
+ * games card has. While home or the library is shown, the directories the
+ * games come from are looked at every WATCH_MS (game_list_stamp()); when
+ * they change (a card put in or taken out, a game copied on) the screen is
+ * built again with the games found now.
  */
 #include <limits.h>
 #include <stdio.h>
@@ -33,6 +37,7 @@
 
 #define DIALOG_W 20		/* cells */
 #define MENU_MAX 64
+#define WATCH_MS 2000		/* how often the games' directories are looked at */
 
 #define TILE_CELLS 7
 #define HOME_GAMES 10		/* the games on home, then "All games" */
@@ -143,9 +148,15 @@ static void build_menu(void)
 		/* not while one of it runs: its entry number must stay */
 		int n = game_entries(*g, running.def != *g);
 
-		for (int e = 0; e < n && n_menu < MENU_MAX - N_ENTRIES; e++)
+		for (int e = 0; e < n && n_menu < MENU_MAX - N_ENTRIES; e++) {
+			struct game_ref r = { *g, e };
+
+			/* only the games whose files are there, and the running one */
+			if (!game_available(r) && !game_ref_eq(r, running))
+				continue;
 			menu[n_menu++] = (struct entry){ LV_SYMBOL_PLAY, 0, ACT_OPEN_SCREEN, SCREEN_GAME,
-							 VIDEO_GAME, false, { *g, e } };
+							 VIDEO_GAME, false, r };
+		}
 	}
 #else
 	(void)running;
@@ -298,6 +309,8 @@ struct home {
 	const struct entry *tile_entry[MENU_MAX + 1], *button_entry[N_ENTRIES + 1];
 	int n_tiles, n_buttons, last_tile, last_button;
 	lv_group_t *group;
+	lv_timer_t *watch;	/* the games' directories (WATCH_MS) */
+	uint32_t stamp;		/* game_list_stamp() the menu was built at */
 	int32_t tile;		/* side */
 	bool library;		/* the library: the tiles in a grid, no round buttons */
 	int cols;		/* the library's tiles a row */
@@ -530,6 +543,8 @@ static void on_screen_delete(lv_event_t *e)
 {
 	struct home *h = lv_event_get_user_data(e);
 
+	if (h->watch)
+		lv_timer_delete(h->watch);
 	if (port_input_2d() == h->group)
 		port_input_set_2d(NULL);
 	if (home == h)
@@ -537,6 +552,25 @@ static void on_screen_delete(lv_event_t *e)
 	if (library_scr == h->scr)
 		library_scr = NULL;
 	free(h);
+}
+
+/* The games' directories changed: the screen again, with what is there now
+ * (after this timer's call: the screen and the timer go) */
+static void rebuild(void *unused)
+{
+	(void)unused;
+	if (home)	/* still home or the library on screen */
+		screens_rebuild();
+}
+
+static void on_watch(lv_timer_t *t)
+{
+	struct home *h = lv_timer_get_user_data(t);
+
+	if (game_list_stamp() == h->stamp)
+		return;
+	lv_timer_pause(t);
+	lv_async_call(rebuild, NULL);
 }
 
 /* The tiles of the row (home) or of the grid (the library) */
@@ -588,10 +622,14 @@ static void *screen_init(lv_obj_t **root, bool library)
 	int shown = 0;
 	size_t i;
 
-	build_menu();
 	home = calloc(1, sizeof(*home));
 	if (!home)
 		return NULL;
+#ifdef CONFIG_GAMES
+	/* before the scan: a change while it reads shows up at the next look */
+	home->stamp = game_list_stamp();
+#endif
+	build_menu();
 	home->group = lv_group_get_default();
 	home->library = library;
 	if (!library) {
@@ -609,6 +647,9 @@ static void *screen_init(lv_obj_t **root, bool library)
 	home->scr = scr;
 	screen_console_style(scr);
 	lv_obj_add_event_cb(scr, on_screen_delete, LV_EVENT_DELETE, home);
+#ifdef CONFIG_GAMES
+	home->watch = lv_timer_create(on_watch, WATCH_MS, home);
+#endif
 	console_header(scr, NULL, "");	/* the time, volume, Wi-Fi, battery */
 
 	home->title = lv_label_create(scr);

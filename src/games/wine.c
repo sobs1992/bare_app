@@ -114,10 +114,15 @@ static int by_name(const void *a, const void *b)
 	return strcasecmp(((const struct wine_game *)a)->name, ((const struct wine_game *)b)->name);
 }
 
+static const char *wine_games(void)
+{
+	return game_setting("BARE_APP_WINE_GAMES", CONFIG_GAME_WINE_GAMES);
+}
+
 /* Looks for the games again, in the order of their names */
 static int wine_scan(void)
 {
-	const char *root = game_setting("BARE_APP_WINE_GAMES", CONFIG_GAME_WINE_GAMES);
+	const char *root = wine_games();
 	struct dirent *e;
 	DIR *d = opendir(root);
 
@@ -307,7 +312,7 @@ static const char *wine_missing(int i)
 	const struct wine_game *g;
 
 	if (i < 0 || i >= count)
-		return game_setting("BARE_APP_WINE_GAMES", CONFIG_GAME_WINE_GAMES);
+		return wine_games();
 	g = &found[i];
 	if (game_proc_sibling(HOST, path, sizeof(path)) < 0 || access(path, X_OK) < 0)
 		return path;
@@ -369,6 +374,7 @@ const struct game_def game_wine = {
 	.entries = wine_entries,
 	.info = wine_info,
 	.missing = wine_missing,
+	.watch = wine_games,
 	.start = wine_start,
 	.label = wine_label,
 };

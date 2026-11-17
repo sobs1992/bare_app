@@ -15,6 +15,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "core/input.h"
 #include "game_proc.h"
@@ -71,6 +72,13 @@ struct game_def {
 	void (*info)(int entry, struct game_info *gi);
 	/* The first thing the entry needs that is missing (a path), NULL if none */
 	const char *(*missing)(int entry);
+	/*
+	 * Optional: the directories its entries and their files are found in,
+	 * separated by spaces ("/games/heroes3"; for games found at run time
+	 * the directories looked through). A change there (a games card put in
+	 * or taken out, a game copied on) may change the menu: game_list_stamp().
+	 */
+	const char *(*watch)(void);
 	/* NULL with errno set (ENOENT: see missing()) */
 	struct game_proc *(*start)(int entry, const struct game_env *env);
 	/* Optional, by platform: another hint, another minimise button (F5) */
@@ -136,3 +144,9 @@ bool game_gyro(struct game_ref g, float *counts);
 bool game_find(const char *what, struct game_ref *out);
 /* Why it cannot start into buf; false if nothing is missing */
 bool game_missing_text(struct game_ref g, char *buf, size_t size);
+/* Nothing it needs is missing: its files are there (the menu shows only these) */
+bool game_available(struct game_ref g);
+/* A number that changes when the directories of game_def.watch() change:
+ * mounted or not, another file system, other names in them. Cheap enough
+ * to be read every few seconds (a stat and a readdir each) */
+uint32_t game_list_stamp(void);

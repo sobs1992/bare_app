@@ -102,6 +102,12 @@ static void on_ctx(void *self, const struct gui_ctx *c, uint32_t changed)
 		show(id, true);		/* every text comes back in the new language */
 }
 
+void screens_rebuild(void)
+{
+	if (sm.shown >= 0)
+		show(sm.shown, false);
+}
+
 int screens_init(void)
 {
 	sm.shown = -1;

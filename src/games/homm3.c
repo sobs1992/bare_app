@@ -149,6 +149,7 @@ const struct game_def game_homm3 = {
 	.trigger_volume = true,
 	.info = homm3_info,
 	.missing = homm3_missing,
+	.watch = homm3_game,
 	.start = homm3_start,
 	.hint_for = homm3_hint,
 	.minimize_for = homm3_minimize,

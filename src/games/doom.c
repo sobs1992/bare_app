@@ -45,6 +45,12 @@ static const char *doom_missing(int entry)
 	return access(doom_wad(), R_OK) == 0 ? NULL : doom_wad();
 }
 
+/* Where the IWADs are looked for (the rootfs' shareware one does not come and go) */
+static const char *doom_watch(void)
+{
+	return CONFIG_GAME_DOOM_GAME;
+}
+
 static struct game_proc *doom_start(int entry, const struct game_env *ge)
 {
 	const char *pcm = ge->pcm;
@@ -112,6 +118,7 @@ const struct game_def game_doom = {
 	.gyro_counts = 65536.0f / 8 / 360,
 	.info = doom_info,
 	.missing = doom_missing,
+	.watch = doom_watch,
 	.start = doom_start,
 	.label = doom_label,
 };

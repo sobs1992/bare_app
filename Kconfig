@@ -396,18 +396,21 @@ config GAME_NATIVE
 	  joystick drivers "bareapp", which draw the game's window into the
 	  video layer (fitted to it; OpenGL ES by the GPU) and make the
 	  gamepad a game controller and the keys the ini names.
-	  docs/game.ini describes the file. A package installs
-	  /usr/share/bare_app/games/<game>.ini; a game copied from a PC
-	  brings <games>/<game>/game.ini.
+	  docs/game.ini describes the file. A game on the games card
+	  brings <games>/<game>/game.ini (the SDK's games.manifest puts it
+	  there, so the menu follows the card without a new rootfs); a
+	  package whose game is all in the image may install
+	  /usr/share/bare_app/games/<game>.ini.
 
 if GAME_NATIVE
 
 config GAME_NATIVE_DIRS
 	string "Where the descriptions are"
-	default "/usr/share/bare_app/games /games"
+	default "/games /usr/share/bare_app/games"
 	help
-	  Directories separated by spaces. BARE_APP_NATIVE_DIRS overrides
-	  them at run time.
+	  Directories separated by spaces. A game (by its name) is taken
+	  from the first one that has it: the card's game.ini before a
+	  package's. BARE_APP_NATIVE_DIRS overrides them at run time.
 
 config GAME_NATIVE_DATA
 	string "Data directory"

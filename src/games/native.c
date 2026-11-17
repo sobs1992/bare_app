@@ -1,7 +1,8 @@
 /*
  * Games described by a game.ini (GAME_NATIVE): <dir>/<game>.ini and
  * <dir>/<game>/game.ini of every directory of GAME_NATIVE_DIRS are entries
- * of the main menu. Each is a program of its own that bare_app starts with
+ * of the main menu, one per name (<game>): the first directory's wins, so a
+ * game.ini on the games card (/games, first) stands in for a package's. Each is a program of its own that bare_app starts with
  * its link (game_ipc.h) and a data directory of its own. SDL games need
  * no change: the SDK's SDL2 (APPS_CONFIG bare-app.SDL=y) has the
  * "bareapp" video and joystick drivers, which draw into bare_app's video
@@ -118,6 +119,9 @@ static void add(const char *path, const char *dir, const char *id)
 
 	if (count == MAX_GAMES)
 		return;
+	for (int i = 0; i < count; i++)
+		if (!strcmp(found[i].id, id))
+			return;	/* an earlier directory has it */
 	g = &found[count];
 	memset(g, 0, sizeof(*g));
 	COPY(g->id, id);
@@ -184,6 +188,11 @@ static int by_name(const void *a, const void *b)
 	return strcasecmp(((const struct native_game *)a)->name, ((const struct native_game *)b)->name);
 }
 
+static const char *native_dirs(void)
+{
+	return game_setting("BARE_APP_NATIVE_DIRS", CONFIG_GAME_NATIVE_DIRS);
+}
+
 static int native_scan(void)
 {
 	char dirs[PATH_MAX], *dir, *save = NULL;
@@ -194,7 +203,7 @@ static int native_scan(void)
 			return 0;
 	}
 	count = 0;
-	snprintf(dirs, sizeof(dirs), "%s", game_setting("BARE_APP_NATIVE_DIRS", CONFIG_GAME_NATIVE_DIRS));
+	snprintf(dirs, sizeof(dirs), "%s", native_dirs());
 	for (dir = strtok_r(dirs, " :", &save); dir; dir = strtok_r(NULL, " :", &save))
 		scan_dir(dir);
 	qsort(found, count, sizeof(found[0]), by_name);
@@ -246,7 +255,7 @@ static const char *native_missing(int i)
 	const struct native_game *g;
 
 	if (i < 0 || i >= count)
-		return game_setting("BARE_APP_NATIVE_DIRS", CONFIG_GAME_NATIVE_DIRS);
+		return native_dirs();
 	g = &found[i];
 	resolve(g, g->exe, path, sizeof(path));
 	if (access(path, X_OK) < 0)
@@ -398,6 +407,7 @@ const struct game_def game_native = {
 	.entries = native_entries,
 	.info = native_info,
 	.missing = native_missing,
+	.watch = native_dirs,
 	.start = native_start,
 	.label = native_label,
 };

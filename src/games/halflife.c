@@ -255,5 +255,6 @@ const struct game_def game_halflife = {
 	.gyro_counts = 1 / (0.022f * 3),
 	.info = halflife_info,
 	.missing = halflife_missing,
+	.watch = halflife_game,
 	.start = halflife_start,
 };

@@ -6,6 +6,8 @@
 #include <strings.h>
 #include <stdio.h>
 #include <unistd.h>
+#include <dirent.h>
+#include <sys/stat.h>
 
 extern const struct game_def game_homm3, game_halflife, game_doom, game_native, game_wine;
 
@@ -189,4 +191,57 @@ bool game_missing_text(struct game_ref g, char *buf, size_t size)
 		return false;
 	snprintf(buf, size, tr(g.def->missing_fmt ? g.def->missing_fmt : S_GAME_MISSING_FMT), missing);
 	return true;
+}
+
+bool game_available(struct game_ref g)
+{
+	return g.def && !g.def->missing(g.entry);
+}
+
+static uint32_t fnv(uint32_t h, const void *data, size_t n)
+{
+	const uint8_t *p = data;
+
+	while (n--)
+		h = (h ^ *p++) * 16777619u;
+	return h;
+}
+
+/* One directory into h: what it is (or that it is not there) and its names.
+ * The names too: the root of an exFAT card has no times of its own */
+static uint32_t stamp_dir(uint32_t h, const char *dir)
+{
+	struct stat st;
+	DIR *d;
+	struct dirent *e;
+
+	h = fnv(h, dir, strlen(dir) + 1);
+	if (stat(dir, &st) < 0 || !S_ISDIR(st.st_mode))
+		return fnv(h, "-", 1);
+	h = fnv(h, &st.st_dev, sizeof(st.st_dev));
+	h = fnv(h, &st.st_ino, sizeof(st.st_ino));
+	h = fnv(h, &st.st_mtim, sizeof(st.st_mtim));
+	d = opendir(dir);
+	/* in the order the file system gives them: the same while nothing changes */
+	while (d && (e = readdir(d)))
+		h = fnv(h, e->d_name, strlen(e->d_name) + 1);
+	if (d)
+		closedir(d);
+	return h;
+}
+
+uint32_t game_list_stamp(void)
+{
+	uint32_t h = 2166136261u;
+
+	for (const struct game_def *const *g = games; *g; g++) {
+		char dirs[1024], *dir, *save = NULL;
+
+		if (!(*g)->watch)
+			continue;
+		snprintf(dirs, sizeof(dirs), "%s", (*g)->watch());
+		for (dir = strtok_r(dirs, " :", &save); dir; dir = strtok_r(NULL, " :", &save))
+			h = stamp_dir(h, dir);
+	}
+	return h;
 }

@@ -67,6 +67,8 @@ void port_input_take_back(void);
 /* screens.c: shows the screen named by CTX_NAV */
 int screens_init(void);
 void screens_deinit(void);
+/* The screen shown built again (what it shows changed under it) */
+void screens_rebuild(void);
 
 /* backend.c */
 void ui_toast(const char *text);
