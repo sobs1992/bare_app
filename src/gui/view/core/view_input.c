@@ -28,6 +28,7 @@ void view_input_grab(view_grab_cb cb, void *ud)
 	vcore.grab = cb;
 	vcore.grab_ud = ud;
 	vcore.grab_all = false;
+	vcore.grab_keys = false;
 }
 
 void view_input_grab_all(view_grab_cb cb, void *ud)
@@ -42,7 +43,14 @@ void view_input_release(void *ud)
 		vcore.grab = NULL;
 		vcore.grab_ud = NULL;
 		vcore.grab_all = false;
+		vcore.grab_keys = false;
 	}
+}
+
+void view_input_keys(void *ud, bool on)
+{
+	if (vcore.grab_ud == ud)
+		vcore.grab_keys = on;
 }
 
 static int button_to_key(enum gp_button b)
@@ -254,6 +262,11 @@ void view_on_gamepad(const struct gp_event *ev, void *ud)
 		 * the screen is off, releases always */
 		if ((vcore.screen_off || vcore.asleep) && (ev->type == GP_EV_MOUSE_MOVE || ev->pressed))
 			return;
+		/* ...or the screen typing into a text (view_input_keys()) */
+		if (ev->type == GP_EV_KEY && vcore.grab && vcore.grab_keys && !view_game_in_front()) {
+			vcore.grab(ev, vcore.grab_ud);
+			return;
+		}
 		view_video_input(ev);
 		return;
 	}

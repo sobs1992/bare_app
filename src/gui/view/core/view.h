@@ -65,6 +65,11 @@ typedef void (*view_grab_cb)(const struct gp_event *ev, void *ud);
 void view_input_grab(view_grab_cb cb, void *ud);
 void view_input_grab_all(view_grab_cb cb, void *ud);
 void view_input_release(void *ud);
+/* A keyboard's keys to the owner of the grab as they are (GP_EV_KEY, Linux
+ * KEY_* codes: typing into a text) instead of the gamepad buttons they make
+ * otherwise (arrows, Enter A, Esc B), while on and the grab is ud's. Off
+ * by itself when the grab is released. */
+void view_input_keys(void *ud, bool on);
 
 const char *ui_key_name(enum ui_key key);
 

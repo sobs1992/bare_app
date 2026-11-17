@@ -44,6 +44,7 @@ struct view_state {
 	view_grab_cb grab;
 	void *grab_ud;
 	bool grab_all;		/* the quit combo and F5 go to the grab too */
+	bool grab_keys;		/* a keyboard's keys go to the grab as they are */
 	bool quit_sent;
 	struct ml_timer *quit_hold;	/* the quit combo is held: quits when it fires */
 	bool quit_game;			/* ...ends the game in front instead */

@@ -1,0 +1,99 @@
+/*
+ * Files: what the file manager does to the file systems (no toolkit).
+ *
+ * Reading is quick and done where it is needed (the view lists a
+ * directory, opens a text). Everything that changes a file system is a
+ * job (struct files_job: copy, move, delete, a new directory or file, a new
+ * name, a text saved): the view posts it as ACT_FILES, control's ctl_files
+ * runs it in a thread of its own with files_run() and puts its progress
+ * into the context (CTX_FILES).
+ */
+#pragma once
+
+#include <limits.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <sys/types.h>
+#include <time.h>
+
+#define FILES_NAME_MAX 256
+
+struct file_entry {
+	char name[FILES_NAME_MAX];
+	bool dir;		/* a directory, or a link to one */
+	bool link;		/* a symbolic link */
+	uint64_t size;
+	time_t mtime;
+	mode_t mode;
+};
+
+/* The entries of dir but . and .., the directories first, then by name
+ * without case. The number of them, or -errno; *out is malloc()ed (free()) */
+int files_list(const char *dir, struct file_entry **out);
+
+/* dir/name into buf; false if it does not fit */
+bool files_join(char *buf, size_t size, const char *dir, const char *name);
+/* The directory path is in ("/a/b" -> "/a", "/a" -> "/"), into buf */
+void files_parent(char *buf, size_t size, const char *path);
+/* The last part of path ("/a/b" -> "b") */
+const char *files_base(const char *path);
+/* Whether path is dir or inside it (copying a directory into itself) */
+bool files_inside(const char *path, const char *dir);
+
+/* A text file whole, for the editor: 0, -EFBIG longer than max, -EILSEQ not
+ * text (a NUL byte), -errno; *text malloc()ed, NUL-terminated */
+int files_read_text(const char *path, size_t max, char **text, size_t *len);
+
+enum files_op {
+	FILES_COPY,	/* src[] into dir */
+	FILES_MOVE,	/* src[] into dir (renamed; copied and deleted across file systems) */
+	FILES_DELETE,	/* src[], directories with all in them */
+	FILES_MKDIR,	/* dir/name */
+	FILES_MKFILE,	/* dir/name, empty */
+	FILES_RENAME,	/* src[0] to name, in its directory */
+	FILES_SAVE,	/* text into the file dir (written beside it, then renamed over it) */
+};
+
+/* A job: one malloc() block (the sources and the text inside it) */
+struct files_job {
+	size_t size;		/* of the block */
+	enum files_op op;
+	bool overwrite;		/* COPY, MOVE: replace what is there of the same name */
+	char dir[PATH_MAX];
+	char name[FILES_NAME_MAX];
+	char *text;		/* SAVE: inside the block */
+	size_t len;
+	int n;			/* sources */
+	char src[][PATH_MAX];
+};
+
+/* A job with room for n sources and a text of len bytes (copied, NUL ended) */
+struct files_job *files_job_new(enum files_op op, int n, const char *text, size_t len);
+/* A copy of it (one block) */
+struct files_job *files_job_dup(const struct files_job *j);
+
+enum files_state {
+	FILES_IDLE,
+	FILES_RUNNING,
+	FILES_DONE,
+	FILES_FAILED,		/* err says why, failed what */
+	FILES_CANCELLED,
+};
+
+struct files_progress {
+	enum files_state state;
+	enum files_op op;
+	uint64_t bytes_done, bytes_total;
+	int files_done, files_total;
+	int err;		/* errno of the failure */
+	char current[64];	/* the name worked on, cut */
+	char failed[64];	/* ...the one that failed */
+};
+
+typedef void (*files_progress_cb)(const struct files_progress *p, void *ud);
+
+/* Runs the job (any thread): cb with the progress at most every
+ * FILES_PROGRESS_MS and once at the end; stops when *cancel turns true */
+#define FILES_PROGRESS_MS 100
+void files_run(const struct files_job *j, files_progress_cb cb, void *ud, const volatile bool *cancel);

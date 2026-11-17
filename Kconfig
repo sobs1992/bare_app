@@ -219,6 +219,15 @@ config SCREEN_USB_DISK
 	  the platform's usb_disk command (the SDK's /usr/sbin/usb-disk);
 	  without it the screen says it is not available.
 
+config SCREEN_FILES
+	bool "File manager (two panels, a text editor)"
+	default y
+	help
+	  A round button of home: two panels of directories as in Midnight
+	  Commander, copy, move, delete, rename, new folders and files, a
+	  text editor with an on-screen keyboard (and a USB keyboard). The
+	  jobs run in control (ctl_files), in a thread of their own.
+
 config SCREEN_LAYERS
 	bool "Layers screen (UI over the video layer)"
 	default y

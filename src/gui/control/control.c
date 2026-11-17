@@ -1,6 +1,7 @@
 #include "control.h"
 
 #include <poll.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "core/log.h"
@@ -17,6 +18,9 @@ static const struct control_ops *const modules[] = {
 #endif
 #ifdef CONFIG_SYSMON
 	&ctl_sysmon,
+#endif
+#ifdef CONFIG_SCREEN_FILES
+	&ctl_files,
 #endif
 };
 
@@ -36,6 +40,7 @@ static void on_actions(int fd, short revents, void *ud)
 		for (i = 0; i < ARRAY_SIZE(modules); i++)
 			if (modules[i]->on_action)
 				modules[i]->on_action(&a);
+		free(a.data);	/* modules keep copies of what they need */
 	}
 	memset(&a, 0, sizeof(a));	/* may hold a Wi-Fi key */
 }

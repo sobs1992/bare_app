@@ -15,6 +15,7 @@
 #include <stdint.h>
 
 #include "core/remap.h"
+#include "services/files.h"
 #include "services/sysmon.h"
 
 enum screen_id {
@@ -29,6 +30,7 @@ enum screen_id {
 	SCREEN_CONTROLS,	/* the controls of the game of view_game_selected() */
 	SCREEN_MOTION,		/* the motion sensor: its state, calibration */
 	SCREEN_LIBRARY,		/* every game, a grid of covers (home shows HOME_GAMES) */
+	SCREEN_FILES,		/* the file manager: two panels, a text editor */
 	SCREEN_COUNT
 };
 
@@ -43,6 +45,7 @@ enum ctx_section {
 	CTX_USB_DISK	= 1u << 7,
 	CTX_SYSMON	= 1u << 8,
 	CTX_INPUT	= 1u << 9,
+	CTX_FILES	= 1u << 10,
 	CTX_ALL		= 0xffffffffu,
 };
 
@@ -153,6 +156,11 @@ struct gui_ctx {
 	struct {
 		uint32_t devices;	/* INPUT_DEV_* plugged in (core/input.h) */
 	} input;
+	struct {
+		bool available;		/* in this build */
+		unsigned job;		/* jobs taken (ACT_FILES): the one progress is of */
+		struct files_progress progress;
+	} files;
 };
 
 int ctx_init(void);

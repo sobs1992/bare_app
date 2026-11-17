@@ -2,6 +2,7 @@
 
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "core/msgq.h"
@@ -53,6 +54,14 @@ void gui_action_post_secret(enum gui_action_type type, const char *str, const ch
 	memset(&a, 0, sizeof(a));	/* the queue keeps its own copy */
 }
 
+void gui_action_post_data(enum gui_action_type type, int arg, void *data)
+{
+	struct gui_action a = { .type = type, .arg = arg, .data = data };
+
+	if (!msgq_post(q, &a))
+		free(data);
+}
+
 bool action_pop(struct gui_action *a)
 {
 	return msgq_pop(q, a);
@@ -82,6 +91,8 @@ const char *action_name(enum gui_action_type type)
 	case ACT_SET_HIBERNATE:  return "set-hibernate";
 	case ACT_SET_CLOCK:      return "set-clock";
 	case ACT_INPUT_DEVICES:  return "input-devices";
+	case ACT_FILES:          return "files";
+	case ACT_FILES_CANCEL:   return "files-cancel";
 	case ACT_OPEN_SCREEN:    return "open-screen";
 	case ACT_SET_BRIGHTNESS: return "set-brightness";
 	case ACT_SET_LANG:       return "set-lang";

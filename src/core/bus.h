@@ -6,6 +6,7 @@
 #pragma once
 
 #include "hal/hal.h"
+#include "services/files.h"
 
 struct mainloop;
 
@@ -15,6 +16,7 @@ enum ev_type {
 	EV_WIFI_STATUS,		/* u.wifi */
 	EV_WIFI_SCAN,		/* new results for wifi_networks() */
 	EV_WIFI_WRONG_KEY,	/* a network refused the key */
+	EV_FILES,		/* u.files: how the file manager's job goes (ctl_files) */
 	EV_COUNT
 };
 
@@ -28,6 +30,7 @@ struct ev {
 			bool enabled;		/* wifi_set_enabled() */
 			struct hal_wifi_status st;	/* link HAL_WIFI_DOWN when off */
 		} wifi;
+		struct files_progress files;
 	} u;
 };
 

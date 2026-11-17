@@ -36,6 +36,8 @@ enum gui_action_type {
 	ACT_SET_HIBERNATE,	/* arg = 1 sleep by hibernating (platform hibernate), 0 not */
 	ACT_SET_CLOCK,		/* str = "YYYY-MM-DD hh:mm": the date and time to set */
 	ACT_INPUT_DEVICES,	/* arg = INPUT_DEV_* plugged in now (the view's drivers saw it) */
+	ACT_FILES,		/* data = struct files_job (services/files.h): run it */
+	ACT_FILES_CANCEL,	/* stop the files job that runs */
 };
 
 /* ACT_SET_CONTROL: button of the device, enum gp_button it is for the game (GP_NONE: none) */
@@ -57,6 +59,9 @@ struct gui_action {
 	int arg;
 	char str[33];		/* a language code, a network name */
 	char secret[64];	/* a Wi-Fi key: never logged */
+	/* What does not fit above, one malloc() block: control frees it after
+	 * every module has seen the action (a module keeps a copy) */
+	void *data;
 };
 
 int action_init(void);
@@ -66,6 +71,8 @@ void gui_action_post(enum gui_action_type type, int arg);	/* any thread */
 void gui_action_post_str(enum gui_action_type type, const char *str);
 void gui_action_post_str_arg(enum gui_action_type type, const char *str, int arg);
 void gui_action_post_secret(enum gui_action_type type, const char *str, const char *secret);
+/* data: malloc()ed, control's from now on (freed also if the queue is full) */
+void gui_action_post_data(enum gui_action_type type, int arg, void *data);
 bool action_pop(struct gui_action *a);
 int action_fd(void);
 void action_ack(void);

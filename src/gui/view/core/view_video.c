@@ -196,10 +196,12 @@ bool view_game_in_front(void)
 /* core/input: keys or the mouse go to the game as they are */
 bool view_hid_game_in_front(bool mouse)
 {
+	/* a screen typing into a text takes the keys as they are too */
+	if (!mouse && vcore.grab && vcore.grab_keys && !view_game_in_front())
+		return true;
 #ifdef HAVE_GAMES
 	return view_game_in_front() && game_proc_hid(vcore.video_game, mouse);
 #else
-	(void)mouse;
 	return false;
 #endif
 }

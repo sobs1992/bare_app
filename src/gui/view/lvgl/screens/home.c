@@ -67,6 +67,9 @@ static const struct entry entries[] = {
 #ifdef CONFIG_SCREEN_USB_DISK
 	{ LV_SYMBOL_USB, S_USB_DISK, ACT_OPEN_SCREEN, SCREEN_USB_DISK, VIDEO_NONE, true, { 0 } },
 #endif
+#ifdef CONFIG_SCREEN_FILES
+	{ LV_SYMBOL_DIRECTORY, S_FILES, ACT_OPEN_SCREEN, SCREEN_FILES, VIDEO_NONE, false, { 0 } },
+#endif
 #ifdef CONFIG_SCREEN_SETTINGS
 	{ LV_SYMBOL_SETTINGS, S_SETTINGS, ACT_OPEN_SCREEN, SCREEN_SETTINGS, VIDEO_NONE, false, { 0 } },
 #endif
@@ -554,6 +557,7 @@ static void on_screen_delete(lv_event_t *e)
 	free(h);
 }
 
+#ifdef CONFIG_GAMES
 /* The games' directories changed: the screen again, with what is there now
  * (after this timer's call: the screen and the timer go) */
 static void rebuild(void *unused)
@@ -572,6 +576,7 @@ static void on_watch(lv_timer_t *t)
 	lv_timer_pause(t);
 	lv_async_call(rebuild, NULL);
 }
+#endif
 
 /* The tiles of the row (home) or of the grid (the library) */
 static lv_obj_t *tiles_area(lv_obj_t *scr, int32_t w, int32_t frame)
