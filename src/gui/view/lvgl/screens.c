@@ -35,6 +35,9 @@ static const struct widget_ops *const screen_ops[SCREEN_COUNT] = {
 #ifdef CONFIG_SCREEN_FILES
 	[SCREEN_FILES] = &files_screen,
 #endif
+#ifdef CONFIG_SCREEN_TASKS
+	[SCREEN_TASKS] = &tasks_screen,
+#endif
 #ifdef CONFIG_SCREEN_WIFI
 	[SCREEN_WIFI] = &wifi_screen,
 	[SCREEN_WIFI_KEY] = &wifi_key_screen,

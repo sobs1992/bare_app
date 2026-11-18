@@ -17,6 +17,7 @@
 #include "core/remap.h"
 #include "services/files.h"
 #include "services/sysmon.h"
+#include "services/tasks.h"
 
 enum screen_id {
 	SCREEN_HOME,
@@ -31,6 +32,7 @@ enum screen_id {
 	SCREEN_MOTION,		/* the motion sensor: its state, calibration */
 	SCREEN_LIBRARY,		/* every game, a grid of covers (home shows HOME_GAMES) */
 	SCREEN_FILES,		/* the file manager: two panels, a text editor */
+	SCREEN_TASKS,		/* the task manager: threads, processes, loads */
 	SCREEN_COUNT
 };
 
@@ -46,6 +48,7 @@ enum ctx_section {
 	CTX_SYSMON	= 1u << 8,
 	CTX_INPUT	= 1u << 9,
 	CTX_FILES	= 1u << 10,
+	CTX_TASKS	= 1u << 11,
 	CTX_ALL		= 0xffffffffu,
 };
 
@@ -161,6 +164,12 @@ struct gui_ctx {
 		unsigned job;		/* jobs taken (ACT_FILES): the one progress is of */
 		struct files_progress progress;
 	} files;
+	struct {
+		bool available;		/* in this build */
+		unsigned seq;		/* samples since the screen opened; 0: none yet */
+		struct sysmon_info sys;	/* the cores, clocks, memory, temperatures */
+		struct tasks_info tasks;	/* the threads and processes */
+	} tasks;
 };
 
 int ctx_init(void);

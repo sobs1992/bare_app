@@ -368,6 +368,20 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_EDITOR_SAVE_ASK] = { "Save the changes?" RU("Сохранить изменения?") },
 	[S_EDITOR_DISCARD]  = { "Discard" RU("Не сохранять") },
 	[S_DOOM_MOVE]       = { "walk, turn" RU("ходьба, поворот") },
+	[S_TASKS]           = { "Task manager" RU("Диспетчер задач") },
+	[S_TASKS_THREADS]   = { "Threads" RU("Потоки") },
+	[S_TASKS_PROCS]     = { "Processes" RU("Процессы") },
+	[S_TASKS_READING]   = { "Reading…" RU("Чтение…") },
+	[S_TASKS_SCROLL]    = { "Scroll" RU("Листать") },
+	[S_TASKS_TOTALS_FMT] = { "%d processes, %d threads, %d running"
+				 RU("Процессов %d, потоков %d, выполняются %d") },
+	[S_TASKS_COL_THREAD] = { "Thread" RU("Поток") },
+	[S_TASKS_COL_PROC]  = { "Process" RU("Процесс") },
+	[S_TASKS_COL_CORE]  = { "Core" RU("Ядро") },
+	[S_TASKS_COL_MEM]   = { "Memory" RU("Память") },
+	[S_TASKS_COL_NTHREADS] = { "Thr." RU("Пот.") },
+	[S_TASKS_MEM]       = { "RAM" RU("ОЗУ") },
+	[S_TASKS_SWAP]      = { "Swap" RU("Своп") },
 };
 
 static int lang = LANG_EN;

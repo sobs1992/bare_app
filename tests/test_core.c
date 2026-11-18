@@ -27,6 +27,10 @@
 #ifdef CONFIG_SYSMON
 #include <sys/stat.h>
 #include "services/sysmon.h"
+#ifdef CONFIG_SCREEN_TASKS
+#include "core/util.h"
+#include "services/tasks.h"
+#endif
 #endif
 #if defined(CONFIG_WIFI) && defined(CONFIG_PLATFORM_OGA)
 #include "drivers/wifi_wpa.h"
@@ -3166,6 +3170,101 @@ static void put_procs(const char *root, int self, int game, unsigned long game_t
 	put(root, "proc/1/stat", "1 (init) S 0 1 1 0 -1 0 0 0 0 0 1 1 0 0 20 0 1 0 1 100 50\n");
 }
 
+#ifdef CONFIG_SCREEN_TASKS
+static void put_thread(const char *root, int pid, int tid, const char *comm, char state,
+		       unsigned long ticks, unsigned long start, int core, unsigned long flags)
+{
+	char rel[96], text[320];
+
+	snprintf(text, sizeof(text), "%d (%s) %c 1 1 1 0 -1 %lu 0 0 0 0 %lu 0 0 0 20 0 1 0 %lu "
+		 "1000 %d 0 0 0 0 0 0 0 0 0 0 0 0 0 17 %d 0 0\n",
+		 tid, comm, state, flags, ticks, start, pid == tid ? 2560 : 0, core);
+	snprintf(rel, sizeof(rel), "proc/%d/task/%d/stat", pid, tid);
+	put(root, rel, text);
+	if (pid == tid) {
+		snprintf(rel, sizeof(rel), "proc/%d/stat", pid);
+		put(root, rel, text);
+	}
+}
+
+static void put_drm(const char *root, int pid, int fd, unsigned long long id,
+		    unsigned long long frag_ns, unsigned long long vtx_ns)
+{
+	char rel[96], path[512], text[256];
+
+	snprintf(rel, sizeof(rel), "proc/%d/fdinfo/%d", pid, fd);
+	snprintf(text, sizeof(text), "pos:\t0\ndrm-driver:\tpanfrost\ndrm-client-id:\t%llu\n"
+		 "drm-engine-fragment:\t%llu ns\ndrm-engine-vertex-tiler:\t%llu ns\n", id, frag_ns, vtx_ns);
+	put(root, rel, text);
+	snprintf(path, sizeof(path), "%s/proc/%d/fd", root, pid);
+	mkdir(path, 0755);
+	snprintf(path, sizeof(path), "%s/proc/%d/fd/%d", root, pid, fd);
+	unlink(path);
+	CHECK(symlink("/dev/dri/renderD128", path) == 0);
+}
+
+/* Threads, their loads and cores, a reused tid, a kernel thread, a GPU
+ * client seen through two files, panfrost's profiling on and back */
+static void test_tasks(void)
+{
+	char root[] = "/tmp/bare_app_tasks_XXXXXX", path[512], buf[16], cmd[64];
+	struct tasks_info *in = malloc(sizeof(*in));
+	struct tasks *t;
+	long hz = sysconf(_SC_CLK_TCK);
+	int i;
+
+	if (!in || !mkdtemp(root)) {
+		CHECK(!"mkdtemp");
+		free(in);
+		return;
+	}
+	put(root, "sys/bus/platform/drivers/panfrost/ffe40000.gpu/profiling", "0\n");
+	put_thread(root, 100, 100, "game", 'S', 0, 50, 4, 0);
+	put_thread(root, 100, 101, "render (gl)", 'R', 0, 60, 5, 0);
+	put_thread(root, 100, 102, "audio", 'S', 0, 70, 1, 0);
+	put_thread(root, 2, 2, "kthreadd", 'S', 0, 1, 0, 0x00200000UL);
+	put_drm(root, 100, 7, 42, 0, 0);
+	put_drm(root, 100, 8, 42, 0, 0);	/* the same client, dup()ed */
+
+	t = tasks_open(root);
+	CHECK(t != NULL);
+	if (!t)
+		goto out;
+	snprintf(path, sizeof(path), "%s/sys/bus/platform/drivers/panfrost/ffe40000.gpu/profiling", root);
+	CHECK(read_text_file(path, buf, sizeof(buf)) > 0 && atoi(buf) == 1);
+	tasks_sample(t, 1000, in);
+	CHECK(in->nprocs_total == 2 && in->nthreads_total == 4 && in->running == 1);
+	CHECK(in->gpu == -1 && in->threads[0].cpu == -1);	/* nothing to compare with yet */
+
+	/* one second later: render a whole CPU, game a quarter, audio gone and
+	 * its tid now a new thread; the GPU's fragment engine half the time */
+	put_thread(root, 100, 100, "game", 'S', (unsigned long)hz / 4, 50, 4, 0);
+	put_thread(root, 100, 101, "render (gl)", 'R', (unsigned long)hz, 60, 5, 0);
+	put_thread(root, 100, 102, "audio2", 'S', 3, 999, 2, 0);
+	put_drm(root, 100, 7, 42, 500000000ULL, 100000000ULL);
+	put_drm(root, 100, 8, 42, 500000000ULL, 100000000ULL);
+	tasks_sample(t, 2000, in);
+	CHECK(in->nthreads == 4);
+	CHECK(in->threads[0].tid == 101 && in->threads[0].cpu == 100 && in->threads[0].core == 5 &&
+	      !strcmp(in->threads[0].name, "render (gl)") && !strcmp(in->threads[0].proc, "game"));
+	CHECK(in->threads[1].tid == 100 && in->threads[1].cpu == 25);
+	for (i = 0; i < in->nthreads; i++)
+		if (in->threads[i].tid == 102)
+			CHECK(in->threads[i].cpu == 0 && !strcmp(in->threads[i].name, "audio2"));
+	CHECK(in->nprocs == 2 && in->procs[0].pid == 100 && in->procs[0].cpu == 125 &&
+	      in->procs[0].threads == 3 && in->procs[0].rss_mb == 10 && !in->procs[0].kernel);
+	CHECK(in->procs[0].gpu == 50 && in->gpu == 50);	/* counted once, the busiest engine */
+	CHECK(in->procs[1].pid == 2 && in->procs[1].kernel && in->procs[1].gpu == -1);
+	tasks_close(t);
+	CHECK(read_text_file(path, buf, sizeof(buf)) > 0 && atoi(buf) == 0);	/* as it was */
+out:
+	snprintf(cmd, sizeof(cmd), "rm -rf %s", root);
+	i = system(cmd);
+	(void)i;
+	free(in);
+}
+#endif
+
 /* A GO Ultra-like system in a directory: two clusters, a battery zone to
  * leave out, an eMMC with boot areas, a game started by bare_app */
 static void test_sysmon(void)
@@ -3484,6 +3583,9 @@ int main(void)
 #endif
 #ifdef CONFIG_SYSMON
 	test_sysmon();
+#endif
+#if defined(CONFIG_SYSMON) && defined(CONFIG_SCREEN_TASKS)
+	test_tasks();
 #endif
 #if defined(CONFIG_WIFI) && defined(CONFIG_PLATFORM_OGA)
 	test_wpa();

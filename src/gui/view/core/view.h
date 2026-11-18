@@ -102,6 +102,10 @@ void view_video_input(const struct gp_event *ev);
  * it.
  */
 void view_video_minimize(void);
+/* The minimised game goes on in the background (true: its frames are not
+ * shown and it gets no buttons) or stops again (false); nothing without one.
+ * The task manager runs it so that its threads' loads are seen */
+void view_video_minimized_run(bool run);
 /* The button that minimises the game in the layer (game_def.minimize_for) */
 enum gp_button view_game_minimize_button(void);
 /* The minimised game, VIDEO_NONE if there is none */

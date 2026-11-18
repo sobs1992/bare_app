@@ -280,6 +280,20 @@ void view_video_minimize(void)
 #endif
 }
 
+void view_video_minimized_run(bool run)
+{
+#ifdef HAVE_GAMES
+	if (!vcore.video_game || !vcore.video_minimized)
+		return;
+	if (run)
+		game_proc_resume(vcore.video_game);
+	else
+		game_proc_pause(vcore.video_game);
+#else
+	(void)run;
+#endif
+}
+
 enum gp_button view_game_minimize_button(void)
 {
 #ifdef HAVE_GAMES

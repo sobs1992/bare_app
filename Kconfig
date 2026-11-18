@@ -228,6 +228,19 @@ config SCREEN_FILES
 	  text editor with an on-screen keyboard (and a USB keyboard). The
 	  jobs run in control (ctl_files), in a thread of their own.
 
+config SCREEN_TASKS
+	bool "Task manager (threads, processes, loads)"
+	default y
+	help
+	  A round button of home: every thread with its share of a CPU
+	  and its core, the processes with their CPU, memory and GPU time,
+	  the cores' loads and clocks, memory and swap, the GPU's clock
+	  and load, temperatures. Only shows, changes nothing. A running
+	  game is seen in it when minimised (F5). Reads procfs once a
+	  second while the screen is open; the GPU's load is the DRM
+	  clients' engine time in fdinfo (panfrost's profiling is on
+	  meanwhile).
+
 config SCREEN_LAYERS
 	bool "Layers screen (UI over the video layer)"
 	default y
