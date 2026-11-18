@@ -112,12 +112,11 @@ static void on_tick(lv_timer_t *t)
 	update_clock(lv_timer_get_user_data(t));
 }
 
-/* An icon in its box (ui_icon_create: all of one size), hidden */
-static lv_obj_t *icon_new(lv_obj_t *parent, const char *symbol, lv_text_align_t align)
+/* An icon as wide as its glyph (ui_icon_create), hidden */
+static lv_obj_t *icon_new(lv_obj_t *parent, const char *symbol)
 {
-	lv_obj_t *l = ui_icon_create(parent, UI_FONT_MID, align);
+	lv_obj_t *l = ui_icon_create(parent, UI_FONT_MID, symbol);
 
-	lv_label_set_text(l, symbol);
 	lv_obj_set_hidden(l, true);
 	return l;
 }
@@ -161,10 +160,11 @@ static void *statusbar_init(lv_obj_t *parent, lv_obj_t **root)
 	lv_obj_set_flex_align(right, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	s->right = right;
 	lv_obj_set_style_pad_column(right, ui_px(GAP_PX), 0);
-	s->devices = icon_new(right, LV_SYMBOL_USB, LV_TEXT_ALIGN_CENTER);
-	/* the speaker stays where it is whatever the level */
-	s->volume = icon_new(right, "", LV_TEXT_ALIGN_LEFT);
-	s->wifi = icon_new(right, LV_SYMBOL_WIFI, LV_TEXT_ALIGN_CENTER);
+	s->devices = icon_new(right, LV_SYMBOL_USB);
+	/* as wide at every level: the gaps stay even */
+	s->volume = ui_volume_icon_create(right, UI_FONT_MID);
+	lv_obj_set_hidden(s->volume, true);
+	s->wifi = icon_new(right, LV_SYMBOL_WIFI);
 	battery_create(s, right);
 	s->shown_minute = -2;
 	update_clock(s);
@@ -174,7 +174,7 @@ static void *statusbar_init(lv_obj_t *parent, lv_obj_t **root)
 	return s;
 }
 
-/* The icon alone (the volume OSD shows the level); muted: dim; no mixer: none */
+/* The icon alone (the volume OSD shows the level): its waves lit by the level, muted all dim; no mixer: none */
 static void update_volume(struct statusbar *s, const struct gui_ctx *c)
 {
 	int vol = c->audio.available ? c->audio.volume : -1;
@@ -185,8 +185,7 @@ static void update_volume(struct statusbar *s, const struct gui_ctx *c)
 	lv_obj_set_hidden(s->volume, vol < 0);
 	if (vol < 0)
 		return;
-	lv_label_set_text(s->volume, ui_volume_symbol(vol));
-	lv_obj_set_style_text_color(s->volume, vol == 0 ? UI_COLOR_DIM : lv_color_white(), 0);
+	ui_volume_icon_set(s->volume, vol);
 }
 
 /* Connected: white; joining or waiting for an address: dim; otherwise none */

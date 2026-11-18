@@ -76,12 +76,14 @@ void ui_toast(const char *text);
 void ui_volume_osd(int percent);
 /* LV_SYMBOL_MUTE / VOLUME_MID / VOLUME_MAX for a level */
 const char *ui_volume_symbol(int percent);
-/* Icons (USB, Wi-Fi, the volume's levels, the charger's bolt) all in boxes of
- * one size, the widest of these symbols in the font: changing the symbol moves
- * nothing. ui_icon_create: an empty label of that size, the symbol placed by
- * align (LEFT for the volume: the speaker stays, the waves come and go) */
-int32_t ui_icon_w(const lv_font_t *font);
-lv_obj_t *ui_icon_create(lv_obj_t *parent, const lv_font_t *font, lv_text_align_t align);
+/* Status icons: a symbol's label exactly as wide as its glyph (ui_icon_w),
+ * so the gaps between icons are the row's own. The volume is the speaker
+ * with both waves dim under the level in white (muted: all dim): as wide at
+ * every level, nothing moves when it changes, and it reads as a gauge */
+int32_t ui_icon_w(const lv_font_t *font, const char *symbol);
+lv_obj_t *ui_icon_create(lv_obj_t *parent, const lv_font_t *font, const char *symbol);
+lv_obj_t *ui_volume_icon_create(lv_obj_t *parent, const lv_font_t *font);
+void ui_volume_icon_set(lv_obj_t *icon, int percent);
 /* How far a focus frame reaches out of its object: keep that much free */
 struct ui_frame {
 	int32_t hor, ver;

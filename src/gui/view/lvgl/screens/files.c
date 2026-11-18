@@ -68,7 +68,7 @@ struct panel {
 	int nmarked;
 	struct stat seen;	/* the directory when it was read */
 	lv_obj_t *box, *path, *info;
-	lv_obj_t *rows[MAX_ROWS], *names[MAX_ROWS], *sizes[MAX_ROWS];
+	lv_obj_t *rows[MAX_ROWS], *icons[MAX_ROWS], *names[MAX_ROWS], *sizes[MAX_ROWS];
 };
 
 struct files {
@@ -181,6 +181,14 @@ static lv_obj_t *text(lv_obj_t *parent, const lv_font_t *font, lv_color_t color)
 	return l;
 }
 
+/* A label of one line: what does not fit ends in dots (without a height
+ * of its own a label wraps instead and runs into the next row) */
+static void one_line(lv_obj_t *l)
+{
+	lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
+	lv_obj_set_height(l, lv_font_get_line_height(lv_obj_get_style_text_font(l, 0)));
+}
+
 /* A box over the panels, in the middle */
 static lv_obj_t *dialog_box(struct files *f, int32_t w)
 {
@@ -282,13 +290,15 @@ static void draw_panel(struct files *f, int which)
 		lv_obj_set_hidden(p->rows[r], row >= n);
 		if (row >= n)
 			continue;
-		if (!e)
-			snprintf(name, sizeof(name), LV_SYMBOL_UP "  ..");
-		else
-			snprintf(name, sizeof(name), "%s  %s", e->dir ? LV_SYMBOL_DIRECTORY : LV_SYMBOL_FILE,
-				 e->name);
+		ui_set_text(p->icons[r], !e ? LV_SYMBOL_UP : e->dir ? LV_SYMBOL_DIRECTORY : LV_SYMBOL_FILE);
+		snprintf(name, sizeof(name), "%s", e ? e->name : "..");
 		if (e && !e->dir)
 			human_size(sz, sizeof(sz), e->size);
+		/* the cursor's name runs when it does not fit, the others end in dots */
+		if (lv_label_get_long_mode(p->names[r]) !=
+		    (here ? LV_LABEL_LONG_MODE_SCROLL_CIRCULAR : LV_LABEL_LONG_MODE_DOTS))
+			lv_label_set_long_mode(p->names[r], here ? LV_LABEL_LONG_MODE_SCROLL_CIRCULAR
+								 : LV_LABEL_LONG_MODE_DOTS);
 		ui_set_text(p->names[r], name);
 		ui_set_text(p->sizes[r], sz);
 		if (here && active) {
@@ -302,6 +312,7 @@ static void draw_panel(struct files *f, int which)
 			lv_obj_set_style_bg_opa(p->rows[r], LV_OPA_TRANSP, 0);
 		}
 		lv_obj_set_style_text_color(p->names[r], ink, 0);
+		lv_obj_set_style_text_color(p->icons[r], ink, 0);
 		lv_obj_set_style_text_color(p->sizes[r], here && active ? COLOR_ROW_INK : UI_COLOR_DIM, 0);
 	}
 	draw_info(f, p);
@@ -437,8 +448,11 @@ static void panel_create(struct files *f, int which, lv_area_t *a)
 		lv_obj_set_scrollable(row, false);
 		lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
 		lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+		/* the icon apart: a long name runs, the icon stays */
+		p->icons[r] = text(row, UI_FONT_SMALL, lv_color_white());
+		lv_obj_set_width(p->icons[r], ui_icon_w(UI_FONT_SMALL, LV_SYMBOL_DIRECTORY) + ui_px(6));
 		p->names[r] = text(row, UI_FONT_SMALL, lv_color_white());
-		lv_label_set_long_mode(p->names[r], LV_LABEL_LONG_MODE_DOTS);
+		one_line(p->names[r]);
 		lv_obj_set_flex_grow(p->names[r], 1);
 		p->sizes[r] = text(row, UI_FONT_SMALL, UI_COLOR_DIM);
 		lv_obj_set_style_pad_left(p->sizes[r], ui_px(4), 0);
@@ -447,7 +461,7 @@ static void panel_create(struct files *f, int which, lv_area_t *a)
 	/* the info line at the bottom */
 	p->info = text(p->box, UI_FONT_SMALL, UI_COLOR_DIM);
 	lv_obj_set_width(p->info, LV_PCT(100));
-	lv_label_set_long_mode(p->info, LV_LABEL_LONG_MODE_DOTS);
+	one_line(p->info);
 	lv_obj_set_ignore_layout(p->info, true);	/* at the bottom */
 	lv_obj_align(p->info, LV_ALIGN_BOTTOM_LEFT, 0, 0);
 }
@@ -567,7 +581,7 @@ static void busy_show(struct files *f)
 	f->busy_title = text(f->busy, UI_FONT_MID, lv_color_white());
 	f->busy_name = text(f->busy, UI_FONT_SMALL, UI_COLOR_DIM);
 	lv_obj_set_width(f->busy_name, LV_PCT(100));
-	lv_label_set_long_mode(f->busy_name, LV_LABEL_LONG_MODE_DOTS);
+	one_line(f->busy_name);
 	f->busy_bar = lv_bar_create(f->busy);
 	lv_obj_set_size(f->busy_bar, LV_PCT(100), ui_px(10));
 	f->busy_count = text(f->busy, UI_FONT_SMALL, UI_COLOR_DIM);
@@ -747,6 +761,8 @@ static void menu_draw(struct files *f)
 
 		lv_obj_set_style_bg_opa(f->menu_rows[i], here ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
 		lv_obj_set_style_text_color(f->menu_rows[i], here ? COLOR_ROW_INK : lv_color_white(), 0);
+		if (here)
+			lv_obj_scroll_to_view(f->menu_rows[i], LV_ANIM_OFF);
 	}
 }
 
@@ -761,7 +777,9 @@ static void menu_add(struct files *f, enum menu_item item, enum str_id s)
 	lv_obj_set_style_bg_color(l, UI_COLOR_ACCENT, 0);
 	lv_obj_set_style_radius(l, ui_px(3), 0);
 	lv_obj_set_style_pad_hor(l, ui_px(6), 0);
-	lv_obj_set_style_pad_ver(l, ui_px(2), 0);
+	lv_obj_set_style_pad_ver(l, ui_px(1), 0);
+	lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
+	lv_obj_set_height(l, lv_font_get_line_height(UI_FONT_SMALL) + 2 * ui_px(1));
 	lv_label_set_text(l, tr(s));
 	f->menu_rows[f->menu_n] = l;
 	f->menu_items[f->menu_n++] = item;
@@ -775,8 +793,20 @@ static void menu_show(struct files *f)
 	bool some = targets(p, dummy, 1) > 0;
 
 	menu_hide(f);
-	f->menu = dialog_box(f, lv_display_get_horizontal_resolution(NULL) / 2);
+	/* wide enough for its longest item on a small screen too */
+	f->menu = dialog_box(f, LV_MIN(lv_display_get_horizontal_resolution(NULL) - 2 * ui_margin(),
+				       LV_MAX(lv_display_get_horizontal_resolution(NULL) / 2, ui_px(320))));
 	lv_obj_set_style_pad_row(f->menu, ui_px(2), 0);
+	lv_obj_set_style_pad_all(f->menu, ui_px(6), 0);
+	{
+		/* between the header and the footer; more items scroll */
+		lv_area_t body;
+
+		ui_body_area(&body);
+		lv_obj_set_style_max_height(f->menu, lv_area_get_height(&body), 0);
+		lv_obj_set_scrollable(f->menu, true);
+		lv_obj_set_scrollbar_mode(f->menu, LV_SCROLLBAR_MODE_OFF);
+	}
 	f->menu_n = 0;
 	f->menu_cur = 0;
 	if (e && !e->dir && !p->nmarked)
