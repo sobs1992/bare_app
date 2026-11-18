@@ -24,8 +24,9 @@
  *   and the kernel log: GPU faults, Oopses.
  *
  * The fur's shells grow one at a time up to -shells while a frame takes
- * less than FRAME_LO_MS and go back by a third when one takes more than
- * FRAME_HI_MS: a slow GPU (the GO Advance's Mali-G31) gets as much as it
+ * less than FRAME_LO_MS and go back by a third when two in a row take more
+ * than FRAME_HI_MS (a frame's time without the texture uploads and the
+ * checks, which take their own time now and then): a slow GPU (the GO Advance's Mali-G31) gets as much as it
  * draws in time. A GPU job running past the kernel's timeout (panfrost:
  * 500 ms) is reset, and on the RK3326 that reset hangs the whole board.
  *
@@ -111,12 +112,14 @@ static int shells_now = 1;
 static void shells_adapt(double frame_ms)
 {
 	static int calm;	/* frames since the last change */
+	static int slow;	/* slow frames in a row */
 
+	slow = frame_ms > FRAME_HI_MS ? slow + 1 : 0;
 	if (++calm < 3)		/* the new number seen in a frame or two first */
 		return;
-	if (frame_ms > FRAME_HI_MS && shells_now > 1) {
+	if (slow >= 2 && shells_now > 1) {
 		shells_now = shells_now * 2 / 3 > 0 ? shells_now * 2 / 3 : 1;
-		calm = 0;
+		calm = slow = 0;
 	} else if (frame_ms < FRAME_LO_MS && shells_now < cfg.shells) {
 		shells_now++;
 		calm = 0;
@@ -1682,9 +1685,10 @@ checkers:
 				quit = true;
 		}
 		p4 = now_s();
-		/* the frame's time but the checks (they wait for the GPU now and then) */
+		/* the frame's time but the uploads and the checks (a whole texture
+		 * made again, the checks waiting for the GPU: now and then) */
 		if (frame > 0)
-			shells_adapt((p4 - p0 - (p3 - p2)) * 1e3);
+			shells_adapt((p4 - p1 - (p3 - p2)) * 1e3);
 		if (cfg.prof && frame % 30 == 0)
 			logm(false, "ms: upload %.1f, draw+read %.1f, checks %.1f, copy+text %.1f",
 			     (p1 - p0) * 1e3, (p2 - p1) * 1e3, (p3 - p2) * 1e3, (p4 - p3) * 1e3);
