@@ -368,7 +368,10 @@ bare-app, `APPS_CONFIG += bare-app.SDL=y`, патч в `package/bare-app/sdl2/`)
   надписям, F1 start, F2 back; `SDL_BAREAPP_GAMEPAD`), оси стиков, L2/R2 как триггеры.
   Драйвер Linux при этом не открывает evdev (подсказка `SDL_JOYSTICK_LINUX=0`): там те
   же кнопки;
-- кнопки как клавиши по `SDL_BAREAPP_KEYS` для игр без поддержки контроллера;
+- кнопки как клавиши по `SDL_BAREAPP_KEYS` для игр без поддержки контроллера (или как
+  кнопки мыши: `lbutton`, `rbutton`, `mbutton`);
+- стик как мышь по `SDL_BAREAPP_MOUSE` (`stick`, `rstick`; скорость
+  `SDL_BAREAPP_MOUSE_SPEED`) для игр с курсором: его оси контроллер тогда не получает;
 - когда bare_app закрывает сокет, игра получает `SDL_QUIT`.
 
 Драйверы включаются сами, когда процесс получил дескрипторы bare_app, и только если
