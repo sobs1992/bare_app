@@ -35,6 +35,7 @@ enum gui_action_type {
 	ACT_SET_STREAM,		/* arg = 1 stream the screen and the sound, 0 not */
 	ACT_SET_HIBERNATE,	/* arg = 1 sleep by hibernating (platform hibernate), 0 not */
 	ACT_SET_CLOCK,		/* str = "YYYY-MM-DD hh:mm": the date and time to set */
+	ACT_SET_GPU_FREQ,	/* arg = MHz: the GPU's top clock (system.gpu_choices) */
 	ACT_INPUT_DEVICES,	/* arg = INPUT_DEV_* plugged in now (the view's drivers saw it) */
 	ACT_FILES,		/* data = struct files_job (services/files.h): run it */
 	ACT_FILES_CANCEL,	/* stop the files job that runs */

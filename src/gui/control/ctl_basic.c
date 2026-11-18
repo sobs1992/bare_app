@@ -1,6 +1,7 @@
 /* Small control modules: application lifetime, navigation, system info. */
 #include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -89,20 +90,113 @@ const struct control_ops ctl_nav = {
 	.on_action = nav_action,
 };
 
-/* ---- system: what we run on, its clock --------------------------------- */
+/* ---- system: what we run on, its clock, the GPU's top clock ------------ */
 
-static const char *clock_cmd;
+static const char *clock_cmd, *gpu_cmd;
+
+/*
+ * Runs argv[0] with argv and waits for it; its first line of output into
+ * out (size > 0), "" if none. Returns the exit status, -1 if it did not run
+ * or was killed.
+ */
+static int run_cmd(const char *const argv[], char *out, size_t size)
+{
+	int fd[2], status;
+	pid_t pid;
+	size_t len = 0;
+	ssize_t n;
+
+	if (out)
+		out[0] = '\0';
+	if (out && pipe(fd) < 0) {
+		LOGW("system", "pipe: %s", strerror(errno));
+		return -1;
+	}
+	pid = fork();
+	if (pid < 0) {
+		LOGW("system", "fork: %s", strerror(errno));
+		if (out) {
+			close(fd[0]);
+			close(fd[1]);
+		}
+		return -1;
+	}
+	if (pid == 0) {
+		if (out) {
+			dup2(fd[1], STDOUT_FILENO);
+			close(fd[0]);
+			close(fd[1]);
+		}
+		execv(argv[0], (char *const *)argv);
+		_exit(127);
+	}
+	if (out) {
+		close(fd[1]);
+		while (len + 1 < size && ((n = read(fd[0], out + len, size - 1 - len)) > 0 ||
+					 (n < 0 && errno == EINTR)))
+			if (n > 0)
+				len += (size_t)n;
+		out[len] = '\0';
+		out[strcspn(out, "\n")] = '\0';
+		close(fd[0]);
+	}
+	while (waitpid(pid, &status, 0) < 0)
+		if (errno != EINTR)
+			return -1;
+	return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+/* "<gpu_freq> get": MHz, 0 unknown */
+static int gpu_read(void)
+{
+	const char *argv[] = { gpu_cmd, "get", NULL };
+	char out[32];
+
+	return run_cmd(argv, out, sizeof(out)) == 0 ? atoi(out) : 0;
+}
+
+/* "<gpu_freq> list": the MHz to choose from, lowest first; how many */
+static int gpu_list(int choices[GPU_CHOICES_MAX])
+{
+	const char *argv[] = { gpu_cmd, "list", NULL };
+	char out[64], *p = out, *end;
+	long v;
+	int n = 0;
+
+	if (run_cmd(argv, out, sizeof(out)) != 0)
+		return 0;
+	while (n < GPU_CHOICES_MAX) {
+		v = strtol(p, &end, 10);
+		if (end == p || v <= 0 || v > 100000)
+			break;
+		choices[n++] = (int)v;
+		p = end;
+	}
+	return n;
+}
 
 static int system_init(const struct control_env *env)
 {
-	struct gui_ctx *c = ctx_lock();
+	const char *gpu = getenv("BARE_APP_GPU_FREQ");	/* tests on the PC */
+	int choices[GPU_CHOICES_MAX] = { 0 }, n = 0, mhz = 0;
+	struct gui_ctx *c;
 
+	clock_cmd = env->pf->clock;
+	gpu_cmd = gpu && *gpu ? gpu : env->pf->gpu_freq;
+	if (gpu_cmd) {
+		n = gpu_list(choices);
+		mhz = gpu_read();
+		LOGI("system", "GPU top clock %d MHz, %d to choose from", mhz, n);
+	}
+	c = ctx_lock();
 	snprintf(c->system.platform, sizeof(c->system.platform), "%s", env->pf->name);
 	/* "" when unknown: wording is the view's business */
 	snprintf(c->system.model, sizeof(c->system.model), "%s", platform_model());
 	c->system.can_hibernate = env->pf->hibernate != NULL;
 	c->system.can_set_clock = env->pf->clock != NULL;
-	clock_cmd = env->pf->clock;
+	c->system.gpu_mhz = mhz;
+	c->system.n_gpu_mhz = n;
+	memcpy(c->system.gpu_choices, choices, sizeof(choices));
 	ctx_unlock(CTX_SYSTEM);
 	return 0;
 }
@@ -111,7 +205,7 @@ static int system_init(const struct control_env *env)
 static void set_clock(const char *when)
 {
 	int y, mo, d, h, mi, n = 0, status;
-	pid_t pid;
+	const char *argv[] = { clock_cmd, "set", when, NULL };
 
 	if (!clock_cmd)
 		return;
@@ -120,22 +214,42 @@ static void set_clock(const char *when)
 		LOGW("system", "bad date and time \"%s\"", when);
 		return;
 	}
-	pid = fork();
-	if (pid < 0) {
-		LOGW("system", "fork: %s", strerror(errno));
-		return;
-	}
-	if (pid == 0) {
-		execl(clock_cmd, clock_cmd, "set", when, (char *)NULL);
-		_exit(127);
-	}
-	while (waitpid(pid, &status, 0) < 0)
-		if (errno != EINTR)
-			return;
-	if (!WIFEXITED(status) || WEXITSTATUS(status))
-		LOGW("system", "%s set failed (status %#x)", clock_cmd, status);
+	status = run_cmd(argv, NULL, 0);
+	if (status)
+		LOGW("system", "%s set failed (status %d)", clock_cmd, status);
 	else
 		LOGI("system", "date and time set: %s", when);
+}
+
+/* "<gpu_freq> set MHZ", one of system.gpu_choices; the context then says
+ * what the GPU's top is */
+static void set_gpu_freq(int mhz)
+{
+	struct gui_ctx *c;
+	char arg[16];
+	const char *argv[] = { gpu_cmd, "set", arg, NULL };
+	bool known = false;
+	int status, i, now;
+
+	if (!gpu_cmd)
+		return;
+	c = ctx_lock();
+	for (i = 0; i < c->system.n_gpu_mhz; i++)
+		known |= c->system.gpu_choices[i] == mhz;
+	ctx_unlock(0);
+	if (!known) {
+		LOGW("system", "no GPU top clock of %d MHz to choose", mhz);
+		return;
+	}
+	snprintf(arg, sizeof(arg), "%d", mhz);
+	status = run_cmd(argv, NULL, 0);
+	if (status)
+		LOGW("system", "%s set %d failed (status %d)", gpu_cmd, mhz, status);
+	now = gpu_read();
+	LOGI("system", "GPU top clock %d MHz", now);
+	c = ctx_lock();
+	c->system.gpu_mhz = now;
+	ctx_unlock(CTX_SYSTEM);
 }
 
 static void system_action(const struct gui_action *a)
@@ -144,6 +258,8 @@ static void system_action(const struct gui_action *a)
 
 	if (a->type == ACT_SET_CLOCK) {
 		set_clock(a->str);
+	} else if (a->type == ACT_SET_GPU_FREQ) {
+		set_gpu_freq(a->arg);
 	} else if (a->type == ACT_INPUT_DEVICES) {
 		c = ctx_lock();
 		c->input.devices = (uint32_t)a->arg;

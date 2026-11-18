@@ -122,5 +122,7 @@ const struct platform platform_ogu = {
 	.hibernate = "/usr/sbin/pm-hibernate",
 	.clock = "/usr/sbin/rtc-clock",
 	.usb_disk = "/usr/sbin/usb-disk",
+	/* 666 or 800 MHz: one unit reads memory wrong under DOOM 3 at 800 */
+	.gpu_freq = "/usr/sbin/gpu-freq",
 	.config_path = "/etc/bare_app.conf",
 };

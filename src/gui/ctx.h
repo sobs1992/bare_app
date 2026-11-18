@@ -57,6 +57,7 @@ enum ctx_section {
 #define WIFI_SSID_MAX 32
 #define WIFI_MAX_NETS 16
 #define RECENT_MAX 16		/* games the home screen remembers the order of */
+#define GPU_CHOICES_MAX 4	/* GPU top clocks to choose from (system.gpu_choices) */
 #define CONTROLS_MAX 16		/* games with controls of their own */
 #define GAME_KEY_LEN 9		/* game_key() and its end */
 
@@ -115,6 +116,11 @@ struct gui_ctx {
 		char model[64];
 		bool can_hibernate;	/* the platform has a hibernate command */
 		bool can_set_clock;	/* ...a command setting the date and time */
+		/* the GPU's top clock (platform gpu_freq): MHz now (0 unknown),
+		 * the ones to choose from (n_gpu_mhz < 2: no choice) */
+		int gpu_mhz;
+		int gpu_choices[GPU_CHOICES_MAX];
+		int n_gpu_mhz;
 	} system;
 	struct {
 		char lang[16];		/* UI language code, "en", "ru"... */

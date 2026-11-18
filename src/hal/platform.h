@@ -53,6 +53,10 @@ struct platform {
 	/* Shares the games partition as a USB disk: "<cmd> start|status|stop"
 	 * (the SDK's /usr/sbin/usb-disk). NULL: no USB disk screen. */
 	const char *usb_disk;
+	/* The GPU's top clock, kept per device: "<cmd> list" (the MHz to choose
+	 * from), "<cmd> get", "<cmd> set MHZ" (the SDK's /usr/sbin/gpu-freq).
+	 * NULL: no such setting. */
+	const char *gpu_freq;
 	/* settings file ("~/" = $HOME), NULL: nothing is kept between runs */
 	const char *config_path;
 	/* The sticks' tune until the input test saves one (core/input.h),
