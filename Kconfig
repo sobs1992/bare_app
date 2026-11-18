@@ -228,6 +228,20 @@ config SCREEN_FILES
 	  text editor with an on-screen keyboard (and a USB keyboard). The
 	  jobs run in control (ctl_files), in a thread of their own.
 
+config SCREEN_MEDIA
+	bool "Media viewer: pictures, video, sound (FFmpeg)"
+	depends on VIEW_LVGL
+	select GAMES
+	help
+	  The file manager opens pictures, videos and sound files in it:
+	  bare_app_media (ports/media) plays them in the video layer
+	  through FFmpeg's libraries (libavformat, libavcodec, libswscale,
+	  libswresample) and ALSA, the screen over it shows the name,
+	  where it plays and the buttons. Pictures: fit, zoom, turn, the
+	  previous and next of the directory; video and sound: pause,
+	  seek, the previous and next file. Needs those libraries to
+	  build (SDK: bare-app.MEDIA=y).
+
 config SCREEN_TASKS
 	bool "Task manager (threads, processes, loads)"
 	default y

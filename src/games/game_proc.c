@@ -411,6 +411,11 @@ void game_proc_pause(struct game_proc *g)
 	LOGI(TAG, "paused (pid %d)", (int)g->pid);
 }
 
+const void *game_proc_user(const struct game_proc *g)
+{
+	return game_shm_user(g->shm);
+}
+
 void game_proc_resume(struct game_proc *g)
 {
 	if (!g->paused)

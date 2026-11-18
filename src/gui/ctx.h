@@ -33,6 +33,7 @@ enum screen_id {
 	SCREEN_LIBRARY,		/* every game, a grid of covers (home shows HOME_GAMES) */
 	SCREEN_FILES,		/* the file manager: two panels, a text editor */
 	SCREEN_TASKS,		/* the task manager: threads, processes, loads */
+	SCREEN_MEDIA,		/* the media viewer: the file of media_select() */
 	SCREEN_COUNT
 };
 

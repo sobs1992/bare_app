@@ -140,6 +140,10 @@ unsigned view_video_frame_times(uint64_t *out, unsigned max);
  * just be a still picture. */
 bool view_video_paced(void);
 
+/* The game in front's own part of the frames' memory (game_proc_user()),
+ * NULL with none: what a screen that knows the game reads there */
+const void *view_video_user(void);
+
 /* Called when the running source ends by itself (the game quit), with its
  * waitpid() status; not when view_video_set() stops it. One listener. */
 typedef void (*view_video_end_cb)(int status, void *ud);

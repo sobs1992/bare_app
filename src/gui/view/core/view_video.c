@@ -356,6 +356,15 @@ bool view_video_paced(void)
 	return vcore.video_src != VIDEO_NONE;	/* the test pattern makes every frame */
 }
 
+const void *view_video_user(void)
+{
+#ifdef HAVE_GAMES
+	if (vcore.video_game && !vcore.video_minimized)
+		return game_proc_user(vcore.video_game);
+#endif
+	return NULL;
+}
+
 void view_video_on_end(view_video_end_cb cb, void *ud)
 {
 	vcore.video_end = cb;

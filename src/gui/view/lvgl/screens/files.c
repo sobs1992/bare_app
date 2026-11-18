@@ -12,7 +12,10 @@
  * Reading (directories, a text) is done here, it is quick; what changes a
  * file system is a job for control (ACT_FILES, services/files.h), which
  * runs it in a thread of its own: its progress comes in CTX_FILES and a
- * box shows it, B cancels it. Names are typed on the on-screen keyboard
+ * box shows it, B cancels it. The games card is mounted read-only: a job
+ * that writes there asks first (once while the screen is open) and the
+ * card is writable only while it runs (files_job_on_card()); a file of the
+ * card is edited as any other. Names are typed on the on-screen keyboard
  * (the D-pad walks its keys, A types, X erases) or on a USB keyboard.
  *
  * The editor takes a text file of up to EDIT_MAX bytes: the D-pad moves the
@@ -34,6 +37,10 @@
 #include "../widget.h"
 #include "gui/action.h"
 #include "services/files.h"
+#ifdef CONFIG_SCREEN_MEDIA
+#include "games/game.h"
+#include "games/media_status.h"
+#endif
 
 #define EDIT_MAX (128 * 1024)	/* bytes of text the editor takes */
 #define MAX_ROWS 40
@@ -54,7 +61,7 @@ enum mode {
 };
 
 enum menu_item {
-	MI_EDIT, MI_COPY, MI_MOVE, MI_RENAME, MI_DELETE, MI_NEW_DIR, MI_NEW_FILE, MI_SAME_DIR,
+	MI_VIEW, MI_EDIT, MI_COPY, MI_MOVE, MI_RENAME, MI_DELETE, MI_NEW_DIR, MI_NEW_FILE, MI_SAME_DIR,
 	MI_MARK_ALL, MI_UNMARK, MI_EXIT,
 };
 
@@ -86,8 +93,12 @@ struct files {
 	int menu_n, menu_cur;
 	/* a question: what is done on yes */
 	lv_obj_t *ask;
-	struct files_job *pending;	/* posted on yes (delete, replace) */
+	struct files_job *pending;	/* posted on yes (delete, replace, the card) */
 	enum mode ask_back;		/* where no goes */
+	bool ask_card;			/* the question is: write onto the card? */
+	bool ask_media;			/* ...close the minimised game for the viewer? */
+	char media[PATH_MAX];		/* the file for the viewer */
+	bool card_ok;			/* yes to that, while the screen is open */
 	/* a name typed */
 	lv_obj_t *name_box, *name_ta, *kb, *kb_hint;
 	enum files_op name_op;		/* MKDIR, MKFILE, RENAME */
@@ -488,7 +499,9 @@ static void hints(struct files *f)
 		footer_set(f->footer, "B", tr(S_CANCEL), NULL);
 		break;
 	case M_EDITOR:
-		if (f->ed_kb)
+		if (f->ed_readonly)
+			footer_set(f->footer, "B", tr(S_EDITOR_CLOSE), NULL);
+		else if (f->ed_kb)
 			footer_set(f->footer, "X", tr(S_EDITOR_ERASE), "B", tr(S_EDITOR_HIDE), "F1",
 				   tr(S_EDITOR_SAVE), "A", tr(S_EDITOR_TYPE), NULL);
 		else
@@ -594,10 +607,26 @@ static void busy_hide(struct files *f)
 	f->busy = NULL;
 }
 
-/* Posts the job (ours from now on) and waits for its end */
+static void ask(struct files *f, const char *question, struct files_job *on_yes, enum mode back);
+
+/* Posts the job (ours from now on) and waits for its end. One that writes
+ * onto the read-only games card asks first, once while the screen is open */
 static void post(struct files *f, struct files_job *j, const char *select_after)
 {
-	snprintf(f->select_after, sizeof(f->select_after), "%s", select_after ? select_after : "");
+	if (select_after != f->select_after)
+		snprintf(f->select_after, sizeof(f->select_after), "%s", select_after ? select_after : "");
+	if (files_job_on_card(j)) {
+		if (!f->card_ok) {
+			char keep[FILES_NAME_MAX];
+
+			snprintf(keep, sizeof(keep), "%s", f->select_after);
+			ask(f, tr(S_FILES_CARD_ASK), j, f->ed ? M_EDITOR : M_PANELS);
+			snprintf(f->select_after, sizeof(f->select_after), "%s", keep);
+			f->ask_card = true;
+			return;
+		}
+		j->card_rw = true;
+	}
 	f->waiting = true;
 	gui_action_post_data(ACT_FILES, 0, j);
 	set_mode(f, M_BUSY);
@@ -728,6 +757,8 @@ static void ask(struct files *f, const char *question, struct files_job *on_yes,
 	free(f->pending);
 	f->pending = on_yes;
 	f->ask_back = back;
+	f->ask_card = f->ask_media = false;
+	f->select_after[0] = '\0';
 	set_mode(f, M_CONFIRM);
 }
 
@@ -737,11 +768,23 @@ static void ask_answer(struct files *f, bool yes)
 
 	f->pending = NULL;
 	ask_hide(f);
+#ifdef CONFIG_SCREEN_MEDIA
+	if (yes && f->ask_media) {
+		set_mode(f, f->ask_back);
+		media_select(f->media);
+		gui_action_post(ACT_OPEN_SCREEN, SCREEN_MEDIA);
+		return;
+	}
+#endif
 	if (yes && j) {
-		post(f, j, NULL);
+		if (f->ask_card)
+			f->card_ok = true;
+		post(f, j, f->select_after);
 		return;
 	}
 	free(j);
+	/* a text not saved after all stays in the editor */
+	f->ed_saving = f->ed_close_after = false;
 	set_mode(f, f->ask_back);
 }
 
@@ -809,6 +852,10 @@ static void menu_show(struct files *f)
 	}
 	f->menu_n = 0;
 	f->menu_cur = 0;
+#ifdef CONFIG_SCREEN_MEDIA
+	if (e && !e->dir && !p->nmarked && media_kind_of(e->name) != MEDIA_NONE)
+		menu_add(f, MI_VIEW, S_FILES_VIEW);
+#endif
 	if (e && !e->dir && !p->nmarked)
 		menu_add(f, MI_EDIT, S_FILES_EDIT);
 	if (some && strcmp(p->dir, o->dir)) {
@@ -831,6 +878,27 @@ static void menu_show(struct files *f)
 
 static void name_ask(struct files *f, enum files_op op, const char *start);
 static void editor_open(struct files *f, const char *path);
+
+/* A file opened: pictures, videos and sound in the viewer, the rest in the
+ * editor. The viewer takes the video layer: a minimised game would end */
+static void open_file(struct files *f, const char *path, bool edit)
+{
+#ifdef CONFIG_SCREEN_MEDIA
+	if (!edit && media_kind_of(path) != MEDIA_NONE) {
+		snprintf(f->media, sizeof(f->media), "%s", path);
+		if (view_video_minimized() != VIDEO_NONE) {
+			ask(f, tr(S_MEDIA_GAME_ASK), NULL, M_PANELS);
+			f->ask_media = true;
+			return;
+		}
+		media_select(path);
+		gui_action_post(ACT_OPEN_SCREEN, SCREEN_MEDIA);
+		return;
+	}
+#endif
+	(void)edit;
+	editor_open(f, path);
+}
 
 /* Copy or move: asks first when a name is there already */
 static void copy_or_move(struct files *f, enum files_op op)
@@ -866,9 +934,10 @@ static void menu_choose(struct files *f)
 	menu_hide(f);
 	set_mode(f, M_PANELS);
 	switch (item) {
+	case MI_VIEW:
 	case MI_EDIT:
 		if (e && files_join(path, sizeof(path), p->dir, e->name))
-			editor_open(f, path);
+			open_file(f, path, item == MI_EDIT);
 		break;
 	case MI_COPY:
 		copy_or_move(f, FILES_COPY);
@@ -1027,7 +1096,8 @@ static void editor_open(struct files *f, const char *path)
 		return;
 	}
 	snprintf(f->ed_path, sizeof(f->ed_path), "%s", path);
-	f->ed_readonly = access(path, W_OK) < 0;
+	/* the games card is read-only until something is written there */
+	f->ed_readonly = access(path, W_OK) < 0 && !(errno == EROFS && files_card_ro(path));
 	f->ed_modified = f->ed_kb = f->ed_close_after = false;
 	f->ed = lv_textarea_create(f->scr);
 	f->ed_ta = f->ed;
@@ -1275,11 +1345,11 @@ static void panels_button(struct files *f, enum gp_button b)
 			if (p->cur == 0 && strcmp(p->dir, "/"))
 				go_up(p);
 		} else if (files_join(path, sizeof(path), p->dir, e->name)) {
-			if (e->dir)
-				enter(p, path, NULL);
-			else
-				editor_open(f, path);
-			return;
+			if (!e->dir) {
+				open_file(f, path, false);
+				return;
+			}
+			enter(p, path, NULL);	/* drawn below */
 		}
 		break;
 	case GP_B:
@@ -1309,6 +1379,10 @@ static void panels_button(struct files *f, enum gp_button b)
 
 static void editor_button(struct files *f, enum gp_button b)
 {
+	if (f->ed_readonly && (b == GP_A || b == GP_X || b == GP_Y || b == GP_F1 || b == GP_START)) {
+		ui_toast(tr(S_EDITOR_READ_ONLY_TOAST));	/* not silence */
+		return;
+	}
 	if (b == GP_F1 || b == GP_START) {
 		editor_save(f, false);
 		return;
@@ -1320,12 +1394,7 @@ static void editor_button(struct files *f, enum gp_button b)
 			editor_kb(f, false);
 			return;
 		case GP_X:
-			if (!f->ed_readonly)
-				lv_textarea_delete_char(f->ed_ta);
-			return;
-		case GP_A:
-			if (!f->ed_readonly)
-				kb_button(f, b);
+			lv_textarea_delete_char(f->ed_ta);
 			return;
 		default:
 			kb_button(f, b);
@@ -1340,16 +1409,13 @@ static void editor_button(struct files *f, enum gp_button b)
 	case GP_L1:    editor_page(f, false); break;
 	case GP_R1:    editor_page(f, true); break;
 	case GP_A:
-		if (!f->ed_readonly)
-			lv_textarea_add_char(f->ed_ta, '\n');
+		lv_textarea_add_char(f->ed_ta, '\n');
 		break;
 	case GP_X:
-		if (!f->ed_readonly)
-			lv_textarea_delete_char(f->ed_ta);
+		lv_textarea_delete_char(f->ed_ta);
 		break;
 	case GP_Y:
-		if (!f->ed_readonly)
-			editor_kb(f, true);
+		editor_kb(f, true);
 		break;
 	case GP_B:
 		if (f->ed_modified)
@@ -1463,6 +1529,53 @@ static const char *start_dir(int which)
 	return "/";
 }
 
+/* The panels as they were left: the screen is made again when it comes
+ * back (from the viewer, the task manager, home) */
+static struct {
+	bool set;
+	int active;
+	char dir[2][PATH_MAX];
+	char name[2][FILES_NAME_MAX];
+} kept;
+
+static void keep(const struct files *f)
+{
+	kept.set = true;
+	kept.active = f->active;
+	for (int i = 0; i < 2; i++) {
+		const struct file_entry *e = entry_of(&f->p[i], f->p[i].cur);
+
+		snprintf(kept.dir[i], sizeof(kept.dir[i]), "%s", f->p[i].dir);
+		snprintf(kept.name[i], sizeof(kept.name[i]), "%s", e ? e->name : "");
+	}
+#ifdef CONFIG_SCREEN_MEDIA
+	media_select("");	/* from now on the viewer's last file */
+#endif
+}
+
+/* Panel i where it was left, else where it starts */
+static void restore(struct files *f, int i)
+{
+	struct stat st;
+	const char *name = kept.name[i];
+
+	if (!kept.set || stat(kept.dir[i], &st) < 0 || !S_ISDIR(st.st_mode)) {
+		enter(&f->p[i], start_dir(i), NULL);
+		return;
+	}
+#ifdef CONFIG_SCREEN_MEDIA
+	/* on the file the viewer showed last, if it is in this directory */
+	if (i == kept.active && media_selected()[0]) {
+		char dir[PATH_MAX];
+
+		files_parent(dir, sizeof(dir), media_selected());
+		if (!strcmp(dir, kept.dir[i]))
+			name = files_base(media_selected());
+	}
+#endif
+	enter(&f->p[i], kept.dir[i], name);
+}
+
 static void on_watch(lv_timer_t *t)
 {
 	struct files *f = lv_timer_get_user_data(t);
@@ -1500,8 +1613,9 @@ static void *files_init(lv_obj_t *parent, lv_obj_t **root)
 		a.x1 = body.x1 + i * (half + gap);
 		a.x2 = a.x1 + half - 1;
 		panel_create(f, i, &a);
-		enter(&f->p[i], start_dir(i), NULL);
+		restore(f, i);
 	}
+	f->active = kept.set ? kept.active : 0;
 	f->job_seen = (unsigned)-1;
 	f->watch = lv_timer_create(on_watch, WATCH_MS, f);
 	lv_obj_update_layout(f->scr);
@@ -1535,6 +1649,7 @@ static void files_deinit(void *self)
 {
 	struct files *f = self;
 
+	keep(f);
 	view_input_release(f);
 	lv_timer_delete(f->watch);
 	if (f->waiting)	/* leaving while it runs: it stops */

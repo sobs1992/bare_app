@@ -103,6 +103,11 @@ struct game_def {
 extern const struct game_def *const games[];
 /* The stress test (GAME_BENCH): a game, but a round button of home */
 extern const struct game_def game_bench;
+/* The media viewer's player (SCREEN_MEDIA): the file media_select() named */
+extern const struct game_def game_media;
+void media_select(const char *path);
+/* That file, or the one the viewer showed last ("" none) */
+const char *media_selected(void);
 
 /* One entry of a game; def NULL: no game */
 struct game_ref {

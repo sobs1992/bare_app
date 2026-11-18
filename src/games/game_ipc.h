@@ -71,6 +71,18 @@ struct game_shm {
 	GAME_ATOMIC(uint32_t) full_size[3];	/* game: width | height << 16 */
 };
 
+/*
+ * The rest of the header from GAME_SHM_USER on is the game's own, for a
+ * game whose game_def knows what it says (bare_app_media's state,
+ * games/media_status.h); zero for the others.
+ */
+#define GAME_SHM_USER 2048
+
+static inline void *game_shm_user(struct game_shm *s)
+{
+	return (uint8_t *)s + GAME_SHM_USER;
+}
+
 static inline size_t game_shm_size(const struct game_shm *s)
 {
 	return GAME_SHM_HEADER + 3 * (size_t)s->height * s->stride +

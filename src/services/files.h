@@ -60,6 +60,7 @@ struct files_job {
 	size_t size;		/* of the block */
 	enum files_op op;
 	bool overwrite;		/* COPY, MOVE: replace what is there of the same name */
+	bool card_rw;		/* may write onto the games card (files_job_on_card()) */
 	char dir[PATH_MAX];
 	char name[FILES_NAME_MAX];
 	char *text;		/* SAVE: inside the block */
@@ -72,6 +73,29 @@ struct files_job {
 struct files_job *files_job_new(enum files_op op, int n, const char *text, size_t len);
 /* A copy of it (one block) */
 struct files_job *files_job_dup(const struct files_job *j);
+
+/*
+ * The games card (/usr/sbin/games-mount): its partitions are mounted
+ * read-only, each on a directory listed in FILES_CARD_STATE ("device
+ * directory", a line each). A job with card_rw writes to them all the
+ * same: each one it writes to that is read-only is remounted writable for
+ * the job and read-only again after it. Without card_rw it fails (EROFS).
+ */
+#define FILES_CARD_STATE "/run/games/mounted"
+/* The job would write onto a partition of the card that is read-only now
+ * (the screen asks before it sets card_rw) */
+bool files_job_on_card(const struct files_job *j);
+/* path (a file or directory, there or to be made) is on a partition of
+ * the card that is read-only now: it can be written with card_rw */
+bool files_card_ro(const char *path);
+/* For tests: another state file, the read-only test and the remount (0 or
+ * -errno); NULL each for FILES_CARD_STATE, statvfs(), mount -o remount */
+struct files_card_ops {
+	const char *state;
+	bool (*ro)(const char *dir);
+	int (*remount)(const char *dir, bool rw);
+};
+void files_card_test(const struct files_card_ops *ops);
 
 enum files_state {
 	FILES_IDLE,

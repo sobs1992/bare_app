@@ -1,4 +1,5 @@
 /* Files of the file manager (files.h) */
+#define _GNU_SOURCE	/* syncfs */
 #include "files.h"
 
 #include <dirent.h>
@@ -8,10 +9,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <spawn.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
+#include "core/log.h"
 #include "core/util.h"
+
+#define TAG "files"
 
 #define COPY_CHUNK (256 * 1024)
 #define SAVE_SUFFIX ".bare_app-new"
@@ -212,6 +219,179 @@ struct files_job *files_job_dup(const struct files_job *j)
 	if (j->text)
 		c->text = (char *)c + (j->text - (const char *)j);
 	return c;
+}
+
+/* ---- the games card ----------------------------------------------------------- */
+
+#define CARD_MAX 4	/* partitions of the card one job writes to */
+
+static struct files_card_ops card;
+
+void files_card_test(const struct files_card_ops *ops)
+{
+	card = ops ? *ops : (struct files_card_ops){ 0 };
+}
+
+/* dir resolved (links, ".."), or the nearest directory above it that is
+ * there (a directory to be made) */
+static bool resolve_dir(const char *dir, char *out)
+{
+	char p[PATH_MAX];
+
+	snprintf(p, sizeof(p), "%s", dir);
+	for (;;) {
+		if (realpath(p, out))
+			return true;
+		if (!strcmp(p, "/") || !p[0])
+			return false;
+		{
+			char up[PATH_MAX];
+
+			files_parent(up, sizeof(up), p);
+			memcpy(p, up, sizeof(p));
+		}
+	}
+}
+
+/* Where writing the entry path (made, deleted, renamed, written) writes:
+ * its directory, or for a link written through (SAVE) the target's */
+static bool entry_dir(const char *path, bool through, char *out)
+{
+	char real[PATH_MAX], dir[PATH_MAX];
+	struct stat st;
+
+	if (through && lstat(path, &st) == 0 && S_ISLNK(st.st_mode) && realpath(path, real)) {
+		files_parent(dir, sizeof(dir), real);
+		return resolve_dir(dir, out);
+	}
+	files_parent(dir, sizeof(dir), path);
+	return resolve_dir(dir, out);
+}
+
+/* The card's partition (its directory in the state file) that real, a
+ * resolved path, is on; false if none */
+static bool card_dir(const char *real, char *out, size_t size)
+{
+	FILE *f = fopen(card.state ? card.state : FILES_CARD_STATE, "re");
+	char line[PATH_MAX + 128];
+	size_t best = 0;
+
+	if (!f)
+		return false;
+	while (fgets(line, sizeof(line), f)) {
+		char *dir = strchr(line, ' ');
+		size_t n;
+
+		if (!dir)
+			continue;
+		dir++;
+		dir[strcspn(dir, "\n")] = '\0';
+		n = strlen(dir);
+		if (*dir == '/' && n > best && files_inside(real, dir)) {
+			snprintf(out, size, "%s", dir);
+			best = n;
+		}
+	}
+	fclose(f);
+	return best > 0;
+}
+
+static bool dir_ro(const char *dir)
+{
+	struct statvfs v;
+
+	if (card.ro)
+		return card.ro(dir);
+	return statvfs(dir, &v) == 0 && (v.f_flag & ST_RDONLY);
+}
+
+/* mount -o remount,rw|ro: the options it was mounted with stay (mount(2)
+ * alone would give some file systems their defaults, or refuse) */
+static int remount(const char *dir, bool rw)
+{
+	char *const argv[] = { (char *)"mount", (char *)"-o", (char *)(rw ? "remount,rw" : "remount,ro"),
+			       (char *)dir, NULL };
+	extern char **environ;
+	pid_t pid;
+	int st, fd;
+
+	if (card.remount)
+		return card.remount(dir, rw);
+	if (!rw && (fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC)) >= 0) {
+		syncfs(fd);
+		close(fd);
+	}
+	if ((st = posix_spawnp(&pid, "mount", NULL, NULL, argv, environ)) != 0)
+		return -st;
+	while (waitpid(pid, &st, 0) < 0)
+		if (errno != EINTR)
+			return -errno;
+	return WIFEXITED(st) && WEXITSTATUS(st) == 0 ? 0 : -EROFS;
+}
+
+/* d into out[] unless it is there (n of max) */
+static void add_once(char out[][PATH_MAX], int *n, int max, const char *d)
+{
+	for (int k = 0; k < *n; k++)
+		if (!strcmp(out[k], d))
+			return;
+	if (*n < max)
+		snprintf(out[(*n)++], PATH_MAX, "%s", d);
+}
+
+/* The resolved directories the job writes in, each once: n of them */
+static int job_dirs(const struct files_job *j, char out[][PATH_MAX], int max)
+{
+	char d[PATH_MAX];
+	int n = 0;
+
+	switch (j->op) {
+	case FILES_COPY:
+	case FILES_MOVE:
+	case FILES_MKDIR:
+	case FILES_MKFILE:
+		if (resolve_dir(j->dir, d))
+			add_once(out, &n, max, d);
+		break;
+	case FILES_SAVE:
+		if (entry_dir(j->dir, true, d))
+			add_once(out, &n, max, d);
+		break;
+	default:
+		break;
+	}
+	/* sources that go (MOVE, DELETE) or are renamed */
+	if (j->op == FILES_MOVE || j->op == FILES_DELETE || j->op == FILES_RENAME)
+		for (int i = 0; i < j->n; i++)
+			if (entry_dir(j->src[i], false, d))
+				add_once(out, &n, max, d);
+	return n;
+}
+
+/* The card's read-only partitions the job writes to, each once */
+static int job_card(const struct files_job *j, char out[][PATH_MAX], int max)
+{
+	char dirs[2 * CARD_MAX][PATH_MAX], c[PATH_MAX];
+	int nd = job_dirs(j, dirs, 2 * CARD_MAX), n = 0;
+
+	for (int i = 0; i < nd; i++)
+		if (card_dir(dirs[i], c, sizeof(c)) && dir_ro(c))
+			add_once(out, &n, max, c);
+	return n;
+}
+
+bool files_job_on_card(const struct files_job *j)
+{
+	char c[CARD_MAX][PATH_MAX];
+
+	return job_card(j, c, CARD_MAX) > 0;
+}
+
+bool files_card_ro(const char *path)
+{
+	char d[PATH_MAX], c[PATH_MAX];
+
+	return resolve_dir(path, d) && card_dir(d, c, sizeof(c)) && dir_ro(c);
 }
 
 struct run {
@@ -619,7 +799,8 @@ static int run_job(struct run *r)
 void files_run(const struct files_job *j, files_progress_cb cb, void *ud, const volatile bool *cancel)
 {
 	struct run r = { .j = j, .cb = cb, .ud = ud, .cancel = cancel };
-	int err;
+	char rw[CARD_MAX][PATH_MAX];
+	int err = 0, nrw = 0;
 
 	r.p.state = FILES_RUNNING;
 	r.p.op = j->op;
@@ -631,7 +812,28 @@ void files_run(const struct files_job *j, files_progress_cb cb, void *ud, const 
 		return;
 	}
 	report(&r, true);
-	err = run_job(&r);
+	/* the card's partitions it writes to writable for it */
+	if (j->card_rw)
+		nrw = job_card(j, rw, CARD_MAX);
+	for (int i = 0; i < nrw; i++) {
+		err = remount(rw[i], true);
+		if (err) {
+			nrw = i;
+			fail(&r, -err, rw[i]);
+			break;
+		}
+		LOGI(TAG, "%s writable", rw[i]);
+	}
+	if (!err)
+		err = run_job(&r);
+	for (int i = 0; i < nrw; i++) {
+		int e = remount(rw[i], false);
+
+		if (e)
+			LOGW(TAG, "%s stays writable: %s", rw[i], strerror(-e));
+		else
+			LOGI(TAG, "%s read-only again", rw[i]);
+	}
 	free(r.buf);
 	r.p.state = err == -ECANCELED ? FILES_CANCELLED : err ? FILES_FAILED : FILES_DONE;
 	r.p.current[0] = '\0';

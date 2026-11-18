@@ -32,6 +32,11 @@
 #include "services/tasks.h"
 #endif
 #endif
+#ifdef CONFIG_SCREEN_FILES
+#include <errno.h>
+#include <sys/stat.h>
+#include "services/files.h"
+#endif
 #if defined(CONFIG_WIFI) && defined(CONFIG_PLATFORM_OGA)
 #include "drivers/wifi_wpa.h"
 #endif
@@ -3265,6 +3270,192 @@ out:
 }
 #endif
 
+#ifdef CONFIG_SCREEN_FILES
+/* The games card in a directory: "read-only" is a directory without write
+ * permission (EACCES for the job), the remount gives it back or takes it */
+static struct {
+	char dir[256];
+	bool ro;
+	int rw_calls, ro_calls;
+	int fail_rw;		/* -errno the remount to rw returns */
+} fcard;
+
+static bool fcard_ro(const char *dir)
+{
+	return !strcmp(dir, fcard.dir) && fcard.ro;
+}
+
+static int fcard_remount(const char *dir, bool rw)
+{
+	if (strcmp(dir, fcard.dir))
+		return -EINVAL;
+	if (rw && fcard.fail_rw)
+		return fcard.fail_rw;
+	if (rw)
+		fcard.rw_calls++;
+	else
+		fcard.ro_calls++;
+	fcard.ro = !rw;
+	chmod(dir, rw ? 0755 : 0555);
+	{
+		char sub[300];
+
+		snprintf(sub, sizeof(sub), "%s/doom", dir);
+		chmod(sub, rw ? 0755 : 0555);
+	}
+	return 0;
+}
+
+static struct files_progress fcard_last;
+
+static void fcard_progress(const struct files_progress *p, void *ud)
+{
+	(void)ud;
+	fcard_last = *p;
+}
+
+static struct files_job *fcard_job(enum files_op op, const char *dir, const char *name, const char *src)
+{
+	struct files_job *j = files_job_new(op, src ? 1 : 0, op == FILES_SAVE ? "text\n" : NULL, 5);
+
+	if (j) {
+		snprintf(j->dir, sizeof(j->dir), "%s", dir);
+		snprintf(j->name, sizeof(j->name), "%s", name ? name : "");
+		if (src)
+			snprintf(j->src[0], sizeof(j->src[0]), "%s", src);
+	}
+	return j;
+}
+
+/* Which jobs write onto the card (through /games' links too), that the
+ * card is writable only while such a job with card_rw runs */
+static void test_files_card(void)
+{
+	char root[] = "/tmp/bare_app_card_XXXXXX", p[600], q[600], state[64], data[64], games[64];
+	struct files_card_ops ops = { state, fcard_ro, fcard_remount };
+	struct files_job *j;
+	struct stat st;
+	FILE *f;
+	int r;
+
+	if (!mkdtemp(root)) {
+		CHECK(!"mkdtemp");
+		return;
+	}
+	snprintf(fcard.dir, sizeof(fcard.dir), "%s/card", root);
+	snprintf(data, sizeof(data), "%s/data", root);
+	snprintf(games, sizeof(games), "%s/games", root);
+	snprintf(state, sizeof(state), "%s/mounted", root);
+	mkdir(fcard.dir, 0755);
+	mkdir(data, 0755);
+	mkdir(games, 0755);
+	snprintf(p, sizeof(p), "%s/doom", fcard.dir);
+	mkdir(p, 0755);
+	snprintf(q, sizeof(q), "%s/doom", games);
+	CHECK(symlink(p, q) == 0);		/* /games of links (two partitions) */
+	snprintf(p, sizeof(p), "%s/doom/game.ini", fcard.dir);
+	f = fopen(p, "w");
+	if (f) {
+		fputs("x\n", f);
+		fclose(f);
+	}
+	snprintf(p, sizeof(p), "%s/a.txt", data);
+	f = fopen(p, "w");
+	if (f) {
+		fputs("a\n", f);
+		fclose(f);
+	}
+	f = fopen(state, "w");
+	if (f) {
+		fprintf(f, "/dev/mmcblk0p1 %s\n", fcard.dir);
+		fclose(f);
+	}
+	chmod(fcard.dir, 0555);
+	snprintf(p, sizeof(p), "%s/doom", fcard.dir);
+	chmod(p, 0555);
+	fcard.ro = true;
+	files_card_test(&ops);
+
+	/* where things are */
+	snprintf(p, sizeof(p), "%s/doom/new.txt", games);
+	CHECK(files_card_ro(p));		/* not there yet, through the link */
+	CHECK(!files_card_ro(data));
+	snprintf(p, sizeof(p), "%s/doom", fcard.dir);
+
+	/* which jobs write there */
+	j = fcard_job(FILES_MKFILE, p, "new.txt", NULL);
+	CHECK(j && files_job_on_card(j));
+	free(j);
+	snprintf(q, sizeof(q), "%s/a.txt", data);
+	snprintf(p, sizeof(p), "%s/doom", games);
+	j = fcard_job(FILES_COPY, p, NULL, q);	/* data -> card through the link */
+	CHECK(j && files_job_on_card(j));
+	free(j);
+	snprintf(q, sizeof(q), "%s/doom/game.ini", games);
+	j = fcard_job(FILES_COPY, data, NULL, q);	/* card -> data: only read */
+	CHECK(j && !files_job_on_card(j));
+	free(j);
+	j = fcard_job(FILES_MOVE, data, NULL, q);	/* card -> data: the source goes */
+	CHECK(j && files_job_on_card(j));
+	free(j);
+	j = fcard_job(FILES_DELETE, "", NULL, q);
+	CHECK(j && files_job_on_card(j));
+	free(j);
+	j = fcard_job(FILES_SAVE, q, NULL, NULL);
+	CHECK(j && files_job_on_card(j));
+	free(j);
+	snprintf(q, sizeof(q), "%s/a.txt", data);
+	j = fcard_job(FILES_SAVE, q, NULL, NULL);
+	CHECK(j && !files_job_on_card(j));
+	free(j);
+
+	/* without card_rw: refused by the file system, nothing remounted */
+	snprintf(p, sizeof(p), "%s/doom", games);
+	j = fcard_job(FILES_MKFILE, p, "new.txt", NULL);
+	if (j) {
+		files_run(j, fcard_progress, NULL, NULL);
+		CHECK(fcard_last.state == FILES_FAILED && fcard.rw_calls == 0 && fcard.ro_calls == 0);
+		/* with it: writable for the job, read-only after */
+		j->card_rw = true;
+		files_run(j, fcard_progress, NULL, NULL);
+		CHECK(fcard_last.state == FILES_DONE);
+		CHECK(fcard.rw_calls == 1 && fcard.ro_calls == 1 && fcard.ro);
+		snprintf(q, sizeof(q), "%s/doom/new.txt", fcard.dir);
+		CHECK(stat(q, &st) == 0);
+		free(j);
+	}
+	/* the remount refused: the job fails before it writes, nothing to undo */
+	fcard.fail_rw = -EPERM;
+	j = fcard_job(FILES_MKDIR, p, "dir", NULL);
+	if (j) {
+		j->card_rw = true;
+		files_run(j, fcard_progress, NULL, NULL);
+		CHECK(fcard_last.state == FILES_FAILED && fcard_last.err == EPERM);
+		CHECK(fcard.ro_calls == 1 && fcard.ro);
+		snprintf(q, sizeof(q), "%s/doom/dir", fcard.dir);
+		CHECK(stat(q, &st) < 0);
+		free(j);
+	}
+	fcard.fail_rw = 0;
+	/* writable already (games-mount rw): left as it is */
+	fcard_remount(fcard.dir, true);
+	fcard.rw_calls = 0;
+	j = fcard_job(FILES_MKDIR, p, "dir", NULL);
+	if (j) {
+		CHECK(!files_job_on_card(j));
+		j->card_rw = true;
+		files_run(j, fcard_progress, NULL, NULL);
+		CHECK(fcard_last.state == FILES_DONE && fcard.rw_calls == 0 && fcard.ro_calls == 1 && !fcard.ro);
+		free(j);
+	}
+
+	files_card_test(NULL);
+	snprintf(p, sizeof(p), "chmod -R u+w %s; rm -rf %s", root, root);
+	r = system(p);
+	(void)r;
+}
+#endif
+
 /* A GO Ultra-like system in a directory: two clusters, a battery zone to
  * leave out, an eMMC with boot areas, a game started by bare_app */
 static void test_sysmon(void)
@@ -3586,6 +3777,9 @@ int main(void)
 #endif
 #if defined(CONFIG_SYSMON) && defined(CONFIG_SCREEN_TASKS)
 	test_tasks();
+#endif
+#ifdef CONFIG_SCREEN_FILES
+	test_files_card();
 #endif
 #if defined(CONFIG_WIFI) && defined(CONFIG_PLATFORM_OGA)
 	test_wpa();
