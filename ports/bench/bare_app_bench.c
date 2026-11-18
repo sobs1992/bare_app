@@ -23,6 +23,12 @@
  *        and read back (texture path; bits of the 32-bit texel);
  *   and the kernel log: GPU faults, Oopses.
  *
+ * The fur's shells grow one at a time up to -shells while a frame takes
+ * less than FRAME_LO_MS and go back by a third when one takes more than
+ * FRAME_HI_MS: a slow GPU (the GO Advance's Mali-G31) gets as much as it
+ * draws in time. A GPU job running past the kernel's timeout (panfrost:
+ * 500 ms) is reset, and on the RK3326 that reset hangs the whole board.
+ *
  * Under bare_app it shows the donut and the counters; B ends it, A hides
  * the text. On its own (no bare_app descriptors) it runs -t seconds
  * without a picture and prints the counters. Everything goes to the log
@@ -96,6 +102,26 @@ static struct {
 				 * gpu: no OpenGL at all (only the memory checks) */
 	bool prof;		/* time the parts of a frame */
 } cfg = { 600, "bench.log", false, 24, { 0 }, 0, 16, 1.25f, 32, 4, false, NULL, "", false };
+
+/* The fur's shells drawn now (1..cfg.shells), by the time of a frame */
+#define FRAME_LO_MS 160
+#define FRAME_HI_MS 250
+static int shells_now = 1;
+
+static void shells_adapt(double frame_ms)
+{
+	static int calm;	/* frames since the last change */
+
+	if (++calm < 3)		/* the new number seen in a frame or two first */
+		return;
+	if (frame_ms > FRAME_HI_MS && shells_now > 1) {
+		shells_now = shells_now * 2 / 3 > 0 ? shells_now * 2 / 3 : 1;
+		calm = 0;
+	} else if (frame_ms < FRAME_LO_MS && shells_now < cfg.shells) {
+		shells_now++;
+		calm = 0;
+	}
+}
 
 static bool off(const char *part)
 {
@@ -453,10 +479,14 @@ static void *kmsg_thread(void *arg)
 
 /* ---- sensors ---------------------------------------------------------------------- */
 
+/* Two temperatures: the CPU's (cpu-thermal, else soc-thermal: the GO
+ * Advance's) and the DDR's, else the GPU's (the GO Advance has no DDR
+ * sensor); ddr_name says which */
 static struct {
 	char cpu_temp[128], ddr_temp[128], gpu_freq[160], cpu_freq[2][128];
+	const char *ddr_name;
 	int cpu_c, ddr_c, gpu_mhz, cpu_mhz[2];
-} sens;
+} sens = { .ddr_name = "DDR" };
 
 static int read_int(const char *path)
 {
@@ -490,10 +520,14 @@ static void sensors_find(void)
 		if (fgets(type, sizeof(type), f)) {
 			type[strcspn(type, "\n")] = 0;
 			snprintf(path, sizeof(path), "/sys/class/thermal/thermal_zone%d/temp", i);
-			if (!strcmp(type, "cpu-thermal") || (!sens.cpu_temp[0] && strstr(type, "cpu")))
+			if (!strcmp(type, "cpu-thermal") ||
+			    (!sens.cpu_temp[0] && (strstr(type, "cpu") || strstr(type, "soc"))))
 				snprintf(sens.cpu_temp, sizeof(sens.cpu_temp), "%s", path);
-			else if (strstr(type, "ddr"))
+			else if (strstr(type, "ddr") ||
+				 (strstr(type, "gpu") && !(sens.ddr_temp[0] && !strcmp(sens.ddr_name, "DDR")))) {
 				snprintf(sens.ddr_temp, sizeof(sens.ddr_temp), "%s", path);
+				sens.ddr_name = strstr(type, "ddr") ? "DDR" : "GPU";
+			}
 		}
 		fclose(f);
 	}
@@ -930,7 +964,7 @@ static void gpu_init(int w, int h)
 	glGetIntegerv(GL_MAJOR_VERSION, &major);
 	glGetIntegerv(GL_MINOR_VERSION, &minor);
 	g.compute = major > 3 || (major == 3 && minor >= 1);
-	logm(false, "GL: %s, %s; scene %dx%d, frame %dx%d, %d shells, compute checks %s",
+	logm(false, "GL: %s, %s; scene %dx%d, frame %dx%d, up to %d shells, compute checks %s",
 	     (const char *)glGetString(GL_RENDERER), (const char *)glGetString(GL_VERSION), g.sw,
 	     g.sh, w, h, cfg.shells, g.compute ? "on" : "off (no OpenGL ES 3.1)");
 
@@ -1030,8 +1064,8 @@ static void draw_scene(double t, uint32_t frame)
 	glBindTexture(GL_TEXTURE_2D, g.fur_tex);
 	glUniform1i(glGetUniformLocation(g.fur_prog, "fur"), 0);
 	glBindVertexArray(g.vao);
-	for (int s = 0; s < cfg.shells && !off("fur"); s++) {
-		glUniform1f(glGetUniformLocation(g.fur_prog, "shell"), (float)s / cfg.shells);
+	for (int s = 0; s < shells_now && !off("fur"); s++) {
+		glUniform1f(glGetUniformLocation(g.fur_prog, "shell"), (float)s / shells_now);
 		glDrawElements(GL_TRIANGLES, g.n_idx, GL_UNSIGNED_INT, 0);
 	}
 	glBindVertexArray(0);
@@ -1320,8 +1354,7 @@ static void overlay(struct canvas *c, double elapsed)
 	snprintf(line, sizeof(line), TR("GPU %d MHz   CPU %d/%d MHz", "GPU %d МГц   CPU %d/%d МГц"),
 		 sens.gpu_mhz, sens.cpu_mhz[0], sens.cpu_mhz[1]);
 	text(c, ft, x, y += lh, C_TEXT, line);
-	snprintf(line, sizeof(line), TR("CPU %d °C   DDR %d °C", "CPU %d °C   DDR %d °C"), sens.cpu_c,
-		 sens.ddr_c);
+	snprintf(line, sizeof(line), "CPU %d °C   %s %d °C", sens.cpu_c, sens.ddr_name, sens.ddr_c);
 	text(c, ft, x, y += lh, sens.ddr_c >= 85 || sens.cpu_c >= 85 ? C_WARN : C_TEXT, line);
 	y += lh / 3;
 
@@ -1396,10 +1429,10 @@ static void summary(const char *what, double elapsed)
 	char bits[400];
 
 	logm(true, "%s after %.0f s: %llu errors; kernel: %llu GPU faults, %llu oopses, %llu warnings; "
-	     "CPU %d °C, DDR %d °C, GPU %d MHz, %.1f fps", what, elapsed,
+	     "CPU %d °C, %s %d °C, GPU %d MHz, %.1f fps, %d shells", what, elapsed,
 	     (unsigned long long)total_errors(), (unsigned long long)kern.gpu_fault,
-	     (unsigned long long)kern.oops, (unsigned long long)kern.warn, sens.cpu_c, sens.ddr_c,
-	     sens.gpu_mhz, fps);
+	     (unsigned long long)kern.oops, (unsigned long long)kern.warn, sens.cpu_c, sens.ddr_name, sens.ddr_c,
+	     sens.gpu_mhz, fps, shells_now);
 	for (int d = 0; d < D_COUNT; d++) {
 		bits_text(&det[d], d == D_TEX ? 32 : 64, bits, sizeof(bits));
 		logm(true, "  %s: %llu passes, %llu %s checked, %llu errors (memory right %llu, wrong %llu)%s%s",
@@ -1582,8 +1615,9 @@ checkers:
 				fps_t = t;
 			}
 			if (t - last_min >= 60 || (!linked && t - last_s >= 10)) {
-				logm(t - last_min >= 60, "CPU %d °C DDR %d °C GPU %d MHz; errors MEM %llu; kernel GPU "
-				     "faults %llu oops %llu; passes MEM %llu", sens.cpu_c, sens.ddr_c, sens.gpu_mhz,
+				logm(t - last_min >= 60, "CPU %d °C %s %d °C GPU %d MHz; errors MEM %llu; kernel GPU "
+				     "faults %llu oops %llu; passes MEM %llu", sens.cpu_c, sens.ddr_name, sens.ddr_c,
+				     sens.gpu_mhz,
 				     (unsigned long long)det[D_MEM].errors, (unsigned long long)kern.gpu_fault,
 				     (unsigned long long)kern.oops, (unsigned long long)det[D_MEM].passes);
 				if (t - last_min >= 60)
@@ -1648,6 +1682,9 @@ checkers:
 				quit = true;
 		}
 		p4 = now_s();
+		/* the frame's time but the checks (they wait for the GPU now and then) */
+		if (frame > 0)
+			shells_adapt((p4 - p0 - (p3 - p2)) * 1e3);
 		if (cfg.prof && frame % 30 == 0)
 			logm(false, "ms: upload %.1f, draw+read %.1f, checks %.1f, copy+text %.1f",
 			     (p1 - p0) * 1e3, (p2 - p1) * 1e3, (p3 - p2) * 1e3, (p4 - p3) * 1e3);
@@ -1671,9 +1708,9 @@ checkers:
 					all.down[b] += det[d].down[b];
 				}
 			bits_text(&all, 64, bits, sizeof(bits));
-			logm(t - last_min >= 60, "%.1f fps; CPU %d °C DDR %d °C GPU %d MHz; errors MEM %llu "
+			logm(t - last_min >= 60, "%.1f fps, %d shells; CPU %d °C %s %d °C GPU %d MHz; errors MEM %llu "
 			     "GPU %llu CPU %llu TEX %llu; kernel GPU faults %llu oops %llu; passes MEM %llu "
-			     "GPU %llu TEX %llu%s%s", fps, sens.cpu_c, sens.ddr_c, sens.gpu_mhz,
+			     "GPU %llu TEX %llu%s%s", fps, shells_now, sens.cpu_c, sens.ddr_name, sens.ddr_c, sens.gpu_mhz,
 			     (unsigned long long)det[D_MEM].errors, (unsigned long long)det[D_GPU].errors,
 			     (unsigned long long)det[D_CPU].errors, (unsigned long long)det[D_TEX].errors,
 			     (unsigned long long)kern.gpu_fault, (unsigned long long)kern.oops,
