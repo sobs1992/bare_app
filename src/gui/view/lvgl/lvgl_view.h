@@ -79,7 +79,8 @@ const char *ui_volume_symbol(int percent);
 /* Status icons: a symbol's label exactly as wide as its glyph (ui_icon_w),
  * so the gaps between icons are the row's own. The volume is the speaker
  * with both waves dim under the level in white (muted: all dim): as wide at
- * every level, nothing moves when it changes, and it reads as a gauge */
+ * every level, nothing moves when it changes, and it reads as a gauge;
+ * muted it is crossed out */
 int32_t ui_icon_w(const lv_font_t *font, const char *symbol);
 lv_obj_t *ui_icon_create(lv_obj_t *parent, const lv_font_t *font, const char *symbol);
 lv_obj_t *ui_volume_icon_create(lv_obj_t *parent, const lv_font_t *font);

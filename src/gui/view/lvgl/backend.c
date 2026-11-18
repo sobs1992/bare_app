@@ -90,8 +90,37 @@ lv_obj_t *ui_icon_create(lv_obj_t *parent, const lv_font_t *font, const char *sy
 	return l;
 }
 
+/* Muted (LV_STATE_CHECKED): a stroke across the dim speaker, edged in the
+ * dark so it stands out of it */
+static void on_volume_draw(lv_event_t *e)
+{
+	lv_obj_t *box = lv_event_get_current_target_obj(e);
+	lv_layer_t *layer = lv_event_get_layer(e);
+	lv_draw_line_dsc_t d;
+	lv_area_t a;
+	int32_t w = LV_MAX(ui_px(2), 2), dy;
+
+	if (!lv_obj_has_state(box, LV_STATE_CHECKED))
+		return;
+	lv_obj_get_coords(box, &a);
+	dy = lv_area_get_height(&a) / 6;	/* the glyph sits inside the line's height */
+	lv_draw_line_dsc_init(&d);
+	d.p1.x = a.x1 + w;
+	d.p1.y = a.y1 + dy;
+	d.p2.x = a.x2 - w;
+	d.p2.y = a.y2 - dy;
+	d.round_start = d.round_end = 1;
+	d.color = UI_COLOR_BG2;
+	d.width = w + 2 * LV_MAX(ui_px(1), 1);
+	lv_draw_line(layer, &d);
+	d.color = lv_color_white();
+	d.width = w;
+	lv_draw_line(layer, &d);
+}
+
 /* The volume: the whole speaker with both waves dim under the level's
- * symbol in white (muted: all dim), so the icon is as wide at every level */
+ * symbol in white (muted: all dim and crossed out), so the icon is as wide
+ * at every level */
 lv_obj_t *ui_volume_icon_create(lv_obj_t *parent, const lv_font_t *font)
 {
 	lv_obj_t *box = lv_obj_create(parent), *under, *over;
@@ -104,6 +133,7 @@ lv_obj_t *ui_volume_icon_create(lv_obj_t *parent, const lv_font_t *font)
 	lv_obj_set_style_text_opa(under, LV_OPA_50, 0);
 	over = ui_icon_create(box, font, LV_SYMBOL_VOLUME_MAX);
 	lv_obj_set_style_text_color(over, lv_color_white(), 0);
+	lv_obj_add_event_cb(box, on_volume_draw, LV_EVENT_DRAW_POST, NULL);
 	return box;
 }
 
@@ -115,6 +145,10 @@ void ui_volume_icon_set(lv_obj_t *icon, int percent)
 	lv_obj_set_hidden(over, percent == 0);
 	if (percent > 0)
 		ui_set_text(over, ui_volume_symbol(percent));
+	if ((percent == 0) != lv_obj_has_state(icon, LV_STATE_CHECKED)) {
+		lv_obj_set_state(icon, LV_STATE_CHECKED, percent == 0);
+		lv_obj_invalidate(icon);
+	}
 }
 
 void ui_volume_osd(int percent)
