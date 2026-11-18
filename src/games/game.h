@@ -87,10 +87,11 @@ struct game_def {
 	/*
 	 * Optional: what control c (enum gp_button, GAME_STICK_LEFT or
 	 * GAME_STICK_RIGHT) does in the entry's game, in the current
-	 * language, for its controls screen; NULL or "" if nothing is known.
-	 * The text may change with the next call.
+	 * language, for its controls screen, on platform pf (a game whose
+	 * buttons differ by board); NULL or "" if nothing is known. The text
+	 * may change with the next call.
 	 */
-	const char *(*label)(int entry, int c);
+	const char *(*label)(int entry, int c, const struct platform *pf);
 };
 
 /* game_def.label(): the sticks after the buttons */
@@ -121,7 +122,7 @@ const char *game_title(struct game_ref g);
 const char *game_hint(struct game_ref g, const struct platform *pf);
 bool game_trigger_volume(struct game_ref g);
 /* What control c (game_def.label()) does in the game; NULL if not known */
-const char *game_control_label(struct game_ref g, int c);
+const char *game_control_label(struct game_ref g, int c, const struct platform *pf);
 /* A control by its name in the games' ini files ("a", "l1", "up", "stick",
  * "rstick": bare_app_wine's [keys]), -1 if none */
 int game_control_by_name(const char *name);

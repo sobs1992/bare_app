@@ -3336,6 +3336,52 @@ static void test_control_names(void)
 #endif
 
 #ifdef CONFIG_GAME_WINE
+#ifdef CONFIG_GAME_HALFLIFE
+/*
+ * What Half-Life's buttons do: config.cfg's binds (as the game's menu left
+ * them), the engine's defaults without the file, nothing for a pad button
+ * the file unbound; Start and Back (F1, F2) are the engine's own
+ */
+static void test_halflife_labels(void)
+{
+	extern const struct game_def game_halflife;
+	char root[] = "/tmp/bare_app_test_hlXXXXXX", path[256];
+	struct game_ref g = { &game_halflife, 0 };
+	FILE *f;
+
+	CHECK(mkdtemp(root) != NULL);
+	setenv("BARE_APP_HALFLIFE_DATA", root, 1);
+	i18n_set("en");
+	/* no config.cfg: the defaults */
+	CHECK(!strcmp(game_control_label(g, GP_A, NULL), "jump"));
+	CHECK(!strcmp(game_control_label(g, GP_Y, NULL), "flashlight"));
+	CHECK(!strcmp(game_control_label(g, GP_F3, NULL), "quick save"));
+	CHECK(!strcmp(game_control_label(g, GAME_STICK_RIGHT, NULL), "look"));
+	snprintf(path, sizeof(path), "%s/valve", root);
+	CHECK(mkdir(path, 0755) == 0);
+	snprintf(path, sizeof(path), "%s/valve/config.cfg", root);
+	f = fopen(path, "w");
+	CHECK(f != NULL);
+	if (!f)
+		return;
+	fputs("// comment bind \"A_BUTTON\" \"+duck\"\nbind \"a_button\" \"+attack\"\n"
+	      "bind \"Y_BUTTON\" \"say hello\"\nbind \"F6\" \"savequick\"\n", f);
+	fclose(f);
+	CHECK(!strcmp(game_control_label(g, GP_A, NULL), "fire"));		/* the file's, any case */
+	CHECK(!strcmp(game_control_label(g, GP_Y, NULL), "say hello"));	/* a command as it is */
+	CHECK(game_control_label(g, GP_X, NULL) == NULL);			/* unbound by the file */
+	CHECK(!strcmp(game_control_label(g, GP_F1, NULL), "menu"));		/* Start: the engine's */
+	CHECK(!strcmp(game_control_label(g, GP_F2, NULL), "pause"));
+	CHECK(!strcmp(game_control_label(g, GP_F4, NULL), "quick load"));	/* F7's default */
+	CHECK(game_control_label(g, GP_F5, NULL) == NULL);
+	unlink(path);
+	snprintf(path, sizeof(path), "%s/valve", root);
+	rmdir(path);
+	rmdir(root);
+	unsetenv("BARE_APP_HALFLIFE_DATA");
+}
+#endif
+
 /*
  * What a Windows game's controls do (game_control_label()): wine.ini's
  * [labels] and [labels.ru], else what [keys] sends, bare_app_wine's
@@ -3367,28 +3413,28 @@ static void test_game_labels(void)
 	CHECK(game_entries(&game_wine, true) == 1);
 
 	i18n_set("en");
-	CHECK(!strcmp(game_control_label(g, GP_A), "attack"));		/* [labels] */
-	CHECK(!strcmp(game_control_label(g, GAME_STICK_LEFT), "walk"));
-	CHECK(!strcmp(game_control_label(g, GP_L1), "Num 5"));		/* [keys] */
-	CHECK(!strcmp(game_control_label(g, GP_R2), "left click"));
-	CHECK(!strcmp(game_control_label(g, GP_X), "Enter"));		/* default */
-	CHECK(!strcmp(game_control_label(g, GP_Y), "Space"));
-	CHECK(!strcmp(game_control_label(g, GP_UP), "cursor"));		/* dpad = mouse */
-	CHECK(!strcmp(game_control_label(g, GAME_STICK_RIGHT), "Home/End/Del/PgDn"));
-	CHECK(game_control_label(g, GP_B) == NULL);			/* none */
-	CHECK(game_control_label(g, GP_NONE) == NULL);
-	CHECK(game_control_label(g, GP_F5) == NULL);			/* nothing given */
+	CHECK(!strcmp(game_control_label(g, GP_A, NULL), "attack"));		/* [labels] */
+	CHECK(!strcmp(game_control_label(g, GAME_STICK_LEFT, NULL), "walk"));
+	CHECK(!strcmp(game_control_label(g, GP_L1, NULL), "Num 5"));		/* [keys] */
+	CHECK(!strcmp(game_control_label(g, GP_R2, NULL), "left click"));
+	CHECK(!strcmp(game_control_label(g, GP_X, NULL), "Enter"));		/* default */
+	CHECK(!strcmp(game_control_label(g, GP_Y, NULL), "Space"));
+	CHECK(!strcmp(game_control_label(g, GP_UP, NULL), "cursor"));		/* dpad = mouse */
+	CHECK(!strcmp(game_control_label(g, GAME_STICK_RIGHT, NULL), "Home/End/Del/PgDn"));
+	CHECK(game_control_label(g, GP_B, NULL) == NULL);			/* none */
+	CHECK(game_control_label(g, GP_NONE, NULL) == NULL);
+	CHECK(game_control_label(g, GP_F5, NULL) == NULL);			/* nothing given */
 #ifdef CONFIG_LANG_RU
 	i18n_set("ru");
-	CHECK(!strcmp(game_control_label(g, GP_A), "удар"));		/* [labels.ru] */
-	CHECK(!strcmp(game_control_label(g, GP_X), "Enter"));
-	CHECK(!strcmp(game_control_label(g, GP_Y), "Пробел"));
-	CHECK(!strcmp(game_control_label(g, GAME_STICK_LEFT), "стрелки"));	/* not [labels] */
+	CHECK(!strcmp(game_control_label(g, GP_A, NULL), "удар"));		/* [labels.ru] */
+	CHECK(!strcmp(game_control_label(g, GP_X, NULL), "Enter"));
+	CHECK(!strcmp(game_control_label(g, GP_Y, NULL), "Пробел"));
+	CHECK(!strcmp(game_control_label(g, GAME_STICK_LEFT, NULL), "стрелки"));	/* not [labels] */
 	i18n_set("en");
 #endif
-	CHECK(!strcmp(game_control_label(g, GP_A), "attack"));
+	CHECK(!strcmp(game_control_label(g, GP_A, NULL), "attack"));
 	/* a combination: each key as shown */
-	CHECK(!strcmp(game_control_label(g, GP_L2), "Shift+P"));
+	CHECK(!strcmp(game_control_label(g, GP_L2, NULL), "Shift+P"));
 	CHECK(game_control_by_name("rstick") == GAME_STICK_RIGHT && game_control_by_name("L1") == GP_L1 &&
 	      game_control_by_name("vol+") < 0);
 
@@ -3432,6 +3478,9 @@ int main(void)
 #endif
 #ifdef CONFIG_GAME_WINE
 	test_game_labels();
+#ifdef CONFIG_GAME_HALFLIFE
+	test_halflife_labels();
+#endif
 #endif
 #ifdef CONFIG_SYSMON
 	test_sysmon();

@@ -12,3 +12,7 @@ CONFIG_GAME_DOOM_DIR="/data/doom"
 CONFIG_GAME_HOMM3=y
 CONFIG_GAME_HALFLIFE=y
 CONFIG_GAME_NATIVE=y
+# the stress test where Layers was (as on the GO Ultra); its log on the data partition
+# CONFIG_SCREEN_LAYERS is not set
+CONFIG_GAME_BENCH=y
+CONFIG_GAME_BENCH_DIR="/data/bench"

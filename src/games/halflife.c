@@ -13,6 +13,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <strings.h>
+#include <sys/stat.h>
 
 #include "core/log.h"
 #include "game.h"
@@ -245,6 +247,116 @@ static void halflife_info(int entry, struct game_info *gi)
 }
 
 /* L2 and R2 are the game's */
+/*
+ * What its buttons do: the engine's key of each button (xash3d-fwgs patch
+ * 0001: F1 is Start, F2 Back, F3 and F4 the keys of quick save and load)
+ * and what <data>/valve/config.cfg binds to it, so a change in the game's
+ * own menu shows here too; without the file the engine's default binds.
+ */
+static const char *const hl_keys[GAME_CONTROLS] = {
+	[GP_UP] = "DPAD_UP", [GP_DOWN] = "DPAD_DOWN", [GP_LEFT] = "DPAD_LEFT",
+	[GP_RIGHT] = "DPAD_RIGHT", [GP_A] = "A_BUTTON", [GP_B] = "B_BUTTON", [GP_X] = "X_BUTTON",
+	[GP_Y] = "Y_BUTTON", [GP_L1] = "L1_BUTTON", [GP_R1] = "R1_BUTTON", [GP_L2] = "L2_BUTTON",
+	[GP_R2] = "R2_BUTTON", [GP_SELECT] = "BACK_BUTTON", [GP_START] = "START_BUTTON",
+	[GP_F1] = "START_BUTTON", [GP_F2] = "BACK_BUTTON", [GP_F3] = "F6", [GP_F4] = "F7",
+};
+
+/* The engine's own binds (FWGS defaults) and what Start and Back do */
+static const char *const hl_default_binds[][2] = {
+	{ "A_BUTTON", "+jump" }, { "B_BUTTON", "+use" }, { "X_BUTTON", "+reload" },
+	{ "Y_BUTTON", "impulse 100" }, { "L1_BUTTON", "+duck" }, { "R1_BUTTON", "+attack" },
+	{ "L2_BUTTON", "+speed" }, { "R2_BUTTON", "+attack2" }, { "DPAD_UP", "impulse 201" },
+	{ "DPAD_DOWN", "lastinv" }, { "DPAD_LEFT", "invprev" }, { "DPAD_RIGHT", "invnext" },
+	{ "F6", "savequick" }, { "F7", "loadquick" },
+	{ "START_BUTTON", "togglemenu" }, { "BACK_BUTTON", "pause" },
+};
+
+static const struct {
+	const char *cmd;
+	enum str_id what;
+} hl_cmds[] = {
+	{ "+jump", S_HL_JUMP }, { "+use", S_HL_USE }, { "+reload", S_HL_RELOAD },
+	{ "impulse 100", S_HL_FLASHLIGHT }, { "+duck", S_HL_DUCK }, { "+attack", S_HL_FIRE },
+	{ "+attack2", S_HL_FIRE2 }, { "+speed", S_HL_WALK }, { "impulse 201", S_HL_SPRAY },
+	{ "lastinv", S_HL_LAST_WEAPON }, { "invprev", S_HL_PREV_WEAPON },
+	{ "invnext", S_HL_NEXT_WEAPON }, { "savequick", S_HL_QUICK_SAVE },
+	{ "loadquick", S_HL_QUICK_LOAD }, { "togglemenu", S_HL_MENU }, { "escape", S_HL_MENU },
+	{ "cancelselect", S_HL_MENU }, { "pause", S_HL_PAUSE }, { "+showscores", S_HL_SCORES },
+	{ "+forward", S_HL_FORWARD }, { "+back", S_HL_BACK }, { "+moveleft", S_HL_LEFT },
+	{ "+moveright", S_HL_RIGHT },
+};
+
+/* What config.cfg binds key to, into buf; false if nothing */
+static bool hl_bind(const char *key, char *buf, size_t size)
+{
+	static char *cfg;	/* the file, read again when it changed */
+	static struct timespec cfg_time;
+	char path[PATH_MAX], data[PATH_MAX], want[48];
+	struct stat st;
+	const char *p;
+
+	/* the data directory as the engine gets it ("~/" is $HOME), not made here */
+	if (!strncmp(halflife_data(), "~/", 2))
+		snprintf(data, sizeof(data), "%s/%s", getenv("HOME") ? getenv("HOME") : "", halflife_data() + 2);
+	else
+		snprintf(data, sizeof(data), "%s", halflife_data());
+	if (snprintf(path, sizeof(path), "%s/valve/config.cfg", data) < (int)sizeof(path) &&
+	    stat(path, &st) == 0 && (st.st_mtim.tv_sec != cfg_time.tv_sec ||
+				     st.st_mtim.tv_nsec != cfg_time.tv_nsec || !cfg)) {
+		FILE *f = fopen(path, "r");
+
+		free(cfg);
+		cfg = NULL;
+		if (f && st.st_size < 256 * 1024 && (cfg = calloc(1, (size_t)st.st_size + 1)) &&
+		    fread(cfg, 1, (size_t)st.st_size, f) != (size_t)st.st_size) {
+			free(cfg);
+			cfg = NULL;
+		}
+		if (f)
+			fclose(f);
+		cfg_time = st.st_mtim;
+	}
+	snprintf(want, sizeof(want), "bind \"%s\" \"", key);
+	for (p = cfg; p && (p = strcasestr(p, want)); p += strlen(want)) {
+		const char *v = p + strlen(want), *end = strchr(v, '"');
+
+		if ((p == cfg || p[-1] == '\n') && end) {
+			snprintf(buf, size, "%.*s", (int)(end - v), v);
+			return true;
+		}
+	}
+	/* not in the file: the default, unless the file unbound a pad button
+	 * (Start and Back are the engine's own, F6 and F7 its default keys) */
+	for (size_t i = 0; i < sizeof(hl_default_binds) / sizeof(hl_default_binds[0]); i++)
+		if (!strcmp(hl_default_binds[i][0], key) &&
+		    (!cfg || !strstr(key, "_BUTTON") || !strcmp(key, "START_BUTTON") ||
+		     !strcmp(key, "BACK_BUTTON"))) {
+			snprintf(buf, size, "%s", hl_default_binds[i][1]);
+			return true;
+		}
+	return false;
+}
+
+static const char *halflife_label(int entry, int c, const struct platform *pf)
+{
+	static char shown[96];
+	char cmd[64];
+
+	(void)entry;
+	(void)pf;
+	if (c == GAME_STICK_LEFT)
+		return tr(S_HL_MOVE);
+	if (c == GAME_STICK_RIGHT)
+		return tr(S_HL_LOOK);
+	if (c < 0 || c >= GAME_CONTROLS || !hl_keys[c] || !hl_bind(hl_keys[c], cmd, sizeof(cmd)))
+		return NULL;
+	for (size_t i = 0; i < sizeof(hl_cmds) / sizeof(hl_cmds[0]); i++)
+		if (!strcasecmp(hl_cmds[i].cmd, cmd))
+			return tr(hl_cmds[i].what);
+	snprintf(shown, sizeof(shown), "%s", cmd);	/* a command of its own */
+	return shown;
+}
+
 const struct game_def game_halflife = {
 	.id = "halflife",
 	.title = S_HALFLIFE,
@@ -257,4 +369,5 @@ const struct game_def game_halflife = {
 	.missing = halflife_missing,
 	.watch = halflife_game,
 	.start = halflife_start,
+	.label = halflife_label,
 };

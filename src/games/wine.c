@@ -283,12 +283,13 @@ static void stick_text(const struct wine_game *g, int c, char *out, size_t size)
 		}
 }
 
-static const char *wine_label(int i, int c)
+static const char *wine_label(int i, int c, const struct platform *pf)
 {
 	static char shown[GAME_CONTROLS][96];
 	const struct wine_game *g;
 	int ru = !strncmp(i18n_lang(), "ru", 2);
 
+	(void)pf;
 	if (i < 0 || i >= count || c < 0 || c >= GAME_CONTROLS)
 		return NULL;
 	g = &found[i];

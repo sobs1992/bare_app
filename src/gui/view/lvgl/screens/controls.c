@@ -216,7 +216,7 @@ static uint32_t axes_listed(void)
 /* What control ctl (a button the game gets, a stick) does in the game, "" unknown */
 static const char *what(const struct controls *c, int ctl)
 {
-	const char *l = game_control_label(c->game, ctl);
+	const char *l = game_control_label(c->game, ctl, view_platform());
 
 	return l ? l : "";
 }

@@ -232,8 +232,9 @@ static void native_info(int i, struct game_info *gi)
 }
 
 /* [labels] of game.ini, [labels.ru] in Russian */
-static const char *native_label(int i, int c)
+static const char *native_label(int i, int c, const struct platform *pf)
 {
+	(void)pf;
 	if (i < 0 || i >= count || c < 0 || c >= GAME_CONTROLS)
 		return NULL;
 	return found[i].labels[!strncmp(i18n_lang(), "ru", 2)][c];

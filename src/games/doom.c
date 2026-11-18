@@ -91,7 +91,7 @@ static void doom_info(int entry, struct game_info *gi)
 
 /* What its buttons do: ports/doom/doom_main.c key_for(); the left stick
  * comes as the D-pad */
-static const char *doom_label(int entry, int c)
+static const char *doom_label(int entry, int c, const struct platform *pf)
 {
 	static const enum str_id what[GAME_CONTROLS] = {
 		[GP_UP] = S_DOOM_FORWARD, [GP_DOWN] = S_DOOM_BACK,
@@ -103,6 +103,7 @@ static const char *doom_label(int entry, int c)
 	};
 
 	(void)entry;
+	(void)pf;
 	/* 0 is a string too: only the ones set above */
 	return c >= 0 && c < GAME_CONTROLS && what[c] ? tr(what[c]) : NULL;
 }

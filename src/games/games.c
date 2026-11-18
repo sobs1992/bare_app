@@ -146,13 +146,13 @@ int game_control_by_name(const char *name)
 	return -1;
 }
 
-const char *game_control_label(struct game_ref g, int c)
+const char *game_control_label(struct game_ref g, int c, const struct platform *pf)
 {
 	const char *l;
 
 	if (!g.def || !g.def->label || c < 0 || c >= GAME_CONTROLS)
 		return NULL;
-	l = g.def->label(g.entry, c);
+	l = g.def->label(g.entry, c, pf);
 	return l && *l ? l : NULL;
 }
 

@@ -133,6 +133,37 @@ static enum gp_button homm3_minimize(const struct platform *pf)
 	return opt_is(pf, "homm3.keys", "ogu") ? GP_F1 : GP_F5;
 }
 
+/* What its buttons do: VCMI's bare_app platform (package vcmi, patch 0001);
+ * the row of F keys differs on the GO Ultra (homm3.keys=ogu: F1 minimises,
+ * F5 is the game's), the right stick scrolls as the D-pad */
+static const char *homm3_label(int entry, int c, const struct platform *pf)
+{
+	static const enum str_id common[GAME_CONTROLS] = {
+		[GP_UP] = S_CTL_SCROLL, [GP_DOWN] = S_CTL_SCROLL, [GP_LEFT] = S_CTL_SCROLL,
+		[GP_RIGHT] = S_CTL_SCROLL, [GP_A] = S_CTL_LCLICK, [GP_Y] = S_H3_RCLICK,
+		[GP_B] = S_H3_HERO_OK, [GP_X] = S_H3_END_TURN, [GP_R1] = S_H3_NEXT_HERO,
+		[GP_L1] = S_CTL_MAGNIFY, [GP_SELECT] = S_H3_CANCEL, [GP_START] = S_H3_OPTIONS,
+		[GAME_STICK_LEFT] = S_CTL_CURSOR, [GAME_STICK_RIGHT] = S_CTL_SCROLL,
+	};
+	static const enum str_id f_row[GP_F6 - GP_F1 + 1] = {
+		S_H3_CTRL, S_H3_SHIFT, S_H3_CANCEL, S_H3_OPTIONS,
+	};
+	static const enum str_id f_row_ogu[GP_F6 - GP_F1 + 1] = {
+		0, S_H3_CTRL, S_H3_SHIFT, S_H3_OK, S_H3_END_OR_CANCEL,
+	};
+	enum str_id s = 0;
+
+	(void)entry;
+	if (c < 0 || c >= GAME_CONTROLS)
+		return NULL;
+	if (c >= GP_F1 && c <= GP_F6)
+		s = (opt_is(pf, "homm3.keys", "ogu") ? f_row_ogu : f_row)[c - GP_F1];
+	else
+		s = common[c];
+	/* 0 is a string too: only the ones set above */
+	return s ? tr(s) : NULL;
+}
+
 /* <game directory>/cover.png */
 static void homm3_info(int entry, struct game_info *gi)
 {
@@ -153,4 +184,5 @@ const struct game_def game_homm3 = {
 	.start = homm3_start,
 	.hint_for = homm3_hint,
 	.minimize_for = homm3_minimize,
+	.label = homm3_label,
 };
