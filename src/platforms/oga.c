@@ -102,6 +102,9 @@ const struct platform platform_oga = {
 		 * renderer: the Cortex-A35 reads the GPU's frames slower than it
 		 * draws them */
 		"halflife.renderer=soft",
+		/* one stick: it turns the view, the d-pad walks (the SDK's
+		 * xash3d-fwgs package has the preset) */
+		"halflife.gamepad=odroid_go_advance",
 		NULL },
 #ifdef CONFIG_WIFI
 	/* ESP8089 on the Black Edition; rev 1.0 has no wlan0 and never answers */

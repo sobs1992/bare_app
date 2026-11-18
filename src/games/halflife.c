@@ -31,6 +31,8 @@
 #define ENGINE_LIBS "/lib/xash3d"
 #define GAME_LIBS ENGINE_LIBS "/valve"
 #define EXTRAS "/share/xash3d/valve/extras.pk3"
+/* the gamepad presets of the devices, as files (in extras.pk3 too) */
+#define PRESETS "/share/xash3d/gamepad_presets"
 /*
  * The engine's OpenGL ES renderer, on the GPU; installed with Mesa. Mesa's
  * panfrost packs textures it sees used often into AFBC in the background:
@@ -165,13 +167,16 @@ static const char *language(const char *lang)
  * is the one chosen in the game's menu (Video modes); until one is, OpenGL
  * ES if installed and the platform does not ask for software
  * ("halflife.renderer=soft" in its game_opts)
- * ($BARE_APP_HALFLIFE_REF overrides all of them).
+ * ($BARE_APP_HALFLIFE_REF overrides all of them). A platform's gamepad
+ * preset ("halflife.gamepad=<name>": gamepad_presets/<name>.cfg) goes to
+ * the engine, which applies it while the gamepad has its default keys.
  */
 static struct game_proc *halflife_start(int entry, const struct game_env *ge)
 {
 	const char *pcm = ge->pcm, *lang = ge->lang;
 	const char *ref_opt = platform_opt(ge->pf, "halflife.renderer");
 	bool soft = ref_opt && !strcmp(ref_opt, "soft");
+	const char *gamepad = platform_opt(ge->pf, "halflife.gamepad");
 	char program[PATH_MAX], server[PATH_MAX], client[PATH_MAX], data[PATH_MAX];
 	struct game_vars env = { 0 };
 	char alsa[32] = "";
@@ -203,6 +208,9 @@ static struct game_proc *halflife_start(int entry, const struct game_env *ge)
 	game_vars_add(&env, "LD_LIBRARY_PATH=%s" ENGINE_LIBS, prefix());
 	/* for the GPU renderer, whoever chose it; ignored by the software one */
 	game_vars_add(&env, GLES_ENV);
+	/* the device's gamepad preset, applied by the engine once (patch 0011) */
+	if (gamepad)
+		game_vars_add(&env, "XASH3D_GAMEPAD_PRESET=%s", gamepad);
 
 	const char *ref = renderer(data, soft);
 	char *argv[16];
@@ -252,13 +260,14 @@ static void halflife_info(int entry, struct game_info *gi)
  * 0001: F1 is Start, F2 Back, F3 and F4 the keys of quick save and load)
  * and what <data>/valve/config.cfg binds to it, so a change in the game's
  * own menu shows here too; without the file the engine's default binds.
+ * The platform's gamepad preset instead while the engine is yet to apply it.
  */
 static const char *const hl_keys[GAME_CONTROLS] = {
 	[GP_UP] = "DPAD_UP", [GP_DOWN] = "DPAD_DOWN", [GP_LEFT] = "DPAD_LEFT",
 	[GP_RIGHT] = "DPAD_RIGHT", [GP_A] = "A_BUTTON", [GP_B] = "B_BUTTON", [GP_X] = "X_BUTTON",
 	[GP_Y] = "Y_BUTTON", [GP_L1] = "L1_BUTTON", [GP_R1] = "R1_BUTTON", [GP_L2] = "L2_BUTTON",
-	[GP_R2] = "R2_BUTTON", [GP_SELECT] = "BACK_BUTTON", [GP_START] = "START_BUTTON",
-	[GP_F1] = "START_BUTTON", [GP_F2] = "BACK_BUTTON", [GP_F3] = "F6", [GP_F4] = "F7",
+	[GP_R2] = "R2_BUTTON", [GP_SELECT] = "BACK", [GP_START] = "START",
+	[GP_F1] = "START", [GP_F2] = "BACK", [GP_F3] = "F6", [GP_F4] = "F7",
 };
 
 /* The engine's own binds (FWGS defaults) and what Start and Back do */
@@ -268,7 +277,7 @@ static const char *const hl_default_binds[][2] = {
 	{ "L2_BUTTON", "+speed" }, { "R2_BUTTON", "+attack2" }, { "DPAD_UP", "impulse 201" },
 	{ "DPAD_DOWN", "lastinv" }, { "DPAD_LEFT", "invprev" }, { "DPAD_RIGHT", "invnext" },
 	{ "F6", "savequick" }, { "F7", "loadquick" },
-	{ "START_BUTTON", "togglemenu" }, { "BACK_BUTTON", "pause" },
+	{ "START", "cancelselect" }, { "BACK", "pause" },
 };
 
 static const struct {
@@ -286,55 +295,165 @@ static const struct {
 	{ "+moveright", S_HL_RIGHT },
 };
 
-/* What config.cfg binds key to, into buf; false if nothing */
-static bool hl_bind(const char *key, char *buf, size_t size)
+/* A text file whole, read again when it changed; NULL if there is none */
+struct hl_text {
+	char *text;
+	char path[PATH_MAX];
+	struct timespec time;
+};
+
+static const char *hl_text(struct hl_text *t, const char *path)
 {
-	static char *cfg;	/* the file, read again when it changed */
-	static struct timespec cfg_time;
-	char path[PATH_MAX], data[PATH_MAX], want[48];
 	struct stat st;
-	const char *p;
+
+	if (stat(path, &st) < 0 || !S_ISREG(st.st_mode)) {
+		free(t->text);
+		t->text = NULL;
+		t->path[0] = '\0';
+		return NULL;
+	}
+	if (t->text && !strcmp(t->path, path) && st.st_mtim.tv_sec == t->time.tv_sec &&
+	    st.st_mtim.tv_nsec == t->time.tv_nsec)
+		return t->text;
+	free(t->text);
+	t->text = NULL;
+	snprintf(t->path, sizeof(t->path), "%s", path);
+	t->time = st.st_mtim;
+
+	FILE *f = fopen(path, "r");
+
+	if (f && st.st_size < 256 * 1024 && (t->text = calloc(1, (size_t)st.st_size + 1)) &&
+	    fread(t->text, 1, (size_t)st.st_size, f) != (size_t)st.st_size) {
+		free(t->text);
+		t->text = NULL;
+	}
+	if (f)
+		fclose(f);
+	return t->text;
+}
+
+/* <data>/valve/config.cfg, the engine's settings */
+static const char *hl_config(void)
+{
+	static struct hl_text cfg;
+	char path[PATH_MAX], data[PATH_MAX];
 
 	/* the data directory as the engine gets it ("~/" is $HOME), not made here */
 	if (!strncmp(halflife_data(), "~/", 2))
 		snprintf(data, sizeof(data), "%s/%s", getenv("HOME") ? getenv("HOME") : "", halflife_data() + 2);
 	else
 		snprintf(data, sizeof(data), "%s", halflife_data());
-	if (snprintf(path, sizeof(path), "%s/valve/config.cfg", data) < (int)sizeof(path) &&
-	    stat(path, &st) == 0 && (st.st_mtim.tv_sec != cfg_time.tv_sec ||
-				     st.st_mtim.tv_nsec != cfg_time.tv_nsec || !cfg)) {
-		FILE *f = fopen(path, "r");
+	if (snprintf(path, sizeof(path), "%s/valve/config.cfg", data) >= (int)sizeof(path))
+		return NULL;
+	return hl_text(&cfg, path);
+}
 
-		free(cfg);
-		cfg = NULL;
-		if (f && st.st_size < 256 * 1024 && (cfg = calloc(1, (size_t)st.st_size + 1)) &&
-		    fread(cfg, 1, (size_t)st.st_size, f) != (size_t)st.st_size) {
-			free(cfg);
-			cfg = NULL;
-		}
-		if (f)
-			fclose(f);
-		cfg_time = st.st_mtim;
-	}
-	snprintf(want, sizeof(want), "bind \"%s\" \"", key);
-	for (p = cfg; p && (p = strcasestr(p, want)); p += strlen(want)) {
-		const char *v = p + strlen(want), *end = strchr(v, '"');
+/* The platform's gamepad preset as the SDK installs it for us beside the
+ * engine's copy in extras.pk3 */
+static const char *hl_preset(const struct platform *pf)
+{
+	static struct hl_text preset;
+	const char *name = platform_opt(pf, "halflife.gamepad");
+	char path[PATH_MAX];
 
-		if ((p == cfg || p[-1] == '\n') && end) {
+	if (!name || snprintf(path, sizeof(path), "%s" PRESETS "/%s.cfg", prefix(), name) >= (int)sizeof(path))
+		return NULL;
+	return hl_text(&preset, path);
+}
+
+/* The value of the line `<what>"<value>"` of a config text, into buf */
+static bool hl_line(const char *text, const char *what, char *buf, size_t size)
+{
+	size_t len = strlen(what);
+
+	for (const char *p = text; p && (p = strcasestr(p, what)); p += len) {
+		const char *v = p + len, *end = strchr(v, '"');
+
+		if ((p == text || p[-1] == '\n') && end) {
 			snprintf(buf, size, "%.*s", (int)(end - v), v);
 			return true;
 		}
 	}
+	return false;
+}
+
+/* What a config text binds key to, into buf */
+static bool hl_bound(const char *text, const char *key, char *buf, size_t size)
+{
+	char what[48];
+
+	snprintf(what, sizeof(what), "bind \"%s\" \"", key);
+	return hl_line(text, what, buf, size);
+}
+
+/*
+ * The platform's preset while the engine is yet to apply it: config.cfg
+ * has none applied (joy_preset "") and the gamepad as it comes (the
+ * engine's own check: every button bound as by default, the axes too).
+ * NULL if there is none or config.cfg holds what the gamepad does.
+ */
+static const char *hl_pending(const struct platform *pf)
+{
+	const char *cfg = hl_config(), *preset = hl_preset(pf);
+	char v[64];
+
+	if (!preset || !cfg)
+		return preset;
+	if (hl_line(cfg, "joy_preset \"", v, sizeof(v)) && v[0])
+		return NULL;
+	if (hl_line(cfg, "joy_axis_binding \"", v, sizeof(v)) && strcmp(v, "sfpyrl"))
+		return NULL;
+	for (size_t i = 0; i < sizeof(hl_default_binds) / sizeof(hl_default_binds[0]); i++)
+		if (hl_bound(cfg, hl_default_binds[i][0], v, sizeof(v)) && v[0] &&
+		    strcasecmp(v, hl_default_binds[i][1]))
+			return NULL;
+	return preset;
+}
+
+/* A key of the gamepad, which a preset unbinds first (joy_unbindall) */
+static bool hl_pad_key(const char *key)
+{
+	return strstr(key, "_BUTTON") || !strncmp(key, "DPAD_", 5) || !strcmp(key, "START") ||
+	       !strcmp(key, "BACK");
+}
+
+/* What key does, into buf; false if nothing */
+static bool hl_bind(const struct platform *pf, const char *key, char *buf, size_t size)
+{
+	const char *cfg = hl_config(), *preset = hl_pending(pf);
+
+	if (preset && hl_pad_key(key))
+		return hl_bound(preset, key, buf, size);
+	if (cfg && hl_bound(cfg, key, buf, size))
+		return true;
 	/* not in the file: the default, unless the file unbound a pad button
 	 * (Start and Back are the engine's own, F6 and F7 its default keys) */
 	for (size_t i = 0; i < sizeof(hl_default_binds) / sizeof(hl_default_binds[0]); i++)
-		if (!strcmp(hl_default_binds[i][0], key) &&
-		    (!cfg || !strstr(key, "_BUTTON") || !strcmp(key, "START_BUTTON") ||
-		     !strcmp(key, "BACK_BUTTON"))) {
+		if (!strcmp(hl_default_binds[i][0], key) && (!cfg || !strstr(key, "_BUTTON"))) {
 			snprintf(buf, size, "%s", hl_default_binds[i][1]);
 			return true;
 		}
 	return false;
+}
+
+/* A stick by the engine's axis it is bound to (joy_axis_binding: the
+ * left stick's X is the first letter, the right stick's X the fourth) */
+static const char *hl_stick(const struct platform *pf, size_t axis)
+{
+	const char *text = hl_pending(pf);
+	char bind[16] = "sfpyrl";
+
+	if (!text)
+		text = hl_config();
+	if (text)
+		hl_line(text, "joy_axis_binding \"", bind, sizeof(bind));
+	if (axis >= strlen(bind))
+		return NULL;
+	switch (bind[axis]) {
+	case 's': case 'f': return tr(S_HL_MOVE);
+	case 'y': case 'p': return tr(S_HL_LOOK);
+	default: return NULL;
+	}
 }
 
 static const char *halflife_label(int entry, int c, const struct platform *pf)
@@ -343,12 +462,11 @@ static const char *halflife_label(int entry, int c, const struct platform *pf)
 	char cmd[64];
 
 	(void)entry;
-	(void)pf;
 	if (c == GAME_STICK_LEFT)
-		return tr(S_HL_MOVE);
+		return hl_stick(pf, 0);
 	if (c == GAME_STICK_RIGHT)
-		return tr(S_HL_LOOK);
-	if (c < 0 || c >= GAME_CONTROLS || !hl_keys[c] || !hl_bind(hl_keys[c], cmd, sizeof(cmd)))
+		return hl_stick(pf, 3);
+	if (c < 0 || c >= GAME_CONTROLS || !hl_keys[c] || !hl_bind(pf, hl_keys[c], cmd, sizeof(cmd)))
 		return NULL;
 	for (size_t i = 0; i < sizeof(hl_cmds) / sizeof(hl_cmds[0]); i++)
 		if (!strcasecmp(hl_cmds[i].cmd, cmd))
