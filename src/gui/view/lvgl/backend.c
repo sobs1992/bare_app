@@ -90,65 +90,159 @@ lv_obj_t *ui_icon_create(lv_obj_t *parent, const lv_font_t *font, const char *sy
 	return l;
 }
 
-/* Muted (LV_STATE_CHECKED): a stroke across the dim speaker, edged in the
- * dark so it stands out of it */
-static void on_volume_draw(lv_event_t *e)
-{
-	lv_obj_t *box = lv_event_get_current_target_obj(e);
-	lv_layer_t *layer = lv_event_get_layer(e);
-	lv_draw_line_dsc_t d;
-	lv_area_t a;
-	int32_t w = LV_MAX(ui_px(2), 2), dy;
+/*
+ * The volume icon, drawn as the desktop's (GNOME's Yaru): a loudspeaker and
+ * two arcs on a grid of 16 units, the icon 14 units high, as high as the
+ * Wi-Fi symbol and centred on it. The arcs are lit by the level (high: both,
+ * medium: the inner one, low: none) and dim otherwise; muted, all of it is
+ * dim and crossed by a thin slash with a gap of the background around it.
+ */
+#define VOL_UNITS_W 15	/* the icon's width in units */
 
-	if (!lv_obj_has_state(box, LV_STATE_CHECKED))
-		return;
+struct vol_geom {
+	float u;		/* a unit, pixels */
+	float x0, y0;		/* the grid's (0, 0) */
+};
+
+static struct vol_geom vol_geom(const lv_obj_t *box, const lv_font_t *font)
+{
+	lv_font_glyph_dsc_t g;
+	struct vol_geom v;
+	lv_area_t a;
+	int32_t lh = lv_font_get_line_height(font);
+	float cy;
+
 	lv_obj_get_coords(box, &a);
-	dy = lv_area_get_height(&a) / 6;	/* the glyph sits inside the line's height */
+	if (!lv_font_get_glyph_dsc(font, &g, 0xF1EB /* LV_SYMBOL_WIFI */, 0) || g.box_h <= 0) {
+		g.box_h = (uint16_t)(lh * 6 / 10);
+		g.ofs_y = 0;
+	}
+	v.u = g.box_h / 14.0f;
+	/* the Wi-Fi symbol's middle: its top is lh - base_line - ofs_y - box_h below the line's */
+	cy = (float)(lh - font->base_line - g.ofs_y) - g.box_h / 2.0f;
+	v.x0 = (float)a.x1;
+	v.y0 = (float)a.y1 + cy - 8 * v.u;
+	return v;
+}
+
+static lv_point_precise_t vol_pt(const struct vol_geom *v, float x, float y)
+{
+	lv_point_precise_t p = { (lv_value_precise_t)(v->x0 + x * v->u), (lv_value_precise_t)(v->y0 + y * v->u) };
+
+	return p;
+}
+
+static void vol_triangle(lv_layer_t *layer, const struct vol_geom *v, const float (*pt)[2], lv_color_t c)
+{
+	lv_draw_triangle_dsc_t d;
+
+	lv_draw_triangle_dsc_init(&d);
+	for (int i = 0; i < 3; i++)
+		d.p[i] = vol_pt(v, pt[i][0], pt[i][1]);
+	d.color = c;
+	d.opa = LV_OPA_COVER;
+	lv_draw_triangle(layer, &d);
+}
+
+static void vol_arc(lv_layer_t *layer, const struct vol_geom *v, float r, lv_color_t c)
+{
+	lv_draw_arc_dsc_t d;
+	float w = LV_MAX(v->u * 1.05f, 1.2f);
+
+	lv_draw_arc_dsc_init(&d);
+	d.center.x = (int32_t)(v->x0 + 8 * v->u + 0.5f);
+	d.center.y = (int32_t)(v->y0 + 8 * v->u + 0.5f);
+	d.radius = (uint16_t)(r * v->u + w / 2 + 0.5f);
+	d.width = (int32_t)(w + 0.5f);
+	d.start_angle = 315;
+	d.end_angle = 45;
+	d.rounded = 1;
+	d.color = c;
+	lv_draw_arc(layer, &d);
+}
+
+static void vol_line(lv_layer_t *layer, const struct vol_geom *v, float w, lv_color_t c)
+{
+	lv_draw_line_dsc_t d;
+
 	lv_draw_line_dsc_init(&d);
-	d.p1.x = a.x1 + w;
-	d.p1.y = a.y1 + dy;
-	d.p2.x = a.x2 - w;
-	d.p2.y = a.y2 - dy;
+	d.p1 = vol_pt(v, 1.2f, 14.6f);
+	d.p2 = vol_pt(v, 14.6f, 1.2f);
+	d.width = (int32_t)(LV_MAX(w * v->u, 1.0f) + 0.5f);
 	d.round_start = d.round_end = 1;
-	d.color = UI_COLOR_BG2;
-	d.width = w + 2 * LV_MAX(ui_px(1), 1);
-	lv_draw_line(layer, &d);
-	d.color = lv_color_white();
-	d.width = w;
+	d.color = c;
 	lv_draw_line(layer, &d);
 }
 
-/* The volume: the whole speaker with both waves dim under the level's
- * symbol in white (muted: all dim and crossed out), so the icon is as wide
- * at every level */
+/* What is under the icon: the first parent with a background of its own */
+static lv_color_t vol_background(const lv_obj_t *obj)
+{
+	for (; obj; obj = lv_obj_get_parent(obj))
+		if (lv_obj_get_style_bg_opa(obj, 0) >= LV_OPA_50)
+			return lv_obj_get_style_bg_color(obj, 0);
+	return UI_COLOR_BG;
+}
+
+static void on_volume_draw(lv_event_t *e)
+{
+	/* the cone's top and bottom: into the box by a unit, so that no
+	 * smoothed edge of theirs is inside the speaker (a seam) */
+	static const float cone[2][3][2] = {
+		{ { 4.5f, 5 }, { 8, 1 }, { 8, 6 } }, { { 4.5f, 11 }, { 8, 10 }, { 8, 15 } },
+	};
+	lv_obj_t *box = lv_event_get_current_target_obj(e);
+	lv_layer_t *layer = lv_event_get_layer(e);
+	const lv_font_t *font = lv_obj_get_style_text_font(box, 0);
+	int percent = (int)(intptr_t)lv_obj_get_user_data(box);
+	struct vol_geom v = vol_geom(box, font);
+	lv_color_t on = lv_color_white(), dim = UI_COLOR_DIM;
+	lv_color_t speaker = percent == 0 ? dim : on;
+
+	{
+		/* the speaker's box and the middle of its cone, one rectangle */
+		lv_draw_rect_dsc_t d;
+		lv_point_precise_t p1 = vol_pt(&v, 1.2f, 5), p2 = vol_pt(&v, 8, 11);
+		lv_area_t r = { (int32_t)(p1.x + 0.5f), (int32_t)(p1.y + 0.5f), (int32_t)(p2.x + 0.5f) - 1,
+				(int32_t)(p2.y + 0.5f) - 1 };
+
+		lv_draw_rect_dsc_init(&d);
+		d.bg_color = speaker;
+		d.radius = (int32_t)(0.8f * v.u);
+		lv_draw_rect(layer, &d, &r);
+	}
+	for (int i = 0; i < 2; i++)
+		vol_triangle(layer, &v, cone[i], speaker);
+	vol_arc(layer, &v, 3.0f, percent >= 34 ? on : dim);
+	vol_arc(layer, &v, 6.0f, percent >= 67 ? on : dim);
+	if (percent == 0) {
+		/* the gap, then the slash */
+		vol_line(layer, &v, 2.6f, vol_background(box));
+		vol_line(layer, &v, 1.0f, dim);
+	}
+}
+
 lv_obj_t *ui_volume_icon_create(lv_obj_t *parent, const lv_font_t *font)
 {
-	lv_obj_t *box = lv_obj_create(parent), *under, *over;
+	lv_obj_t *box = lv_obj_create(parent);
+	lv_font_glyph_dsc_t g;
+	int32_t h = lv_font_get_line_height(font) * 6 / 10;
 
+	if (lv_font_get_glyph_dsc(font, &g, 0xF1EB, 0) && g.box_h > 0)
+		h = g.box_h;
 	lv_obj_remove_style_all(box);
-	lv_obj_set_size(box, ui_icon_w(font, LV_SYMBOL_VOLUME_MAX), lv_font_get_line_height(font));
+	lv_obj_set_style_text_font(box, font, 0);
+	lv_obj_set_size(box, (int32_t)(h * VOL_UNITS_W / 14.0f + 0.5f), lv_font_get_line_height(font));
 	lv_obj_set_scrollable(box, false);
-	under = ui_icon_create(box, font, LV_SYMBOL_VOLUME_MAX);
-	lv_obj_set_style_text_color(under, UI_COLOR_DIM, 0);
-	lv_obj_set_style_text_opa(under, LV_OPA_50, 0);
-	over = ui_icon_create(box, font, LV_SYMBOL_VOLUME_MAX);
-	lv_obj_set_style_text_color(over, lv_color_white(), 0);
-	lv_obj_add_event_cb(box, on_volume_draw, LV_EVENT_DRAW_POST, NULL);
+	lv_obj_add_event_cb(box, on_volume_draw, LV_EVENT_DRAW_MAIN, NULL);
 	return box;
 }
 
 void ui_volume_icon_set(lv_obj_t *icon, int percent)
 {
-	lv_obj_t *under = lv_obj_get_child(icon, 0), *over = lv_obj_get_child(icon, 1);
-
-	lv_obj_set_style_text_opa(under, percent == 0 ? LV_OPA_COVER : LV_OPA_50, 0);
-	lv_obj_set_hidden(over, percent == 0);
-	if (percent > 0)
-		ui_set_text(over, ui_volume_symbol(percent));
-	if ((percent == 0) != lv_obj_has_state(icon, LV_STATE_CHECKED)) {
-		lv_obj_set_state(icon, LV_STATE_CHECKED, percent == 0);
-		lv_obj_invalidate(icon);
-	}
+	if ((int)(intptr_t)lv_obj_get_user_data(icon) == percent && lv_obj_get_user_data(icon))
+		return;
+	lv_obj_set_user_data(icon, (void *)(intptr_t)percent);
+	lv_obj_invalidate(icon);
 }
 
 void ui_volume_osd(int percent)

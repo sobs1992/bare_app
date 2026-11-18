@@ -111,6 +111,7 @@ const struct platform platform_oga = {
 	.quit_combo = GP_BIT(GP_F6),
 	.poweroff = "/sbin/poweroff",	/* busybox: init runs rcK, then powers off */
 	.suspend = "/usr/sbin/pm-suspend",	/* the SDK's: suspend to RAM, the power key wakes */
+	.clock = "/usr/sbin/rtc-clock",	/* the SDK's: the RK817's RTC (Settings > System) */
 	.config_path = "/etc/bare_app.conf",
 	/* A light stick: a finger resting on it from above tips it down by
 	 * 0.1..0.4 of the reach at once and lets it creep back over 100..300 ms
