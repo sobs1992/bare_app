@@ -1,6 +1,7 @@
 /* The games of this build (game.h): one line each, in menu order */
 #include "game.h"
 
+#include <limits.h>
 #include <stdint.h>
 #include <string.h>
 #include <strings.h>
@@ -207,13 +208,27 @@ static uint32_t fnv(uint32_t h, const void *data, size_t n)
 	return h;
 }
 
-/* One directory into h: what it is (or that it is not there) and its names.
- * The names too: the root of an exFAT card has no times of its own */
+/* A file into h: its time and size, or that it is not there */
+static uint32_t stamp_file(uint32_t h, const char *path)
+{
+	struct stat st;
+
+	if (stat(path, &st) < 0)
+		return fnv(h, "-", 1);
+	h = fnv(h, &st.st_mtim, sizeof(st.st_mtim));
+	return fnv(h, &st.st_size, sizeof(st.st_size));
+}
+
+/* One directory into h: what it is (or that it is not there), its names
+ * and the game.ini of each (the names too: the root of an exFAT card has
+ * no times of its own; the game.ini: a game copied on is a directory
+ * first and its game.ini later) */
 static uint32_t stamp_dir(uint32_t h, const char *dir)
 {
 	struct stat st;
 	DIR *d;
 	struct dirent *e;
+	char path[PATH_MAX];
 
 	h = fnv(h, dir, strlen(dir) + 1);
 	if (stat(dir, &st) < 0 || !S_ISDIR(st.st_mode))
@@ -223,8 +238,13 @@ static uint32_t stamp_dir(uint32_t h, const char *dir)
 	h = fnv(h, &st.st_mtim, sizeof(st.st_mtim));
 	d = opendir(dir);
 	/* in the order the file system gives them: the same while nothing changes */
-	while (d && (e = readdir(d)))
+	while (d && (e = readdir(d))) {
 		h = fnv(h, e->d_name, strlen(e->d_name) + 1);
+		if (e->d_name[0] == '.')
+			continue;
+		snprintf(path, sizeof(path), "%s/%s/game.ini", dir, e->d_name);
+		h = stamp_file(h, path);
+	}
 	if (d)
 		closedir(d);
 	return h;
@@ -242,6 +262,17 @@ uint32_t game_list_stamp(void)
 		snprintf(dirs, sizeof(dirs), "%s", (*g)->watch());
 		for (dir = strtok_r(dirs, " :", &save); dir; dir = strtok_r(NULL, " :", &save))
 			h = stamp_dir(h, dir);
+	}
+	/* which entries have their files: the last file of a game being
+	 * copied on shows its tile (game_available()) */
+	for (const struct game_def *const *g = games; *g; g++) {
+		int n = game_entries(*g, false);
+
+		for (int i = 0; i < n; i++) {
+			uint8_t have = !(*g)->missing(i);
+
+			h = fnv(h, &have, 1);
+		}
 	}
 	return h;
 }
