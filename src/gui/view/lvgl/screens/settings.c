@@ -19,7 +19,8 @@
  *   System    language (CTX_SETTINGS), date and time (set if the platform
  *             can: CTX_SYSTEM), hibernation (CTX_SETTINGS, if the platform
  *             has it), the GPU's top clock (CTX_SYSTEM, if there is a
- *             choice), device, platform (CTX_SYSTEM), battery (CTX_POWER)
+ *             choice), device, platform (CTX_SYSTEM), battery (CTX_POWER),
+ *             the charge limit (CTX_SYSTEM, if there is a choice)
  *
  * Only the chosen category's rows exist; it is kept while the application
  * runs, so the screen rebuilt in another language shows the same one.
@@ -39,7 +40,7 @@
 
 enum row_id {
 	R_BRIGHTNESS, R_VOLUME, R_OUTPUT, R_WIFI, R_IP, R_STREAM, R_GAME_HINT, R_MOTION, R_LANG, R_CLOCK,
-	R_HIBERNATE, R_GPU, R_DEVICE, R_PLATFORM, R_BATTERY, R_COUNT
+	R_HIBERNATE, R_GPU, R_DEVICE, R_PLATFORM, R_BATTERY, R_CHARGE, R_COUNT
 };
 
 enum row_kind {
@@ -81,6 +82,7 @@ struct settings {
 	bool stream;
 	bool hibernate;
 	int gpu_next;		/* the GPU top clock A chooses, MHz */
+	int charge_next;	/* the charge limit A chooses, % */
 	lv_timer_t *viewers;	/* the stream's row: its viewers change */
 	lv_timer_t *clock;	/* the date and time row: the time goes on */
 	bool editing;		/* the date and time, in its row */
@@ -278,6 +280,9 @@ static void row_change(struct row *r, int dir)
 		break;
 	case R_GPU:
 		gui_action_post(ACT_SET_GPU_FREQ, s->gpu_next);
+		break;
+	case R_CHARGE:
+		gui_action_post(ACT_SET_CHARGE_LIMIT, s->charge_next);
 		break;
 	case R_CLOCK:
 		/* A: edit; A while editing: set (the time shown from then on) */
@@ -516,11 +521,13 @@ static void build_system(struct settings *s)
 	show_clock(s);
 	if (c && c->system.can_hibernate)
 		row_new(s, R_HIBERNATE, ROW_CHOICE, S_HIBERNATE);
-	if (c && c->system.n_gpu_mhz > 1)
+	if (c && c->system.gpu.n > 1)
 		row_new(s, R_GPU, ROW_CHOICE, S_GPU_TOP);
 	row_new(s, R_DEVICE, ROW_INFO, S_DEVICE);
 	row_new(s, R_PLATFORM, ROW_INFO, S_PLATFORM);
 	row_new(s, R_BATTERY, ROW_INFO, S_BATTERY);
+	if (c && c->system.charge.n > 1)
+		row_new(s, R_CHARGE, ROW_CHOICE, S_CHARGE_LIMIT);
 }
 
 static const struct category categories[] = {
@@ -789,23 +796,45 @@ static void update_wifi(struct settings *s, const struct gui_ctx *c)
 		ui_set_text(s->rows[R_IP].value, c->wifi.ip);
 }
 
-/* The GPU's top clock now, and the next of the choices for A (round) */
+/* The choice A makes next: the one after the value now, round; the first
+ * if the value now is none of them */
+static int choice_next(const struct sys_choice *ch)
+{
+	int i;
+
+	for (i = 0; i < ch->n; i++)
+		if (ch->choices[i] == ch->now)
+			return ch->choices[(i + 1) % ch->n];
+	return ch->n ? ch->choices[0] : 0;
+}
+
+/* The GPU's top clock now */
 static void update_gpu(struct settings *s, const struct gui_ctx *c)
 {
 	char text[32];
-	int i, n = c->system.n_gpu_mhz;
 
-	s->gpu_next = n ? c->system.gpu_choices[0] : 0;
-	for (i = 0; i < n; i++)
-		if (c->system.gpu_choices[i] == c->system.gpu_mhz) {
-			s->gpu_next = c->system.gpu_choices[(i + 1) % n];
-			break;
-		}
-	if (c->system.gpu_mhz > 0)
-		snprintf(text, sizeof(text), tr(S_MHZ_FMT), c->system.gpu_mhz);
+	s->gpu_next = choice_next(&c->system.gpu);
+	if (c->system.gpu.now > 0)
+		snprintf(text, sizeof(text), tr(S_MHZ_FMT), c->system.gpu.now);
 	else
 		snprintf(text, sizeof(text), "?");
 	ui_set_text(s->rows[R_GPU].value, text);
+}
+
+/* The charge limit now: "Off" at 100% (as the battery's own) */
+static void update_charge(struct settings *s, const struct gui_ctx *c)
+{
+	char text[32];
+	int now = c->system.charge.now;
+
+	s->charge_next = choice_next(&c->system.charge);
+	if (now >= 100)
+		snprintf(text, sizeof(text), "%s", tr(S_OFF));
+	else if (now > 0)
+		snprintf(text, sizeof(text), "%d%%", now);
+	else
+		snprintf(text, sizeof(text), "?");
+	ui_set_text(s->rows[R_CHARGE].value, text);
 }
 
 static void update_system(struct settings *s, const struct gui_ctx *c)
@@ -821,6 +850,8 @@ static void update_system(struct settings *s, const struct gui_ctx *c)
 	}
 	if (s->rows[R_GPU].obj)
 		update_gpu(s, c);
+	if (s->rows[R_CHARGE].obj)
+		update_charge(s, c);
 	lv_obj_set_hidden(s->rows[R_DEVICE].obj, !c->system.model[0]);
 	ui_set_text(s->rows[R_DEVICE].value, c->system.model);
 	ui_set_text(s->rows[R_PLATFORM].value, c->system.platform);

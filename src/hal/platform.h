@@ -57,6 +57,10 @@ struct platform {
 	 * from), "<cmd> get", "<cmd> set MHZ" (the SDK's /usr/sbin/gpu-freq).
 	 * NULL: no such setting. */
 	const char *gpu_freq;
+	/* The level a charge of the battery ends at, kept per device: "<cmd>
+	 * list" (the % to choose from), "<cmd> get", "<cmd> set PCT" (the
+	 * SDK's /usr/sbin/charge-limit). NULL: no such setting. */
+	const char *charge_limit;
 	/* settings file ("~/" = $HOME), NULL: nothing is kept between runs */
 	const char *config_path;
 	/* The sticks' tune until the input test saves one (core/input.h),

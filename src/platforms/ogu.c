@@ -124,5 +124,7 @@ const struct platform platform_ogu = {
 	.usb_disk = "/usr/sbin/usb-disk",
 	/* 666 or 800 MHz: one unit reads memory wrong under DOOM 3 at 800 */
 	.gpu_freq = "/usr/sbin/gpu-freq",
+	/* 100, 90 or 85%: kept full on the charger a battery swells */
+	.charge_limit = "/usr/sbin/charge-limit",
 	.config_path = "/etc/bare_app.conf",
 };

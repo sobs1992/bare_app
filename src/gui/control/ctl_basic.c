@@ -90,9 +90,9 @@ const struct control_ops ctl_nav = {
 	.on_action = nav_action,
 };
 
-/* ---- system: what we run on, its clock, the GPU's top clock ------------ */
+/* ---- system: what we run on, its clock, values its commands choose ---- */
 
-static const char *clock_cmd, *gpu_cmd;
+static const char *clock_cmd;
 
 /*
  * Runs argv[0] with argv and waits for it; its first line of output into
@@ -146,47 +146,107 @@ static int run_cmd(const char *const argv[], char *out, size_t size)
 	return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
-/* "<gpu_freq> get": MHz, 0 unknown */
-static int gpu_read(void)
+/*
+ * Values of the device a platform command chooses (struct sys_choice): the
+ * GPU's top clock, the level a charge ends at. An environment variable
+ * stands in for the command on the PC (tests).
+ */
+enum { SYS_GPU, SYS_CHARGE, SYS_COUNT };
+
+static const struct {
+	const char *env;	/* in place of the platform's command */
+	const char *what;	/* for the log */
+} sys_choices[SYS_COUNT] = {
+	[SYS_GPU]    = { "BARE_APP_GPU_FREQ", "GPU top clock (MHz)" },
+	[SYS_CHARGE] = { "BARE_APP_CHARGE_LIMIT", "charge limit (%)" },
+};
+
+static const char *choice_cmd[SYS_COUNT];
+
+static struct sys_choice *choice_of(struct gui_ctx *c, int which)
 {
-	const char *argv[] = { gpu_cmd, "get", NULL };
+	return which == SYS_GPU ? &c->system.gpu : &c->system.charge;
+}
+
+/* "<cmd> get": the value, 0 unknown */
+static int choice_read(int which)
+{
+	const char *argv[] = { choice_cmd[which], "get", NULL };
 	char out[32];
 
 	return run_cmd(argv, out, sizeof(out)) == 0 ? atoi(out) : 0;
 }
 
-/* "<gpu_freq> list": the MHz to choose from, lowest first; how many */
-static int gpu_list(int choices[GPU_CHOICES_MAX])
+/* "<cmd> list": the values to choose from into ch->choices */
+static void choice_list(int which, struct sys_choice *ch)
 {
-	const char *argv[] = { gpu_cmd, "list", NULL };
+	const char *argv[] = { choice_cmd[which], "list", NULL };
 	char out[64], *p = out, *end;
 	long v;
-	int n = 0;
 
+	ch->n = 0;
 	if (run_cmd(argv, out, sizeof(out)) != 0)
-		return 0;
-	while (n < GPU_CHOICES_MAX) {
+		return;
+	while (ch->n < SYS_CHOICES_MAX) {
 		v = strtol(p, &end, 10);
 		if (end == p || v <= 0 || v > 100000)
 			break;
-		choices[n++] = (int)v;
+		ch->choices[ch->n++] = (int)v;
 		p = end;
 	}
-	return n;
+}
+
+/* "<cmd> set N", N one of the choices; the context then says the value */
+static void choice_set(int which, int v)
+{
+	struct gui_ctx *c;
+	char arg[16];
+	const char *argv[] = { choice_cmd[which], "set", arg, NULL };
+	const struct sys_choice *ch;
+	bool known = false;
+	int status, i, now;
+
+	if (!choice_cmd[which])
+		return;
+	c = ctx_lock();
+	ch = choice_of(c, which);
+	for (i = 0; i < ch->n; i++)
+		known |= ch->choices[i] == v;
+	ctx_unlock(0);
+	if (!known) {
+		LOGW("system", "no %s of %d to choose", sys_choices[which].what, v);
+		return;
+	}
+	snprintf(arg, sizeof(arg), "%d", v);
+	status = run_cmd(argv, NULL, 0);
+	if (status)
+		LOGW("system", "%s set %d failed (status %d)", choice_cmd[which], v, status);
+	now = choice_read(which);
+	LOGI("system", "%s %d", sys_choices[which].what, now);
+	c = ctx_lock();
+	choice_of(c, which)->now = now;
+	ctx_unlock(CTX_SYSTEM);
 }
 
 static int system_init(const struct control_env *env)
 {
-	const char *gpu = getenv("BARE_APP_GPU_FREQ");	/* tests on the PC */
-	int choices[GPU_CHOICES_MAX] = { 0 }, n = 0, mhz = 0;
+	const char *pf_cmd[SYS_COUNT] = {
+		[SYS_GPU] = env->pf->gpu_freq, [SYS_CHARGE] = env->pf->charge_limit,
+	};
+	struct sys_choice ch[SYS_COUNT] = { 0 };
 	struct gui_ctx *c;
+	const char *e;
+	int i;
 
 	clock_cmd = env->pf->clock;
-	gpu_cmd = gpu && *gpu ? gpu : env->pf->gpu_freq;
-	if (gpu_cmd) {
-		n = gpu_list(choices);
-		mhz = gpu_read();
-		LOGI("system", "GPU top clock %d MHz, %d to choose from", mhz, n);
+	for (i = 0; i < SYS_COUNT; i++) {
+		e = getenv(sys_choices[i].env);
+		choice_cmd[i] = e && *e ? e : pf_cmd[i];
+		if (!choice_cmd[i])
+			continue;
+		choice_list(i, &ch[i]);
+		ch[i].now = choice_read(i);
+		LOGI("system", "%s %d, %d to choose from", sys_choices[i].what, ch[i].now, ch[i].n);
 	}
 	c = ctx_lock();
 	snprintf(c->system.platform, sizeof(c->system.platform), "%s", env->pf->name);
@@ -194,9 +254,8 @@ static int system_init(const struct control_env *env)
 	snprintf(c->system.model, sizeof(c->system.model), "%s", platform_model());
 	c->system.can_hibernate = env->pf->hibernate != NULL;
 	c->system.can_set_clock = env->pf->clock != NULL;
-	c->system.gpu_mhz = mhz;
-	c->system.n_gpu_mhz = n;
-	memcpy(c->system.gpu_choices, choices, sizeof(choices));
+	for (i = 0; i < SYS_COUNT; i++)
+		*choice_of(c, i) = ch[i];
 	ctx_unlock(CTX_SYSTEM);
 	return 0;
 }
@@ -221,37 +280,6 @@ static void set_clock(const char *when)
 		LOGI("system", "date and time set: %s", when);
 }
 
-/* "<gpu_freq> set MHZ", one of system.gpu_choices; the context then says
- * what the GPU's top is */
-static void set_gpu_freq(int mhz)
-{
-	struct gui_ctx *c;
-	char arg[16];
-	const char *argv[] = { gpu_cmd, "set", arg, NULL };
-	bool known = false;
-	int status, i, now;
-
-	if (!gpu_cmd)
-		return;
-	c = ctx_lock();
-	for (i = 0; i < c->system.n_gpu_mhz; i++)
-		known |= c->system.gpu_choices[i] == mhz;
-	ctx_unlock(0);
-	if (!known) {
-		LOGW("system", "no GPU top clock of %d MHz to choose", mhz);
-		return;
-	}
-	snprintf(arg, sizeof(arg), "%d", mhz);
-	status = run_cmd(argv, NULL, 0);
-	if (status)
-		LOGW("system", "%s set %d failed (status %d)", gpu_cmd, mhz, status);
-	now = gpu_read();
-	LOGI("system", "GPU top clock %d MHz", now);
-	c = ctx_lock();
-	c->system.gpu_mhz = now;
-	ctx_unlock(CTX_SYSTEM);
-}
-
 static void system_action(const struct gui_action *a)
 {
 	struct gui_ctx *c;
@@ -259,7 +287,9 @@ static void system_action(const struct gui_action *a)
 	if (a->type == ACT_SET_CLOCK) {
 		set_clock(a->str);
 	} else if (a->type == ACT_SET_GPU_FREQ) {
-		set_gpu_freq(a->arg);
+		choice_set(SYS_GPU, a->arg);
+	} else if (a->type == ACT_SET_CHARGE_LIMIT) {
+		choice_set(SYS_CHARGE, a->arg);
 	} else if (a->type == ACT_INPUT_DEVICES) {
 		c = ctx_lock();
 		c->input.devices = (uint32_t)a->arg;

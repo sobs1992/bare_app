@@ -208,6 +208,7 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_FIELD]           = { "Field" RU("Поле") },
 	[S_GPU_TOP]         = { "GPU top clock" RU("Частота GPU") },
 	[S_MHZ_FMT]         = { "%d MHz" RU("%d МГц") },
+	[S_CHARGE_LIMIT]    = { "Charge limit" RU("Предел заряда") },
 	[S_GYRO]            = { "Gyro aiming" RU("Прицел гироскопом") },
 	[S_GYRO_SENS]       = { "Gyro sensitivity" RU("Чувствительность гироскопа") },
 	[S_MOTION]          = { "Motion sensor" RU("Датчик движения") },
