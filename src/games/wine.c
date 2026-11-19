@@ -21,7 +21,10 @@
 
 #define TAG "wine"
 #define HOST "bare_app_wine"
-#define WINE_MAX_GAMES 16
+/* Directories with a wine.ini on /games: more are left out (and which
+ * ones depends on the order the directory lists them). 16 were all of
+ * them by 2026-11-19, with Fallout 1 and 2, Shade and NFSU */
+#define WINE_MAX_GAMES 64
 
 struct wine_game {
 	char dir[PATH_MAX];
@@ -127,11 +130,15 @@ static int wine_scan(void)
 	DIR *d = opendir(root);
 
 	count = 0;
-	while (d && (e = readdir(d)) && count < WINE_MAX_GAMES) {
+	while (d && (e = readdir(d))) {
 		struct wine_game *g = &found[count];
 
 		if (e->d_name[0] == '.')
 			continue;
+		if (count == WINE_MAX_GAMES) {
+			LOGW(TAG, "%s: more than %d games, %s left out", root, WINE_MAX_GAMES, e->d_name);
+			continue;
+		}
 		if (snprintf(g->dir, sizeof(g->dir), "%s/%s", root, e->d_name) >= (int)sizeof(g->dir))
 			continue;
 		g->name[0] = g->exe[0] = g->hint[0] = g->hint_ru[0] = g->cover[0] = '\0';
@@ -231,6 +238,16 @@ static void key_text(char *out, size_t size, const char *k)
 		snprintf(out, size, "Num %s", k + 2);
 		return;
 	}
+	/* the gamepad's button: "gamepad A", "gamepad LT" */
+	if (!strncasecmp(k, "pad_", 4) && k[4]) {
+		size_t n = (size_t)snprintf(out, size, "%s ", tr(S_CTL_PAD));
+
+		for (i = 4; k[i] && n + 1 < size; i++)
+			out[n++] = (char)toupper((unsigned char)k[i]);
+		if (n < size)
+			out[n] = '\0';
+		return;
+	}
 	/* f1..f24, letters, digits, signs: as on the key */
 	for (i = 0; k[i] && i + 1 < size; i++)
 		out[i] = (char)toupper((unsigned char)k[i]);
@@ -261,6 +278,7 @@ static void stick_text(const struct wine_game *g, int c, char *out, size_t size)
 	static const struct { const char *use; enum str_id id; } uses[] = {
 		{ "mouse", S_CTL_MOUSE }, { "arrows", S_CTL_ARROWS }, { "wheel", S_CTL_WHEEL },
 		{ "numpad", S_CTL_NUMPAD }, { "turn", S_CTL_TURN }, { "scroll", S_CTL_SCROLL },
+		{ "pad", S_CTL_PAD },
 	};
 	const char (*dir)[32] = g->stick_dir[c == GAME_STICK_RIGHT];
 	size_t i, n = 0;
@@ -301,6 +319,8 @@ static const char *wine_label(int i, int c, const struct platform *pf)
 		snprintf(shown[c], sizeof(shown[c]), "%s", tr(S_CTL_CURSOR));
 	else if (c <= GP_RIGHT && !strcasecmp(g->dpad, "scroll"))
 		snprintf(shown[c], sizeof(shown[c]), "%s", tr(S_CTL_SCROLL));
+	else if (c <= GP_RIGHT && !strcasecmp(g->dpad, "pad"))
+		snprintf(shown[c], sizeof(shown[c]), "%s", tr(S_CTL_PAD));
 	else
 		action_text(shown[c], sizeof(shown[c]),
 			    g->keys[c][0] ? g->keys[c] : default_key(c) ? default_key(c) : "none");

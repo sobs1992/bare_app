@@ -17,13 +17,21 @@
  * WB_CURSOR the cursor's picture, width * height * 4 bytes, rows top-down,
  * BGRA with straight alpha (0 transparent). A shown cursor without a
  * picture (width 0) is an arrow drawn by the host.
+ *
+ * The gamepad: Wine's winebus.sys (the SDK's patch, bus_bare.c) connects
+ * once more and says WB_PAD_HELLO instead of WB_HELLO. Where wine.ini
+ * gives the game a pad ("stick = pad", "pad_a"...), the host answers with
+ * the pad's state (WB_INPUT_PAD) and again on every change, and winebus
+ * makes it an XInput-like HID gamepad that DirectInput and XInput see;
+ * otherwise it never answers and the game has no pad. That connection is
+ * not one of the windows' drivers: no other message goes to it.
  */
 #pragma once
 
 #include <stdint.h>
 
 #define WINEBARE_SOCKET_ENV "WINEBARE_SOCKET"
-#define WB_PROTO_VERSION 4	/* 2: key flags, 3: cursor pictures, 4: gamma ramps */
+#define WB_PROTO_VERSION 5	/* 2: key flags, 3: cursor pictures, 4: gamma ramps, 5: the pad */
 
 #define WB_MAX_MODES 16
 
@@ -40,11 +48,13 @@ enum wb_msg_type {
 	WB_CURSOR_POS,		/* x, y: SetCursorPos */
 	WB_GAMMA,		/* channel, its ramp: SetDeviceGammaRamp, a message a
 				 * channel (red, green, blue), 8 bits a value */
+	WB_PAD_HELLO,		/* pid, version: winebus.sys's gamepad, see above */
 
 	/* host -> driver */
 	WB_CONFIG = 64,		/* modes, current mode */
 	WB_INPUT_MOUSE,		/* x, y (screen), buttons changed: flags */
 	WB_INPUT_KEY,		/* virtual key, pressed */
+	WB_INPUT_PAD,		/* the gamepad's state, to WB_PAD_HELLO's connection */
 };
 
 /* WB_PLACE layer: GDI pixels of the window, or GL pixels of its client area
@@ -65,6 +75,18 @@ enum wb_msg_type {
  * a game reading the mouse by DirectInput gets the move as it is wherever
  * Wine keeps its cursor; without WB_MOUSE_MOVE only the buttons */
 #define WB_MOUSE_RELATIVE 0x100
+
+/* WB_INPUT_PAD: axes and buttons as an Xbox 360 pad's (XInput's order) */
+enum wb_pad_axis {
+	WB_PAD_LX, WB_PAD_LY, WB_PAD_RX, WB_PAD_RY,	/* -32767..32767, right and down + */
+	WB_PAD_LT, WB_PAD_RT,				/* 0..32767 */
+	WB_PAD_AXES
+};
+enum wb_pad_button {	/* bits of pad.buttons */
+	WB_PAD_A, WB_PAD_B, WB_PAD_X, WB_PAD_Y, WB_PAD_LB, WB_PAD_RB,
+	WB_PAD_BACK, WB_PAD_START, WB_PAD_LS, WB_PAD_RS,
+	WB_PAD_BUTTONS
+};
 
 struct wb_mode {
 	uint16_t width, height;
@@ -135,5 +157,10 @@ struct wb_msg {
 			uint8_t pressed;
 			uint8_t flags;	/* WB_KEY_* */
 		} key;
+		struct {
+			int16_t axis[WB_PAD_AXES];
+			uint16_t buttons;	/* 1 << enum wb_pad_button */
+			int8_t hat_x, hat_y;	/* the D-pad: -1, 0, 1, right and down + */
+		} pad;
 	};
 };

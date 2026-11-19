@@ -74,19 +74,24 @@ static void msg(const char *fmt, ...)
 
 /* ---- wine.ini ------------------------------------------------------------ */
 
-enum act_kind { ACT_NONE, ACT_KEYS, ACT_MOUSE, ACT_WHEEL, ACT_MAGNIFY };
+enum act_kind { ACT_NONE, ACT_KEYS, ACT_MOUSE, ACT_WHEEL, ACT_MAGNIFY, ACT_PAD };
 
 /* What a button does: up to 4 keys pressed together (ctrl+s), a mouse
- * button (the WB_MOUSE_*_DOWN flag), a wheel step (+1 / -1) or the
- * magnifier on and off */
+ * button (the WB_MOUSE_*_DOWN flag), a wheel step (+1 / -1), the
+ * magnifier on and off, or a button of the gamepad (pad: enum
+ * wb_pad_button, or PAD_LT / PAD_RT, a trigger pulled all the way) */
 struct action {
 	uint8_t kind, count;
 	int16_t wheel;
 	uint32_t mouse;
 	uint16_t vk[4];
+	uint8_t pad;
 };
 
-enum stick_use { STICK_NONE, STICK_MOUSE, STICK_ARROWS, STICK_WHEEL, STICK_NUMPAD, STICK_TURN, STICK_SCROLL };
+#define PAD_LT 16
+#define PAD_RT 17
+
+enum stick_use { STICK_NONE, STICK_MOUSE, STICK_ARROWS, STICK_WHEEL, STICK_NUMPAD, STICK_TURN, STICK_SCROLL, STICK_PAD };
 
 static struct {
 	char dir[PATH_MAX];		/* game directory */
@@ -110,6 +115,7 @@ static struct {
 					 * out of unless the stick pushes it there */
 	bool fill;			/* scale = fill: the whole frame, the aspect not kept */
 	bool relative;			/* mouse = relative: moves sent as moves, see move_cursor() */
+	bool pad;			/* a gamepad for the game ("stick = pad", "a = pad_a"...) */
 	float gamma;			/* gamma = G: the screen's values to the power 1/G */
 	int rows;			/* rows = N [TOP [WxH]]: only N of the display mode's rows */
 	int rows_top;			/* shown, from row TOP (0: the top ones), */
@@ -183,6 +189,24 @@ static int parse_action(const char *value, struct action *a)
 		a->kind = ACT_MAGNIFY;
 		return 0;
 	}
+	if (!strncmp(value, "pad_", 4)) {
+		static const char *const names[] = {
+			[WB_PAD_A] = "a", [WB_PAD_B] = "b", [WB_PAD_X] = "x", [WB_PAD_Y] = "y",
+			[WB_PAD_LB] = "lb", [WB_PAD_RB] = "rb", [WB_PAD_BACK] = "back",
+			[WB_PAD_START] = "start", [WB_PAD_LS] = "ls", [WB_PAD_RS] = "rs",
+			[PAD_LT] = "lt", [PAD_RT] = "rt",
+		};
+		unsigned i;
+
+		for (i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+			if (names[i] && !strcmp(value + 4, names[i])) {
+				a->kind = ACT_PAD;
+				a->pad = i;
+				cfg.pad = true;
+				return 0;
+			}
+		return -1;
+	}
 	if (!strcmp(value, "wheelup") || !strcmp(value, "wheeldown")) {
 		a->kind = ACT_WHEEL;
 		a->wheel = value[5] == 'u' ? 1 : -1;
@@ -225,7 +249,8 @@ static enum stick_use parse_stick(const char *v)
 {
 	return !strcmp(v, "mouse") ? STICK_MOUSE : !strcmp(v, "arrows") ? STICK_ARROWS :
 	       !strcmp(v, "wheel") ? STICK_WHEEL : !strcmp(v, "numpad") ? STICK_NUMPAD :
-	       !strcmp(v, "turn") ? STICK_TURN : !strcmp(v, "scroll") ? STICK_SCROLL : STICK_NONE;
+	       !strcmp(v, "turn") ? STICK_TURN : !strcmp(v, "scroll") ? STICK_SCROLL :
+	       !strcmp(v, "pad") ? STICK_PAD : STICK_NONE;
 }
 
 static char *trim(char *s)
@@ -318,7 +343,8 @@ static int read_ini(const char *path)
 				cfg.rstick = parse_stick(value);
 			else if (!strcmp(key, "dpad"))
 				cfg.dpad = parse_stick(value) == STICK_MOUSE ? STICK_MOUSE :
-					   parse_stick(value) == STICK_SCROLL ? STICK_SCROLL : STICK_ARROWS;
+					   parse_stick(value) == STICK_SCROLL ? STICK_SCROLL :
+					   parse_stick(value) == STICK_PAD ? STICK_PAD : STICK_ARROWS;
 			else if (!strcmp(key, "cursor_speed"))
 				cfg.cursor_speed = strtof(value, NULL);
 			else if (!strcmp(key, "mouse_speed"))
@@ -394,6 +420,8 @@ static int read_ini(const char *path)
 	}
 	fclose(f);
 	add_mode(cfg.mode);
+	if (cfg.lstick == STICK_PAD || cfg.rstick == STICK_PAD || cfg.dpad == STICK_PAD)
+		cfg.pad = true;
 	if (!cfg.exe[0]) {
 		msg("%s: no exe", path);
 		return -1;
@@ -813,6 +841,7 @@ struct client {
 	int fd;
 	pid_t pid;
 	unsigned serial;	/* the oldest one sends the input */
+	bool pad;		/* winebus.sys's gamepad (WB_PAD_HELLO), no window driver */
 };
 
 static struct client clients[MAX_CLIENTS];
@@ -1455,9 +1484,48 @@ static struct client *input_client(void)
 	unsigned i;
 
 	for (i = 0; i < client_count; i++)
-		if (!best || clients[i].serial < best->serial)
+		if (!clients[i].pad && (!best || clients[i].serial < best->serial))
 			best = &clients[i];
 	return best;
+}
+
+/*
+ * The gamepad of wine.ini's "stick = pad", "dpad = pad", "a = pad_a"...:
+ * its state, sent to winebus.sys (WB_PAD_HELLO's connection) whenever it
+ * changes. Wine makes it an Xbox 360 pad for DirectInput and XInput.
+ */
+static struct {
+	int16_t axis[WB_PAD_AXES];
+	uint16_t buttons;
+	int8_t hat_x, hat_y;
+} pad;
+static bool pad_dir[4];		/* dpad = pad: the D-pad's directions held */
+
+static void pad_send_to(struct client *c)
+{
+	struct wb_msg m = { .type = WB_INPUT_PAD };
+
+	memcpy(m.pad.axis, pad.axis, sizeof(pad.axis));
+	m.pad.buttons = pad.buttons;
+	m.pad.hat_x = pad.hat_x;
+	m.pad.hat_y = pad.hat_y;
+	client_send(c, &m);
+}
+
+static void pad_send(void)
+{
+	unsigned i;
+
+	for (i = 0; i < client_count; i++)
+		if (clients[i].pad)
+			pad_send_to(&clients[i]);
+}
+
+/* a stick's axis (-1..1) as the pad's */
+static int16_t pad_axis(float v)
+{
+	v = v < -1 ? -1 : v > 1 ? 1 : v;
+	return (int16_t)lrintf(v * 32767);
 }
 
 /* The cursor to x,y: may be past the screen's edge (see move_tick()) */
@@ -1689,6 +1757,16 @@ static void on_client_msg(struct client *c, const struct wb_msg *m, int fd)
 			msg("pid %d: protocol %u, ours %u", (int)c->pid, m->hello.version, WB_PROTO_VERSION);
 		send_config(c);
 		break;
+	case WB_PAD_HELLO:
+		c->pid = m->hello.pid;
+		c->pad = true;
+		if (m->hello.version != WB_PROTO_VERSION)
+			msg("pid %d: protocol %u, ours %u", (int)c->pid, m->hello.version, WB_PROTO_VERSION);
+		if (trace)
+			msg("pid %d: gamepad%s", (int)c->pid, cfg.pad ? "" : " (none in wine.ini)");
+		if (cfg.pad)
+			pad_send_to(c);
+		break;
 	case WB_SURFACE:
 		new_surface(c, m, fd);
 		break;
@@ -1864,6 +1942,15 @@ static void do_action(const struct action *a, bool pressed)
 		if (pressed)
 			send_mouse(0, a->wheel);
 		break;
+	case ACT_PAD:
+		if (a->pad == PAD_LT || a->pad == PAD_RT)
+			pad.axis[a->pad == PAD_LT ? WB_PAD_LT : WB_PAD_RT] = pressed ? 32767 : 0;
+		else if (pressed)
+			pad.buttons |= 1u << a->pad;
+		else
+			pad.buttons &= ~(1u << a->pad);
+		pad_send();
+		break;
 	case ACT_MAGNIFY:
 		if (!pressed)
 			break;
@@ -1890,6 +1977,13 @@ static void on_button(enum gp_button b, bool pressed, bool stick)
 		/* the stick as a D-pad: arrows (or stick_up...) only if asked for */
 		if (cfg.lstick == STICK_ARROWS && b <= GP_RIGHT)
 			do_action(&cfg.stick_dir[0][b], pressed);
+		return;
+	}
+	if (b <= GP_RIGHT && cfg.dpad == STICK_PAD) {
+		pad_dir[b] = pressed;
+		pad.hat_x = (int8_t)(pad_dir[GP_RIGHT] - pad_dir[GP_LEFT]);
+		pad.hat_y = (int8_t)(pad_dir[GP_DOWN] - pad_dir[GP_UP]);
+		pad_send();
 		return;
 	}
 	if (b <= GP_RIGHT && (cfg.dpad == STICK_MOUSE || cfg.dpad == STICK_SCROLL)) {
@@ -2408,6 +2502,19 @@ static void on_axis(enum gp_axis a, int value)
 	if (!moving())
 		clock_gettime(CLOCK_MONOTONIC, &last_move);
 	axis[a] = (float)value / GAME_AXIS_MAX;
+	if ((cfg.lstick == STICK_PAD && (a == GP_AXIS_LX || a == GP_AXIS_LY)) ||
+	    (cfg.rstick == STICK_PAD && (a == GP_AXIS_RX || a == GP_AXIS_RY))) {
+		static const enum wb_pad_axis to[GP_AXIS_COUNT] = {
+			[GP_AXIS_LX] = WB_PAD_LX, [GP_AXIS_LY] = WB_PAD_LY,
+			[GP_AXIS_RX] = WB_PAD_RX, [GP_AXIS_RY] = WB_PAD_RY,
+		};
+		int16_t v = pad_axis(axis[a]);
+
+		if (v != pad.axis[to[a]]) {
+			pad.axis[to[a]] = v;
+			pad_send();
+		}
+	}
 	if (cfg.rstick == STICK_SCROLL && (a == GP_AXIS_RX || a == GP_AXIS_RY)) {
 		int i = a == GP_AXIS_RX ? 0 : 1, d = stick_push[i];
 		float v = axis[a];
@@ -2486,6 +2593,8 @@ static bool read_app(void)
  */
 #define CTL_PATH "/tmp/bare_app_wine.ctl"
 #define CTL_PRESS_US 100000
+#define CTL_STEP 16		/* ctl_cursor()'s steps of a relative mouse, pixels */
+#define CTL_STEP_US 8000
 
 static int ctl_fd = -1;
 static char ctl_buf[256];
@@ -2521,6 +2630,38 @@ static void ctl_cursor(long x, long y)
 
 	cur_x = (float)(x < 0 ? 0 : x >= (long)mode.width ? (long)mode.width - 1 : x);
 	cur_y = (float)(y < 0 ? 0 : y >= rows ? rows - 1 : y);
+	if (cfg.relative) {
+		/*
+		 * mouse = relative: the game's pointer is its own, moved by
+		 * moves only. Pushed far past the top left corner first (the
+		 * game keeps it in the screen), then moved to the point: there
+		 * where the game takes a move's pixels as its own (Fallout 2,
+		 * Prince of Persia's menus). In steps of CTL_STEP, a few
+		 * milliseconds apart: some games cut a bigger move of one poll
+		 * short (Shade's menu).
+		 */
+		struct client *c = input_client();
+		struct wb_msg m = { .type = WB_INPUT_MOUSE };
+		int32_t dx, dy, step;
+
+		if (!c)
+			return;
+		m.mouse.flags = WB_MOUSE_MOVE | WB_MOUSE_RELATIVE;
+		for (step = 0; step < 2; step++) {
+			dx = step ? (int32_t)cur_x : -2 * (int32_t)mode.width;
+			dy = step ? (int32_t)cur_y : -2 * (int32_t)rows;
+			while (dx || dy) {
+				m.mouse.x = dx > CTL_STEP ? CTL_STEP : dx < -CTL_STEP ? -CTL_STEP : dx;
+				m.mouse.y = dy > CTL_STEP ? CTL_STEP : dy < -CTL_STEP ? -CTL_STEP : dy;
+				dx -= m.mouse.x;
+				dy -= m.mouse.y;
+				client_send(c, &m);
+				usleep(CTL_STEP_US);
+			}
+		}
+		dirty = true;
+		return;
+	}
 	pointer_at(&px, &py);
 	send_mouse_at(px, py, 0, 0);
 	dirty = true;

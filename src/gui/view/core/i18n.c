@@ -263,6 +263,7 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_CTL_TURN]        = { "turning" RU("поворот") },
 	[S_CTL_SCROLL]      = { "map scrolling" RU("прокрутка карты") },
 	[S_CTL_CURSOR]      = { "cursor" RU("курсор") },
+	[S_CTL_PAD]         = { "gamepad" RU("геймпад") },
 	[S_DOOM_FIRE]       = { "fire, Enter" RU("огонь, Enter") },
 	[S_DOOM_USE]        = { "use, back" RU("открыть, назад") },
 	[S_DOOM_RUN]        = { "run" RU("бег") },
