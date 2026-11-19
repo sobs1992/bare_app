@@ -44,6 +44,8 @@ void ui_body_area(lv_area_t *a);	/* between them, half a cell off each */
 /* X as an LVGL key (LV_EVENT_KEY on the focused object); beyond Unicode, so
  * nothing types it */
 #define UI_LV_KEY_ALT 0x110000u
+/* Y as one more (UI_KEY_ALT2) */
+#define UI_LV_KEY_ALT2 0x110001u
 
 /* lv_label_set_text() redraws the label even when the text is the same:
  * this sets it only when it differs */

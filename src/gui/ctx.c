@@ -85,3 +85,27 @@ const struct gp_remap *ctx_controls(const struct gui_ctx *c, const char *game)
 			return &c->settings.controls[i].map;
 	return NULL;
 }
+
+static const struct game_options *options_of(const struct gui_ctx *c, const char *game)
+{
+	int i;
+
+	for (i = 0; c && game && i < c->settings.noptions; i++)
+		if (!strcmp(c->settings.options[i].game, game))
+			return &c->settings.options[i];
+	return NULL;
+}
+
+int ctx_fps_limit(const struct gui_ctx *c, const char *game, int game_default)
+{
+	const struct game_options *o = options_of(c, game);
+
+	return o && o->fps_limit != GAME_OPTION_DEFAULT ? o->fps_limit : game_default;
+}
+
+bool ctx_fps_limit_own(const struct gui_ctx *c, const char *game)
+{
+	const struct game_options *o = options_of(c, game);
+
+	return o && o->fps_limit != GAME_OPTION_DEFAULT;
+}

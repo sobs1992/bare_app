@@ -233,6 +233,11 @@ bool game_proc_paced(const struct game_proc *g)
 	return g->paced;
 }
 
+void game_proc_frame_limit(struct game_proc *g, int fps)
+{
+	atomic_store(&g->shm->frame_us, fps > 0 ? 1000000u / (unsigned)fps : 0u);
+}
+
 void game_proc_want_full(struct game_proc *g, bool want)
 {
 	if (g->shm->full_width && atomic_load(&g->shm->full_want) != want)

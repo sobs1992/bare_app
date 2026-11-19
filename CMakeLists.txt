@@ -197,7 +197,8 @@ if(CONFIG_VIEW_LVGL)
 	endif()
 	if(CONFIG_GAMES)
 		list(APPEND LVGL_SOURCES src/gui/view/lvgl/screens/game.c
-					 src/gui/view/lvgl/screens/controls.c)
+					 src/gui/view/lvgl/screens/controls.c
+					 src/gui/view/lvgl/screens/options.c)
 	endif()
 	if(CONFIG_SCREEN_USB_DISK)
 		list(APPEND LVGL_SOURCES src/gui/view/lvgl/screens/usb_disk.c)

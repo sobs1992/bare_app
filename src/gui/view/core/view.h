@@ -28,6 +28,7 @@ enum ui_key {
 	UI_KEY_PREV, UI_KEY_NEXT,	/* L1 / R1 */
 	UI_KEY_MENU,		/* Start */
 	UI_KEY_ALT,		/* X: second action on the focused item */
+	UI_KEY_ALT2,		/* Y: a third one */
 	UI_KEY_COUNT
 };
 
@@ -124,6 +125,10 @@ struct game_ref view_game_selected(void);
 struct game_ref view_game(void);
 /* What this platform starts games with: the platform, its PCM device */
 const struct platform *view_platform(void);
+
+/* The game in the layer makes at most fps frames a second (its options), 0
+ * no limit; nothing without a game */
+void view_video_frame_limit(int fps);
 
 /* Frames shown since the source was set (a game that is still loading: 0) */
 unsigned view_video_frames(void);

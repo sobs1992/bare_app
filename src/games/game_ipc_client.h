@@ -39,6 +39,10 @@ struct game_link {
 	size_t size;		/* of the mapping */
 	unsigned back;		/* the frame being drawn */
 	unsigned full_back;	/* the game's own picture being drawn */
+	/* The frame limit (game_ipc.h): kept by publish and same unless the
+	 * program paces the frames otherwise (bare_app_wine: Wine's drivers) */
+	struct game_pace pace;
+	bool self_paced;
 };
 
 /* Whether descriptors 3 and 4 are bare_app's: for a program that also runs
@@ -92,6 +96,9 @@ static inline int game_link_open(struct game_link *l, bool inherit)
 		fcntl(GAME_IPC_SHM, F_SETFD, FD_CLOEXEC);
 	}
 	l->back = l->full_back = 0;	/* the producer starts with buffer 0 */
+	l->pace.next_ns = 0;
+	l->pace.us = 0;
+	l->self_paced = false;
 	return 0;
 }
 
@@ -145,12 +152,15 @@ static inline uint8_t *game_link_frame(const struct game_link *l)
  * Hands the frame drawn to bare_app and moves on to another one (its
  * contents are not the frame just published). Frames that did not change
  * are better not published at all: game_link_same() says one was made.
- * -1 once bare_app is gone.
+ * Waits for the frame limit first (game_shm_pace()). -1 once bare_app is
+ * gone.
  */
 static inline int game_link_publish(struct game_link *l)
 {
 	struct game_msg m = { GAME_MSG_FRAME, 0, 0, 0, 0 };
 
+	if (!l->self_paced)
+		game_shm_pace(l->shm, &l->pace);
 #ifdef __cplusplus
 	l->back = l->shm->middle.exchange(l->back | GAME_SHM_FRESH) & ~GAME_SHM_FRESH;
 #else
@@ -172,7 +182,8 @@ static inline int game_link_same(struct game_link *l)
 {
 	struct game_msg m = { GAME_MSG_FRAME, 0, 0, GAME_FRAME_SAME, 0 };
 
-	(void)l;
+	if (!l->self_paced)
+		game_shm_pace(l->shm, &l->pace);
 	if (send(GAME_IPC_SOCK, &m, sizeof(m), MSG_DONTWAIT | MSG_NOSIGNAL) < 0 && errno == EPIPE)
 		return -1;
 	return 0;

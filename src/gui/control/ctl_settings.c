@@ -2,9 +2,10 @@
  * Settings kept in the config file (CTX_SETTINGS): the UI language, the
  * games in the order they were played, the controls hint at a game's
  * start, the stream, sleeping by hibernation, each game's own controls
- * ("controls.<game_key()>").
+ * ("controls.<game_key()>") and options ("options.<game_key()>").
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "control.h"
@@ -165,6 +166,105 @@ static void change_controls(const char *game, int from, int to, int axis, bool i
 		config_unset(key);
 }
 
+/* ---- a game's own options: "options.<game_key()>" in the config ------- */
+
+/*
+ * "fps=30": "name=value" for each option not at the game's default, ","
+ * between them (more may come; names not known are skipped); "fps=0" no
+ * limit where the game has one
+ */
+#define OPTIONS_KEY "options."
+#define FPS_LIMIT_MIN 10	/* frames a second: what a limit may be (GAME_FPS_MIN, _MAX) */
+#define FPS_LIMIT_MAX 240
+
+static bool options_default(const struct game_options *o)
+{
+	return o->fps_limit == GAME_OPTION_DEFAULT;
+}
+
+static struct game_options *options_of(struct gui_ctx *c, const char *game, bool add)
+{
+	struct game_options *o;
+	int i;
+
+	for (i = 0; i < c->settings.noptions; i++)
+		if (!strcmp(c->settings.options[i].game, game))
+			return &c->settings.options[i];
+	if (!add || c->settings.noptions == GAME_OPTIONS_MAX)
+		return NULL;
+	o = &c->settings.options[c->settings.noptions++];
+	memset(o, 0, sizeof(*o));
+	o->fps_limit = GAME_OPTION_DEFAULT;
+	snprintf(o->game, sizeof(o->game), "%s", game);
+	return o;
+}
+
+static bool fps_limit_ok(int fps)
+{
+	return !fps || (fps >= FPS_LIMIT_MIN && fps <= FPS_LIMIT_MAX);
+}
+
+static void options_parse(struct game_options *o, const char *text)
+{
+	while (*text) {
+		size_t l = strcspn(text, ",");
+
+		if (!strncmp(text, "fps=", 4) && l > 4) {
+			char *end;
+			long fps = strtol(text + 4, &end, 10);
+
+			if (end == text + l && fps_limit_ok((int)fps))
+				o->fps_limit = (int)fps;
+		}
+		text += l + (text[l] == ',');
+	}
+}
+
+static void load_options(const char *key, const char *value, void *ud)
+{
+	struct gui_ctx *c = ud;
+	const char *game = key + strlen(OPTIONS_KEY);
+	struct game_options o = { .fps_limit = GAME_OPTION_DEFAULT }, *go;
+
+	if (!game_key_ok(game))
+		return;
+	options_parse(&o, value);
+	if (options_default(&o) || !(go = options_of(c, game, true)))
+		return;
+	go->fps_limit = o.fps_limit;
+}
+
+/* fps: frames a second, 0 none, GAME_OPTION_DEFAULT the game's own */
+static void change_fps_limit(const char *game, int fps)
+{
+	struct gui_ctx *c;
+	struct game_options *o;
+	char key[sizeof(OPTIONS_KEY) + GAME_KEY_LEN], text[64];
+	bool keep;
+
+	if (!game_key_ok(game) || (fps != GAME_OPTION_DEFAULT && !fps_limit_ok(fps)))
+		return;
+	c = ctx_lock();
+	o = options_of(c, game, fps != GAME_OPTION_DEFAULT);
+	if (!o) {
+		ctx_unlock(0);
+		if (fps != GAME_OPTION_DEFAULT)
+			LOGW(TAG, "no room for the options of another game");
+		return;
+	}
+	o->fps_limit = fps;
+	keep = !options_default(o);
+	snprintf(text, sizeof(text), "fps=%d", o->fps_limit);
+	if (!keep)	/* the default has no entry */
+		*o = c->settings.options[--c->settings.noptions];
+	ctx_unlock(CTX_SETTINGS);
+	snprintf(key, sizeof(key), OPTIONS_KEY "%s", game);
+	if (keep)
+		config_set(key, text);
+	else
+		config_unset(key);
+}
+
 static int settings_init(const struct control_env *env)
 {
 	const char *lang = env->lang && *env->lang ? env->lang : config_get("lang");
@@ -176,6 +276,8 @@ static int settings_init(const struct control_env *env)
 	set_stream(config_get_int("stream", 0));
 	set_hibernate(config_get_int("hibernate", 1));
 	config_each(CONTROLS_KEY, load_controls, ctx_lock());
+	ctx_unlock(CTX_SETTINGS);
+	config_each(OPTIONS_KEY, load_options, ctx_lock());
 	ctx_unlock(CTX_SETTINGS);
 	return 0;
 }
@@ -209,6 +311,10 @@ static void settings_action(const struct gui_action *a)
 	}
 	if (a->type == ACT_SET_GYRO) {
 		change_controls(a->str, -1, 0, -1, false, ACT_GYRO_ON(a->arg), ACT_GYRO_SENS(a->arg));
+		return;
+	}
+	if (a->type == ACT_SET_FPS_LIMIT) {
+		change_fps_limit(a->str, a->arg);
 		return;
 	}
 	if (a->type == ACT_RESET_CONTROLS) {

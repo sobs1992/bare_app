@@ -337,6 +337,16 @@ enum video_source view_video_minimized(void)
 #endif
 }
 
+void view_video_frame_limit(int fps)
+{
+#ifdef HAVE_GAMES
+	if (vcore.video_game)
+		game_proc_frame_limit(vcore.video_game, fps);
+#else
+	(void)fps;
+#endif
+}
+
 unsigned view_video_frames(void)
 {
 	return vcore.video_frames;

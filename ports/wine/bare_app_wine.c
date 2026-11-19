@@ -413,8 +413,8 @@ static int read_ini(const char *path)
 				msg("%s:%d: scale %s?", path, lineno, value);
 			cfg.fill = !strcmp(value, "fill");
 		} else if (strcmp(key, "name") && strcmp(key, "render") && strcmp(key, "cover") &&
-			   strcmp(key, "minimize") && strcmp(key, "volume") &&
-			   strncmp(key, "hint", 4)) {	/* bare_app's: the menu entry, its buttons */
+			   strcmp(key, "minimize") && strcmp(key, "volume") && strcmp(key, "fps_limit") &&
+			   strncmp(key, "hint", 4)) {	/* bare_app's: the menu entry, its buttons, frames */
 			msg("%s:%d: %s?", path, lineno, key);
 		}
 	}
@@ -1466,6 +1466,8 @@ static void client_send(struct client *c, const struct wb_msg *m)
 		msg("pid %d: message %u lost: %s", (int)c->pid, m->type, strerror(errno));
 }
 
+static uint32_t frame_us;		/* the frame limit sent to the drivers */
+
 static void send_config(struct client *c)
 {
 	struct wb_msg m = { .type = WB_CONFIG };
@@ -1473,7 +1475,28 @@ static void send_config(struct client *c)
 	m.config.mode_count = cfg.mode_count;
 	memcpy(m.config.modes, cfg.modes, sizeof(cfg.modes));
 	m.config.current = mode;
+	m.config.frame_us = frame_us;
 	client_send(c, &m);
+}
+
+/*
+ * The frame limit bare_app gives the game (game_ipc.h): the game's frames
+ * are made in its Wine processes, so their drivers wait in a GL swap, not
+ * this program when it publishes (app.self_paced). Sent with the config
+ * and again when it changes.
+ */
+static void frame_limit_follow(void)
+{
+	uint32_t us = atomic_load(&app.shm->frame_us);
+	unsigned i;
+
+	if (us == frame_us)
+		return;
+	frame_us = us;
+	msg("frame limit %u us", us);
+	for (i = 0; i < client_count; i++)
+		if (!clients[i].pad)
+			send_config(&clients[i]);
 }
 
 /* Input goes to wineserver through any process: the oldest one, usually
@@ -2790,6 +2813,7 @@ static int open_shm(void)
 		msg("started by bare_app only (%s)", strerror(errno));
 		return -1;
 	}
+	app.self_paced = true;	/* the drivers wait (frame_limit_follow()) */
 	return 0;
 }
 
@@ -2937,6 +2961,7 @@ int main(int argc, char **argv)
 			msg("bare_app is gone");
 			break;
 		}
+		frame_limit_follow();
 		if (pfd[1].revents)
 			accept_client(listen_fd);
 		if (ctl_idx >= 0 && pfd[ctl_idx].revents)

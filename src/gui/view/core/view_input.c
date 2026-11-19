@@ -66,6 +66,7 @@ static int button_to_key(enum gp_button b)
 	case GP_R1:    return UI_KEY_NEXT;
 	case GP_START: return UI_KEY_MENU;
 	case GP_X:     return UI_KEY_ALT;
+	case GP_Y:     return UI_KEY_ALT2;
 	default:       return -1;
 	}
 }
@@ -349,7 +350,7 @@ static void deliver(const struct gp_event *ev)
 const char *ui_key_name(enum ui_key key)
 {
 	static const char *const names[UI_KEY_COUNT] = {
-		"up", "down", "left", "right", "accept", "back", "prev", "next", "menu", "alt",
+		"up", "down", "left", "right", "accept", "back", "prev", "next", "menu", "alt", "alt2",
 	};
 
 	return key < UI_KEY_COUNT ? names[key] : "?";

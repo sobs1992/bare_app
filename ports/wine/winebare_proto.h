@@ -31,7 +31,8 @@
 #include <stdint.h>
 
 #define WINEBARE_SOCKET_ENV "WINEBARE_SOCKET"
-#define WB_PROTO_VERSION 5	/* 2: key flags, 3: cursor pictures, 4: gamma ramps, 5: the pad */
+#define WB_PROTO_VERSION 6	/* 2: key flags, 3: cursor pictures, 4: gamma ramps, 5: the pad,
+				 * 6: the frame limit */
 
 #define WB_MAX_MODES 16
 
@@ -51,7 +52,7 @@ enum wb_msg_type {
 	WB_PAD_HELLO,		/* pid, version: winebus.sys's gamepad, see above */
 
 	/* host -> driver */
-	WB_CONFIG = 64,		/* modes, current mode */
+	WB_CONFIG = 64,		/* modes, current mode, the frame limit; again on a change */
 	WB_INPUT_MOUSE,		/* x, y (screen), buttons changed: flags */
 	WB_INPUT_KEY,		/* virtual key, pressed */
 	WB_INPUT_PAD,		/* the gamepad's state, to WB_PAD_HELLO's connection */
@@ -146,6 +147,10 @@ struct wb_msg {
 			uint32_t mode_count;
 			struct wb_mode modes[WB_MAX_MODES];
 			struct wb_mode current;
+			/* the frame limit of the game's options in bare_app: a GL
+			 * swap waits until this much time has gone by since the
+			 * one before; 0 none */
+			uint32_t frame_us;
 		} config;
 		struct {
 			int32_t x, y;

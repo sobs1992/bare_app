@@ -15,7 +15,8 @@
  * from 2.25, the tiles 7 cells square from row 4, a cell apart, the round
  * buttons 1.5 cells from row 12, the footer from row 14.
  *
- * X on a game opens its controls (screens/controls.c).
+ * X on a game opens its controls (screens/controls.c), Y its options
+ * (screens/options.c).
  *
  * A minimised game has a pause mark; picking another entry that needs
  * the video layer (another game) or the games partition (the USB disk)
@@ -96,8 +97,8 @@ static const struct entry library_entry = {
 static struct entry menu[MENU_MAX];
 static size_t n_menu, n_games;
 
-/* A round button (entries[] in menu): X does nothing there, the controls
- * are the tiles' */
+/* A round button (entries[] in menu): X and Y do nothing there, the
+ * controls and options are the tiles' */
 static bool is_round(const struct entry *en)
 {
 	return en >= menu + n_games && en < menu + n_menu;
@@ -353,7 +354,7 @@ static void set_action(const struct entry *en)
 			   : is_round(en) ? S_HOME_OPEN : S_HOME_START;
 
 	if (en->game.def && !is_round(en))
-		footer_set(home->footer, "X", tr(S_CONTROLS), "A", tr(what), NULL);
+		footer_set(home->footer, "Y", tr(S_OPTIONS), "X", tr(S_CONTROLS), "A", tr(what), NULL);
 	else
 		footer_set(home->footer, "A", tr(what), NULL);
 }
@@ -391,9 +392,10 @@ static void on_key(lv_event_t *e)
 	int t = index_of(home->tiles, home->n_tiles, obj);
 	int b = index_of(home->buttons, home->n_buttons, obj);
 
-	if (key == UI_LV_KEY_ALT && t >= 0 && home->tile_entry[t]->game.def) {	/* X: its controls */
+	if ((key == UI_LV_KEY_ALT || key == UI_LV_KEY_ALT2) && t >= 0 &&
+	    home->tile_entry[t]->game.def) {	/* X: its controls, Y: its options */
 		view_game_select(home->tile_entry[t]->game);
-		gui_action_post(ACT_OPEN_SCREEN, SCREEN_CONTROLS);
+		gui_action_post(ACT_OPEN_SCREEN, key == UI_LV_KEY_ALT ? SCREEN_CONTROLS : SCREEN_OPTIONS);
 		return;
 	}
 	if (home->library && t >= 0) {

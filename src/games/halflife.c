@@ -483,6 +483,8 @@ const struct game_def game_halflife = {
 	/* m_yaw, m_pitch 0.022 degrees a count, times sensitivity 3 */
 	.gyro_on = true,
 	.gyro_counts = 1 / (0.022f * 3),
+	/* the screen's 60 Hz: the engine's own fps_max is 72 */
+	.fps_limit = 60,
 	.info = halflife_info,
 	.missing = halflife_missing,
 	.watch = halflife_game,

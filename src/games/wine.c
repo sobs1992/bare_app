@@ -34,6 +34,7 @@ struct wine_game {
 	char cover[PATH_MAX];		/* "cover" of wine.ini, relative to dir */
 	int minimize;			/* "minimize": f1..f6, -1 F5 (games' own) */
 	bool trigger_volume;		/* "volume = triggers": L2, R2 */
+	int fps_limit;			/* "fps_limit": frames a second, 0 none */
 	/* [keys] as written: a control's action or a stick's use, "" not
 	 * given; the D-pad's use, the sticks' direction keys ([0] stick_up..,
 	 * [1] rstick_up..) */
@@ -100,6 +101,8 @@ static bool ini_value(const char *section, const char *key, const char *value, v
 		g->trigger_volume = !strcasecmp(value, "triggers");
 	else if (!strcasecmp(key, "volume_triggers"))	/* as game.ini says it */
 		g->trigger_volume = ini_yes(value);
+	else if (!strcasecmp(key, "fps_limit"))
+		g->fps_limit = game_fps_limit_parse(value, g->dir);
 	return true;
 }
 
@@ -148,6 +151,7 @@ static int wine_scan(void)
 		g->dpad[0] = '\0';
 		g->minimize = -1;
 		g->trigger_volume = false;
+		g->fps_limit = 0;
 		if (!read_ini(g))
 			continue;
 		if (g->cover[0] != '/') {	/* relative to the game, cover.png by default */
@@ -185,6 +189,7 @@ static void wine_info(int i, struct game_info *gi)
 		gi->dir = g->dir;
 		gi->minimize = g->minimize;
 		gi->trigger_volume = g->trigger_volume;
+		gi->fps_limit = g->fps_limit;
 	}
 }
 

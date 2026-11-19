@@ -29,6 +29,7 @@ enum screen_id {
 	SCREEN_WIFI_KEY,	/* key for the network in wifi.asked */
 	SCREEN_USB_DISK,	/* the games partition as a USB disk for the computer */
 	SCREEN_CONTROLS,	/* the controls of the game of view_game_selected() */
+	SCREEN_OPTIONS,		/* the options of the game of view_game_selected() */
 	SCREEN_MOTION,		/* the motion sensor: its state, calibration */
 	SCREEN_LIBRARY,		/* every game, a grid of covers (home shows HOME_GAMES) */
 	SCREEN_FILES,		/* the file manager: two panels, a text editor */
@@ -58,7 +59,8 @@ enum ctx_section {
 #define WIFI_MAX_NETS 16
 #define RECENT_MAX 16		/* games the home screen remembers the order of */
 #define SYS_CHOICES_MAX 4	/* values a struct sys_choice has to choose from */
-#define CONTROLS_MAX 16		/* games with controls of their own */
+#define CONTROLS_MAX 64		/* games with controls of their own */
+#define GAME_OPTIONS_MAX 64	/* games with options of their own */
 #define GAME_KEY_LEN 9		/* game_key() and its end */
 
 /* Where the sound goes: the setting */
@@ -87,6 +89,14 @@ struct wifi_net {
 struct game_controls {
 	char game[GAME_KEY_LEN];	/* game_key() */
 	struct gp_remap map;		/* never the default: then there is no entry */
+};
+
+/* A game's own options (its options screen): never all at the game's
+ * default, then there is no entry */
+#define GAME_OPTION_DEFAULT -1		/* an option the game's default */
+struct game_options {
+	char game[GAME_KEY_LEN];	/* game_key() */
+	int fps_limit;			/* frames a second at most, 0 none (ACT_SET_FPS_LIMIT) */
 };
 
 /* ACT_SYSMON: what of the system monitor is over the screen */
@@ -139,6 +149,8 @@ struct gui_ctx {
 		bool hibernate;		/* sleep by hibernating (system.can_hibernate) */
 		int ncontrols;
 		struct game_controls controls[CONTROLS_MAX];
+		int noptions;
+		struct game_options options[GAME_OPTIONS_MAX];
 	} settings;
 	struct {
 		bool available;		/* the platform has a mixer */
@@ -201,6 +213,11 @@ void ctx_ack(void);
 
 /* A game's controls, NULL: the default ones */
 const struct gp_remap *ctx_controls(const struct gui_ctx *c, const char *game);
+/* A game's frame limit, frames a second (0: none): its options', else
+ * game_default (game_fps_limit()) */
+int ctx_fps_limit(const struct gui_ctx *c, const char *game, int game_default);
+/* Its options choose its frame limit: not the game's default */
+bool ctx_fps_limit_own(const struct gui_ctx *c, const char *game);
 
 static inline enum screen_id ctx_screen(const struct gui_ctx *c)
 {

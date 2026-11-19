@@ -25,6 +25,10 @@
  * the left stick are not buttons to map, but they follow its axes when the
  * controls invert them, as the axes the game gets do.
  *
+ * The game's own options (ctx settings.options, its options screen, else
+ * the game's defaults): its frame limit is set when the game starts or
+ * comes back and on every change while its screen is open.
+ *
  * The motion sensor (GP_EV_MOTION, core/motion.h) moves the game's mouse
  * while its controls (or the game's default, game_gyro()) say so: the
  * degrees the device turned times the game's counts per degree times the
@@ -58,6 +62,8 @@ struct game_screen {
 	lv_obj_t *battery_warn, *battery_corner;	/* on the top layer */
 	lv_timer_t *battery_timer;	/* takes the warning away */
 	bool gyro_default;	/* game_gyro() */
+	int fps_limit;		/* the frame limit given to the game */
+	int fps_default;	/* game_fps_limit() */
 	float gyro_counts;
 	float gyro_rest[2];	/* parts of a count not sent yet */
 };
@@ -323,6 +329,9 @@ static void *game_init(lv_obj_t *parent, lv_obj_t **root)
 		lv_obj_set_style_bg_opa(g->scr, LV_OPA_TRANSP, 0);
 		view_input_grab(on_input, g);
 		view_video_on_end(on_end, g);
+		g->fps_default = game_fps_limit(g->game);
+		g->fps_limit = ctx_fps_limit(view_ctx(), g->key, g->fps_default);
+		view_video_frame_limit(g->fps_limit);
 		if (view_video_frames()) {
 			show_hint(g);
 			return g;
@@ -363,15 +372,19 @@ static void game_update(void *self, const struct gui_ctx *ctx, uint32_t changed)
 {
 	struct game_screen *g = self;
 
-	(void)changed;
 	/* only over a game that runs, not over a message */
-	if (view_video_frames() || g->loading)
+	if ((changed & CTX_POWER) && (view_video_frames() || g->loading))
 		battery_follow(g, ctx);
+	if ((changed & CTX_SETTINGS) && (view_video_frames() || g->loading) &&
+	    ctx_fps_limit(ctx, g->key, g->fps_default) != g->fps_limit) {
+		g->fps_limit = ctx_fps_limit(ctx, g->key, g->fps_default);
+		view_video_frame_limit(g->fps_limit);
+	}
 }
 
 const struct widget_ops game_screen = {
 	.name = "game",
-	.deps = CTX_POWER,
+	.deps = CTX_POWER | CTX_SETTINGS,
 	.init = game_init,
 	.update = game_update,
 	.deinit = game_deinit,

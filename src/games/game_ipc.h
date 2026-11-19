@@ -34,6 +34,13 @@
  * size of each in full_size[] (width | height << 16), full_width * 4
  * bytes a row, at game_shm_full().
  *
+ * The frame limit (the game's options in bare_app): frame_us is the
+ * shortest time between two frames of the game, 0 none, written by the
+ * app at any time. Before it publishes a frame, or says it made one that
+ * did not change (GAME_FRAME_SAME), the game waits until that much time
+ * has gone by since the one before: game_shm_pace(). game_link_publish()
+ * and game_link_same() of game_ipc_client.h do it themselves.
+ *
  * It is compiled into games under their own licences (GPL, LGPL, zlib), so
  * unlike the rest of bare_app this header is under the MIT licence.
  *
@@ -41,8 +48,10 @@
  */
 #pragma once
 
+#include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <time.h>
 
 /* Also read by C++ (VCMI): std::atomic has the same layout as _Atomic */
 #ifdef __cplusplus
@@ -69,7 +78,50 @@ struct game_shm {
 	GAME_ATOMIC(uint32_t) full_want;
 	GAME_ATOMIC(uint32_t) full_middle;	/* as middle */
 	GAME_ATOMIC(uint32_t) full_size[3];	/* game: width | height << 16 */
+	GAME_ATOMIC(uint32_t) frame_us;	/* app: the frame limit, 0 none */
 };
+
+/* The game's side of the frame limit: zero at the start */
+struct game_pace {
+	uint64_t next_ns;	/* CLOCK_MONOTONIC: the next frame not before */
+	uint32_t us;		/* the limit it was counted for */
+};
+
+/*
+ * Waits until the next frame is due under the frame limit, once a frame
+ * (see frame_us). The frames keep their pace from one to the next; a frame
+ * late by a whole period or more starts it over.
+ */
+static inline void game_shm_pace(struct game_shm *s, struct game_pace *p)
+{
+#ifdef __cplusplus
+	uint32_t us = s->frame_us.load(std::memory_order_relaxed);
+#else
+	uint32_t us = atomic_load_explicit(&s->frame_us, memory_order_relaxed);
+#endif
+	struct timespec ts;
+	uint64_t now, period;
+
+	if (!us) {
+		p->us = 0;
+		return;
+	}
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	now = (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
+	period = (uint64_t)us * 1000u;
+	if (us != p->us || now >= p->next_ns + period) {
+		p->us = us;
+		p->next_ns = now + period;
+		return;
+	}
+	if (now < p->next_ns) {
+		ts.tv_sec = (time_t)(p->next_ns / 1000000000u);
+		ts.tv_nsec = (long)(p->next_ns % 1000000000u);
+		while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR)
+			;
+	}
+	p->next_ns += period;
+}
 
 /*
  * The rest of the header from GAME_SHM_USER on is the game's own, for a

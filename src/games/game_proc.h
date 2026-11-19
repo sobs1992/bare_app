@@ -38,6 +38,9 @@ int game_proc_fd(struct game_proc *g);
 const struct hal_fb *game_proc_frame(struct game_proc *g, bool *ended, bool *same);
 /* The game has said a frame did not change: a gap in its frames is a stall */
 bool game_proc_paced(const struct game_proc *g);
+/* At most fps frames a second from the next one on (game_ipc.h frame_us),
+ * 0 none; a game built before the frame limit ignores it */
+void game_proc_frame_limit(struct game_proc *g, int fps);
 /*
  * The game's own picture, before it was taken down to the frame (game_ipc.h,
  * for the stream): asked for while want, and the newest one, NULL when the

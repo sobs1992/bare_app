@@ -41,6 +41,7 @@ struct game_info {
 	int minimize;		/* its own minimise button (enum gp_button), -1: the game's */
 	bool gyro_on;		/* as game_def.gyro_on, gyro_counts */
 	float gyro_counts;
+	int fps_limit;		/* as game_def.fps_limit */
 };
 
 struct game_def {
@@ -62,6 +63,9 @@ struct game_def {
 	/* Publishes every frame it makes, changed or not (Xash3D): a gap in its
 	 * frames is a stall, never a still picture (view_video_paced()) */
 	bool every_frame;
+	/* The frame limit it runs with unless its options choose another
+	 * (frames a second, 0 none): what suits it on the device */
+	int fps_limit;
 	/*
 	 * Games found at run time (Windows games of the games partition):
 	 * how many entries there are, looked for again if rescan. NULL: one.
@@ -145,6 +149,13 @@ enum gp_button game_minimize_button(struct game_ref g, const struct platform *pf
 /* The motion sensor's default for it (on or off) and its counts per degree */
 #define GAME_GYRO_COUNTS 10.0f
 bool game_gyro(struct game_ref g, float *counts);
+/* Its frame limit unless its options choose another, frames a second (0: none) */
+int game_fps_limit(struct game_ref g);
+/* What a frame limit may be (frames a second), 0 none */
+#define GAME_FPS_MIN 10
+#define GAME_FPS_MAX 240
+/* "fps_limit" of a game's ini: a number of them or none (0); who for the log */
+int game_fps_limit_parse(const char *value, const char *who);
 /* The entry WHAT names: its directory's name (monkey1), its title, its
  * game_key() or, for a game of its own, its id (heroes3); false if none */
 bool game_find(const char *what, struct game_ref *out);

@@ -117,6 +117,9 @@ const struct game_def game_doom = {
 	/* a count turns Doom by 8 of the 65536 of a circle (mouse sensitivity 5) */
 	.gyro_on = true,
 	.gyro_counts = 65536.0f / 8 / 360,
+	/* its own 35 tics a second: no frame is new between them, and fewer
+	 * would show the tics unevenly */
+	.fps_limit = 35,
 	.info = doom_info,
 	.missing = doom_missing,
 	.watch = doom_watch,

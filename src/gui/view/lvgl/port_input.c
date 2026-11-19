@@ -8,7 +8,8 @@
  * on-screen keyboard) and in the group of port_input_set_2d() (the home
  * screen's rows), which take them like Left/Right; Left/Right go to
  * the focused widget (sliders, rollers), Accept is ENTER, X is
- * UI_LV_KEY_ALT for screens that give the focused item a second action.
+ * UI_LV_KEY_ALT for screens that give the focused item a second action, Y
+ * UI_LV_KEY_ALT2 for a third.
  */
 #include <string.h>
 
@@ -67,6 +68,7 @@ static uint32_t to_lv_key(enum ui_key key)
 	case UI_KEY_PREV:   return LV_KEY_PREV;
 	case UI_KEY_NEXT:   return LV_KEY_NEXT;
 	case UI_KEY_ALT:    return UI_LV_KEY_ALT;
+	case UI_KEY_ALT2:   return UI_LV_KEY_ALT2;
 	default:            return 0;
 	}
 }

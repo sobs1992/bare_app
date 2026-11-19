@@ -32,6 +32,8 @@ enum gui_action_type {
 	ACT_RESET_CONTROLS,	/* str = game_key(): its controls back to the default */
 	ACT_SET_INVERT,		/* str = game_key(), arg = ACT_INVERT_ARG(axis, inverted) */
 	ACT_SET_GYRO,		/* str = game_key(), arg = ACT_GYRO_ARG(on, sensitivity) */
+	ACT_SET_FPS_LIMIT,	/* str = game_key(), arg = its frames a second at most, 0 none,
+				 * GAME_OPTION_DEFAULT the game's own */
 	ACT_SET_STREAM,		/* arg = 1 stream the screen and the sound, 0 not */
 	ACT_SET_HIBERNATE,	/* arg = 1 sleep by hibernating (platform hibernate), 0 not */
 	ACT_SET_CLOCK,		/* str = "YYYY-MM-DD hh:mm": the date and time to set */

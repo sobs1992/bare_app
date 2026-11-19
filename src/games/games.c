@@ -3,12 +3,17 @@
 
 #include <limits.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <stdio.h>
 #include <unistd.h>
 #include <dirent.h>
 #include <sys/stat.h>
+
+#include "core/log.h"
+
+#define TAG "games"
 
 extern const struct game_def game_homm3, game_halflife, game_doom, game_native, game_wine;
 
@@ -39,7 +44,8 @@ int game_entries(const struct game_def *g, bool rescan)
 static struct game_info info(struct game_ref g)
 {
 	struct game_info gi = { .trigger_volume = g.def->trigger_volume, .minimize = -1,
-				.gyro_on = g.def->gyro_on, .gyro_counts = g.def->gyro_counts };
+				.gyro_on = g.def->gyro_on, .gyro_counts = g.def->gyro_counts,
+				.fps_limit = g.def->fps_limit };
 
 	if (g.def->info)
 		g.def->info(g.entry, &gi);
@@ -182,6 +188,24 @@ bool game_gyro(struct game_ref g, float *counts)
 	gi = info(g);
 	*counts = gi.gyro_counts > 0 ? gi.gyro_counts : GAME_GYRO_COUNTS;
 	return gi.gyro_on;
+}
+
+int game_fps_limit(struct game_ref g)
+{
+	return g.def ? info(g).fps_limit : 0;
+}
+
+int game_fps_limit_parse(const char *value, const char *who)
+{
+	char *end;
+	long fps = strtol(value, &end, 10);
+
+	if (!strcasecmp(value, "none") || !strcasecmp(value, "off"))
+		return 0;
+	if (end != value && !*end && (!fps || (fps >= GAME_FPS_MIN && fps <= GAME_FPS_MAX)))
+		return (int)fps;
+	LOGW(TAG, "%s: fps_limit = %s?", who, value);
+	return 0;
 }
 
 bool game_missing_text(struct game_ref g, char *buf, size_t size)

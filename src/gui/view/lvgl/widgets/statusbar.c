@@ -28,6 +28,7 @@ struct statusbar {
 	int shown_devices;	/* INPUT_DEV_*, -1 nothing yet */
 	lv_obj_t *right;	/* the icons */
 	int32_t fit_right, fit_clock_w, fit_title_w;	/* fit() placed them for these */
+	int32_t title_w;	/* the whole title's width (the label's text is cut) */
 };
 
 /* The title, the time and the icons in a row (the file's comment) */
@@ -36,15 +37,12 @@ static void fit(struct statusbar *s)
 	lv_obj_t *bar = lv_obj_get_parent(s->clock);
 	int32_t gap = ui_px(GAP_PX), right, clock_w, title_w, x1, limit;
 	lv_area_t area, box;
-	lv_point_t size;
 
 	lv_obj_update_layout(bar);
 	lv_obj_get_coords(s->right, &area);
 	right = area.x1;
 	clock_w = lv_obj_is_hidden(s->clock) ? -1 : lv_obj_get_width(s->clock);
-	lv_text_get_size(&size, lv_label_get_text(s->title), lv_obj_get_style_text_font(s->title, 0),
-			 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-	title_w = size.x;
+	title_w = s->title_w;
 	/* nothing moved: leave them (aligning again redraws) */
 	if (right == s->fit_right && clock_w == s->fit_clock_w && title_w == s->fit_title_w)
 		return;
@@ -143,8 +141,10 @@ static void *statusbar_init(lv_obj_t *parent, lv_obj_t **root)
 	s->title = lv_label_create(bar);
 	lv_obj_set_style_text_font(s->title, UI_FONT_MID, 0);
 	lv_obj_align(s->title, LV_ALIGN_LEFT_MID, 0, 0);
-	/* fit() sets how far a long title (an SSID) goes */
+	/* fit() sets how far a long title (an SSID, a game's name) goes: one
+	 * line, cut, not wrapped under the time */
 	lv_label_set_long_mode(s->title, LV_LABEL_LONG_MODE_DOTS);
+	lv_obj_set_style_max_height(s->title, lv_font_get_line_height(UI_FONT_MID), 0);
 	lv_label_set_text(s->title, "");
 
 	s->clock = lv_label_create(bar);
@@ -250,6 +250,7 @@ const struct widget_ops statusbar_widget = {
 void statusbar_set_title(lv_obj_t *bar, const char *symbol, const char *title)
 {
 	struct statusbar *s = widget_self(bar);
+	lv_point_t size;
 
 	if (!s)
 		return;
@@ -257,6 +258,10 @@ void statusbar_set_title(lv_obj_t *bar, const char *symbol, const char *title)
 		lv_label_set_text_fmt(s->title, "%s  %s", symbol, title);
 	else
 		lv_label_set_text(s->title, title);
+	/* measured now: once cut, the label's text ends in the dots */
+	lv_text_get_size(&size, lv_label_get_text(s->title), lv_obj_get_style_text_font(s->title, 0),
+			 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+	s->title_w = size.x;
 	fit(s);
 }
 

@@ -390,6 +390,18 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				RU("Проигрыватель (bare_app_media) не установлен") },
 	[S_MEDIA_GAME_ASK]  = { "The minimised game will be closed. Open the file?"
 				RU("Свёрнутая игра будет закрыта. Открыть файл?") },
+	[S_OPTIONS]         = { "Options" RU("Опции") },
+	[S_FPS_LIMIT]       = { "Frame limit" RU("Предел кадров") },
+	[S_FPS_FMT]         = { "%d FPS" RU("%d FPS") },
+	[S_FPS_LIMIT_NOTE]  = { "A game held to fewer frames a second keeps a steadier pace, "
+				"runs cooler and drains the battery slower. Counts at once, "
+				"also for the minimised game."
+				RU("Игра с меньшим числом кадров в секунду идёт ровнее, меньше "
+				   "греется и медленнее тратит батарею. Действует сразу, и в "
+				   "свёрнутой игре.") },
+	[S_FPS_DEFAULT_FMT] = { "For this game: %s (X sets it back)."
+				RU("Для этой игры рекомендуется: %s (X — вернуть).") },
+	[S_FPS_NONE]        = { "no limit" RU("без предела") },
 	[S_FILES_CARD_ASK]  = { "The games card is read only. Allow writing to it? (while this screen is open)"
 				RU("Карта с играми открыта только для чтения. Разрешить запись на неё? (пока открыт этот экран)") },
 	[S_DOOM_MOVE]       = { "walk, turn" RU("ходьба, поворот") },

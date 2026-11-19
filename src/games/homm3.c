@@ -178,6 +178,8 @@ const struct game_def game_homm3 = {
 	.title = S_HOMM3,
 	.hint = S_HOMM3_HINT,
 	.trigger_volume = true,
+	/* a game of turns: the map scrolls as well at 30 */
+	.fps_limit = 30,
 	.info = homm3_info,
 	.missing = homm3_missing,
 	.watch = homm3_game,
