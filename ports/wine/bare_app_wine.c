@@ -1866,7 +1866,12 @@ static void on_client_msg(struct client *c, const struct wb_msg *m, int fd)
 
 			cur_y = y < 0 ? 0 : y >= (int32_t)shown_rows(&mode) ? (int32_t)shown_rows(&mode) - 1 : y;
 		}
-		dirty = cursor_shown;
+		/* the cursor drawn moves; a frame waiting to go still goes (Wine's
+		 * DirectInput puts its hidden cursor back in the middle after
+		 * moves: "dirty = cursor_shown" dropped most frames of a game
+		 * turned by the stick, Shade's 60 came out at 30 with gaps) */
+		if (cursor_shown)
+			dirty = true;
 		break;
 	case WB_GAMMA:
 		if (trace)
@@ -2937,19 +2942,26 @@ int main(int argc, char **argv)
 		unsigned n = 0, first_client;
 		int ctl_idx;
 
-		if (dirty && !moving()) {
+		/*
+		 * A frame goes as soon as it may, also while a stick moves the
+		 * cursor: held for the next move tick, a game's 60 frames a
+		 * second came out at 50 (Shade turned by the right stick). The
+		 * move tick runs on while the stick is out.
+		 */
+		if (dirty) {
 			uint64_t now = mono_ns();
 
 			if (now >= next_publish && publish() < 0) {
 				msg("bare_app is gone");
 				break;
 			}
-			set_timer(tick_fd, dirty, (long)(next_publish - now), TICK_NS);
-		} else if (moving()) {
-			set_timer(tick_fd, true, MOVE_TICK_NS, MOVE_TICK_NS);
-		} else {
-			set_timer(tick_fd, dirty, TICK_NS, TICK_NS);
+			if (dirty && !moving())
+				set_timer(tick_fd, true, (long)(next_publish - now), TICK_NS);
 		}
+		if (moving())
+			set_timer(tick_fd, true, MOVE_TICK_NS, MOVE_TICK_NS);
+		else if (!dirty)
+			set_timer(tick_fd, false, TICK_NS, TICK_NS);
 		pfd[n++] = (struct pollfd){ .fd = GAME_IPC_SOCK, .events = POLLIN };
 		pfd[n++] = (struct pollfd){ .fd = listen_fd, .events = POLLIN };
 		pfd[n++] = (struct pollfd){ .fd = sig_fd, .events = POLLIN };
