@@ -56,7 +56,12 @@ extern char **environ;
 #define MAX_CLIENTS 32
 #define MAX_ENV 32
 #define MAX_REG 16			/* "reg" lines of wine.ini */
-#define TICK_NS (1000000000L / 60)	/* frames and cursor moves at most 60 a second */
+#define TICK_NS (1000000000L / 60)	/* frames at most 60 a second */
+/* Cursor and mouse moves while a stick is out: four or five of them in a
+ * game's frame, so every frame gets its share. At 60 a second against a
+ * game at 60 frames by its own clock some frames got two moves, others
+ * none: the camera of Shade, turned by the mouse, stopped and jumped. */
+#define MOVE_TICK_NS (1000000000L / 250)
 #define STICK_DEAD 0.15f		/* stick deflection taken as rest */
 #define FULL_CHECK_MS 500		/* whether the stream wants the screen, when idle */
 #define WINEBOOT_ENV "WINEDLLOVERRIDES=mscoree,mshtml="	/* no Mono or Gecko dialogs */
@@ -2784,16 +2789,18 @@ static void sync_tick(void)
 /* ---- main ------------------------------------------------------------------ */
 
 /* The tick: on, the first one after first_ns (> 0), then every TICK_NS */
-static void set_timer(int fd, bool on, long first_ns)
+static void set_timer(int fd, bool on, long first_ns, long every_ns)
 {
 	static bool armed;
+	static long armed_every;
 	struct itimerspec it = { 0 };
 
-	if (on == armed)
+	if (on == armed && (!on || every_ns == armed_every))
 		return;
 	armed = on;
+	armed_every = every_ns;
 	if (on) {
-		it.it_interval.tv_nsec = TICK_NS;
+		it.it_interval.tv_nsec = every_ns;
 		it.it_value.tv_nsec = first_ns > 0 ? first_ns : 1;
 	}
 	timerfd_settime(fd, 0, &it, NULL);
@@ -2932,9 +2939,11 @@ int main(int argc, char **argv)
 				msg("bare_app is gone");
 				break;
 			}
-			set_timer(tick_fd, dirty, (long)(next_publish - now));
+			set_timer(tick_fd, dirty, (long)(next_publish - now), TICK_NS);
+		} else if (moving()) {
+			set_timer(tick_fd, true, MOVE_TICK_NS, MOVE_TICK_NS);
 		} else {
-			set_timer(tick_fd, dirty || moving(), TICK_NS);
+			set_timer(tick_fd, dirty, TICK_NS, TICK_NS);
 		}
 		pfd[n++] = (struct pollfd){ .fd = GAME_IPC_SOCK, .events = POLLIN };
 		pfd[n++] = (struct pollfd){ .fd = listen_fd, .events = POLLIN };
@@ -3007,7 +3016,8 @@ int main(int argc, char **argv)
 
 			if (read(tick_fd, &ticks, sizeof(ticks)) > 0) {
 				move_tick();
-				if (dirty && publish() < 0) {
+				/* the moves come oftener than frames may go */
+				if (dirty && mono_ns() >= next_publish && publish() < 0) {
 					msg("bare_app is gone");
 					break;
 				}
