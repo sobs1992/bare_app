@@ -846,6 +846,7 @@ struct client {
 	int fd;
 	pid_t pid;
 	unsigned serial;	/* the oldest one sends the input */
+	bool hello;		/* WB_HELLO answered: a window driver, it may get input */
 	bool pad;		/* winebus.sys's gamepad (WB_PAD_HELLO), no window driver */
 };
 
@@ -1505,14 +1506,17 @@ static void frame_limit_follow(void)
 }
 
 /* Input goes to wineserver through any process: the oldest one, usually
- * the desktop (explorer), which lives as long as Wine */
+ * the desktop (explorer), which lives as long as Wine. Only one that has
+ * said hello and got its config: a driver still waiting for that took a
+ * mouse move for the answer (the GO Advance's stick, never quite at rest,
+ * moved the mouse while explorer started) and Wine had no screen. */
 static struct client *input_client(void)
 {
 	struct client *best = NULL;
 	unsigned i;
 
 	for (i = 0; i < client_count; i++)
-		if (!clients[i].pad && (!best || clients[i].serial < best->serial))
+		if (clients[i].hello && (!best || clients[i].serial < best->serial))
 			best = &clients[i];
 	return best;
 }
@@ -1784,6 +1788,7 @@ static void on_client_msg(struct client *c, const struct wb_msg *m, int fd)
 		if (m->hello.version != WB_PROTO_VERSION)
 			msg("pid %d: protocol %u, ours %u", (int)c->pid, m->hello.version, WB_PROTO_VERSION);
 		send_config(c);
+		c->hello = true;
 		break;
 	case WB_PAD_HELLO:
 		c->pid = m->hello.pid;
