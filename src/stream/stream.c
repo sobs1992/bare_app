@@ -37,6 +37,16 @@
 #define SR_MS 2000		/* RTCP sender reports */
 #define AUDIO_RATE 48000
 #define AUDIO_CHUNK 480		/* frames: 10 ms */
+/* Passed on to the device: it starts with PASS_LEAD frames of silence in
+ * hand (pcm_alsa's lead), and the frames it still holds when a chunk comes
+ * are kept between PASS_LOW and PASS_HIGH (its buffer is 2048) against the
+ * two clocks (the loopback's timer and the device's): the least of them
+ * over PASS_WINDOW chunks out of that range, a frame a chunk is added or
+ * left out over the next window */
+#define PASS_LEAD 960		/* 20 ms */
+#define PASS_LOW 480
+#define PASS_HIGH 1440
+#define PASS_WINDOW 25		/* chunks: 250 ms */
 #define SNDBUF (1 << 20)
 /* UDP: a frame goes out at once, a key frame or a new picture in a few
  * hundred packets; the default room (~90 of them) dropped some */
@@ -902,11 +912,33 @@ static void *net_thread(void *ud)
 
 /* ---- the sound ------------------------------------------------------------ */
 
+/* A frame more (step 1) or less (-1) in a chunk of n frames, where the two
+ * neighbours differ least (the seam is not heard); returns the new count */
+static int pass_adjust(int16_t *b, int n, int step)
+{
+	int best = 0, best_d = 1 << 30, i;
+
+	for (i = 0; i + 1 < n; i++) {
+		int d = abs(b[2 * i] - b[2 * i + 2]) + abs(b[2 * i + 1] - b[2 * i + 3]);
+
+		if (d < best_d) {
+			best_d = d;
+			best = i;
+		}
+	}
+	if (step > 0) {			/* frame best twice */
+		memmove(b + 2 * (best + 1), b + 2 * best, (size_t)(n - best) * 2 * sizeof(*b));
+		return n + 1;
+	}
+	memmove(b + 2 * best, b + 2 * (best + 1), (size_t)(n - best - 1) * 2 * sizeof(*b));
+	return n - 1;
+}
+
 static void *audio_thread(void *ud)
 {
-	int16_t buf[2 * AUDIO_CHUNK];
+	int16_t buf[2 * AUDIO_CHUNK], out[2 * (AUDIO_CHUNK + 1)];
 	uint64_t pass_retry = 0;
-	int i;
+	int i, chunks = 0, least = 1 << 30, step = 0;
 
 	(void)ud;
 	while (atomic_load(&st.running)) {
@@ -950,9 +982,24 @@ static void *audio_thread(void *ud)
 			}
 			pass_retry = now_ms() + 2000;
 		}
-		if (st.play && pcm_alsa.write(st.play, buf, AUDIO_CHUNK) < 0) {
-			pcm_alsa.close(st.play);
-			st.play = NULL;
+		if (st.play) {
+			int held = pcm_alsa.delay(st.play), n = AUDIO_CHUNK;
+
+			/* -1: not running (opened, ran dry): the lead comes first */
+			if (held >= 0 && held < least)
+				least = held;
+			if (++chunks >= PASS_WINDOW) {
+				step = least == 1 << 30 ? 0 : least < PASS_LOW ? 1 : least > PASS_HIGH ? -1 : 0;
+				chunks = 0;
+				least = 1 << 30;
+			}
+			memcpy(out, buf, sizeof(buf));
+			if (step)
+				n = pass_adjust(out, n, step);
+			if (pcm_alsa.write(st.play, out, n) < 0) {
+				pcm_alsa.close(st.play);
+				st.play = NULL;
+			}
 		}
 	}
 	return NULL;
@@ -1022,6 +1069,7 @@ int stream_start(const struct stream_config *cfg)
 	st.audio_ok = false;
 	st.cap_params.device = cfg->capture;
 	st.play_params.device = cfg->playback;
+	st.play_params.lead = PASS_LEAD;
 	if (cfg->capture) {
 		st.cap = pcm_alsa.open(&st.cap_params, &rate);
 		st.audio_ok = st.cap && rate == AUDIO_RATE;

@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <stdbool.h>
 #include <sound/asound.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +21,12 @@
 #define TAG "pcm"
 #define PERIOD 512		/* frames */
 #define PERIODS 4
+
+struct pcm {
+	int fd;
+	int lead;		/* pcm_alsa_params.lead, frames */
+	bool led;		/* the lead is in since the device was prepared */
+};
 
 static void mask_set(struct snd_pcm_hw_params *p, int param, unsigned bit)
 {
@@ -66,7 +73,8 @@ static void *pcm_open(const void *params, int *rate)
 	const struct pcm_alsa_params *p = params;
 	const int rates[] = { *rate, 48000, 44100 };
 	/* without O_NONBLOCK a busy device makes open() wait until it is free */
-	int fd = open(p->device, O_RDWR | O_CLOEXEC | O_NONBLOCK), *h;
+	int fd = open(p->device, O_RDWR | O_CLOEXEC | O_NONBLOCK);
+	struct pcm *h;
 	size_t i;
 
 	if (fd < 0) {
@@ -82,7 +90,7 @@ static void *pcm_open(const void *params, int *rate)
 			h = malloc(sizeof(*h));
 			if (!h)
 				break;
-			*h = fd;
+			*h = (struct pcm){ fd, p->lead > 0 ? p->lead : 0, false };
 			return h;
 		}
 	LOGW(TAG, "%s: cannot set up 16-bit stereo: %s", p->device, strerror(errno));
@@ -90,12 +98,14 @@ static void *pcm_open(const void *params, int *rate)
 	return NULL;
 }
 
-static int pcm_write(void *h, const int16_t *frames, int count)
+/* Writes frames; after an underrun (or a sleep) the device is prepared
+ * again and the write stops there. 0: all written, 1: stopped after
+ * *done frames by a restart, -1: an error. */
+static int write_frames(int fd, const int16_t *frames, int count, int *done)
 {
-	int fd = *(int *)h;
-
-	while (count > 0) {
-		struct snd_xferi x = { 0, (void *)frames, (snd_pcm_uframes_t)count };
+	*done = 0;
+	while (*done < count) {
+		struct snd_xferi x = { 0, (void *)(frames + 2 * *done), (snd_pcm_uframes_t)(count - *done) };
 
 		if (ioctl(fd, SNDRV_PCM_IOCTL_WRITEI_FRAMES, &x) < 0) {
 			if (errno == EAGAIN) {
@@ -104,13 +114,52 @@ static int pcm_write(void *h, const int16_t *frames, int count)
 				poll(&pfd, 1, -1);
 				continue;
 			}
-			if (errno != EPIPE && errno != ESTRPIPE && errno != EINTR)
+			if (errno == EINTR)
+				continue;
+			if (errno != EPIPE && errno != ESTRPIPE)
 				return -1;
 			ioctl(fd, SNDRV_PCM_IOCTL_PREPARE);	/* underrun, or the device slept */
-			continue;
+			return 1;
 		}
-		frames += 2 * x.result;
-		count -= (int)x.result;
+		*done += (int)x.result;
+	}
+	return 0;
+}
+
+/*
+ * Written frames start the device at once (start threshold 1). Written a
+ * period at a time as they come, they leave it a period from running dry,
+ * and again after every underrun: a late write under load and it runs dry
+ * again (a game's sound passed on from the loopback crackled on and on).
+ * With a lead the device starts with that much silence in hand.
+ */
+static int pcm_write(void *h, const int16_t *frames, int count)
+{
+	static const int16_t silence[2 * 256];
+	struct pcm *p = h;
+	int r, done;
+
+	while (count > 0) {
+		while (p->lead && !p->led) {
+			int left = p->lead;
+
+			p->led = true;
+			while (left > 0 && p->led) {
+				int n = left < 256 ? left : 256;
+
+				if ((r = write_frames(p->fd, silence, n, &done)) < 0)
+					return -1;
+				if (r)
+					p->led = false;	/* ran dry under the lead: again */
+				left -= n;
+			}
+		}
+		if ((r = write_frames(p->fd, frames, count, &done)) < 0)
+			return -1;
+		frames += 2 * done;
+		count -= done;
+		if (r)
+			p->led = false;
 	}
 	return 0;
 }
@@ -118,7 +167,7 @@ static int pcm_write(void *h, const int16_t *frames, int count)
 /* A capture device ("...c"): starts with the first read */
 static int pcm_read(void *h, int16_t *frames, int count)
 {
-	int fd = *(int *)h;
+	int fd = ((struct pcm *)h)->fd;
 
 	while (count > 0) {
 		struct snd_xferi x = { 0, frames, (snd_pcm_uframes_t)count };
@@ -144,15 +193,25 @@ static int pcm_read(void *h, int16_t *frames, int count)
 
 static void pcm_drain(void *h)
 {
-	int fd = *(int *)h;
+	struct pcm *p = h;
 
-	ioctl(fd, SNDRV_PCM_IOCTL_DRAIN);
-	ioctl(fd, SNDRV_PCM_IOCTL_PREPARE);	/* ready for the next write */
+	ioctl(p->fd, SNDRV_PCM_IOCTL_DRAIN);
+	ioctl(p->fd, SNDRV_PCM_IOCTL_PREPARE);	/* ready for the next write */
+	p->led = false;
+}
+
+static int pcm_delay(void *h)
+{
+	snd_pcm_sframes_t d;
+
+	if (ioctl(((struct pcm *)h)->fd, SNDRV_PCM_IOCTL_DELAY, &d) < 0)
+		return -1;
+	return d < 0 ? 0 : (int)d;
 }
 
 static void pcm_close(void *h)
 {
-	close(*(int *)h);
+	close(((struct pcm *)h)->fd);
 	free(h);
 }
 
@@ -162,5 +221,6 @@ const struct hal_pcm_ops pcm_alsa = {
 	.write = pcm_write,
 	.read = pcm_read,
 	.drain = pcm_drain,
+	.delay = pcm_delay,
 	.close = pcm_close,
 };

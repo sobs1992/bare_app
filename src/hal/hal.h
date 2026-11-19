@@ -181,6 +181,9 @@ struct hal_pcm_ops {
 	/* A capture device (optional): count frames, blocks; -1 on an error */
 	int (*read)(void *h, int16_t *frames, int count);
 	void (*drain)(void *h);		/* returns when all is played */
+	/* Optional: frames queued to be played (playback) or waiting to be
+	 * read (capture); -1 when the device is not running */
+	int (*delay)(void *h);
 	void (*close)(void *h);
 };
 
