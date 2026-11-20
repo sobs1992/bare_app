@@ -39,6 +39,9 @@ static const struct widget_ops *const screen_ops[SCREEN_COUNT] = {
 #ifdef CONFIG_SCREEN_TASKS
 	[SCREEN_TASKS] = &tasks_screen,
 #endif
+#ifdef CONFIG_SCREEN_BATTERY
+	[SCREEN_BATTERY] = &battery_screen,
+#endif
 #ifdef CONFIG_SCREEN_MEDIA
 	[SCREEN_MEDIA] = &media_screen,
 #endif

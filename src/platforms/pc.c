@@ -60,6 +60,7 @@ const struct platform platform_pc = {
 #endif
 	.quit_combo = GP_BIT(GP_F6),
 	.config_path = "~/.config/bare_app.conf",
+	.battery_log = "~/.config/bare_app-battery",
 };
 
 const struct platform platform_pc_mem = {

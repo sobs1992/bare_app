@@ -116,6 +116,7 @@ control делится по областям данных, а не по видж
 | `ctl_usb_disk` | `ACT_OPEN_SCREEN`, `ACT_BACK`, `ACT_USB_DISK` | `CTX_USB_DISK`; открывает раздел с играми компьютеру командой платформы |
 | `ctl_settings` | `ACT_SET_LANG`, `ACT_GAME_PLAYED`, `ACT_SET_GAME_HINT`, `ACT_SET_STREAM`, `ACT_SET_CONTROL`, `ACT_RESET_CONTROLS` | `CTX_SETTINGS`: язык, порядок игр, подсказка при запуске, трансляция, своё управление игр; всё хранится в файле настроек |
 | `ctl_sysmon` | `ACT_SYSMON` | `CTX_SYSMON`: пока монитор открыт, раз в секунду замер `services/sysmon.c` |
+| `ctl_battery` | `ACT_GAME_ACTIVE`, `ACT_SCREEN_OFF`, `ACT_SET_CLOCK`, `ACT_SUSPEND`, `ACT_OPEN_SCREEN`, `ACT_BACK` | `CTX_BATTERY`: всё время замер батареи раз в 5 с в историю `services/battlog.c` (в `/data/battery.*`), пока `SCREEN_BATTERY` наверху — раз в секунду и сводка в контекст; стоит перед `ctl_power`, чтобы закрыть запись до сна |
 | `ctl_tasks` | `ACT_OPEN_SCREEN`, `ACT_BACK` | `CTX_TASKS`: пока `SCREEN_TASKS` наверху стека, раз в секунду замер `services/sysmon.c` и `services/tasks.c` (потоки, процессы, GPU по fdinfo); уход с экрана закрывает их (и `profiling` panfrost) |
 | `ctl_files` | `ACT_FILES`, `ACT_FILES_CANCEL`, `EV_FILES` | `CTX_FILES`: задание файлового менеджера (`struct files_job` в `data` действия) выполняет `files_run()` из `services/files.c` в отдельном потоке, ход приходит по шине (не чаще 10 раз в секунду); одно задание за раз, отмена между кусками работы |
 

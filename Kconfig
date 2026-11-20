@@ -255,6 +255,20 @@ config SCREEN_TASKS
 	  clients' engine time in fdinfo (panfrost's profiling is on
 	  meanwhile).
 
+config SCREEN_BATTERY
+	bool "Battery (its history, the current, what drew it)"
+	depends on POWER
+	default y
+	help
+	  A round button of home, as Android's battery screen: the level
+	  since the last full charge as a graph with the time left and
+	  strips of when the screen was on, a game ran, the charger was in;
+	  the current over the last minutes; what drew the battery off the
+	  charger, the games and states measured, the processes estimated
+	  from their CPU time. The battery is read every 5 s all the time
+	  (every second while the screen is open) and the history kept for
+	  48 h in the platform's battery_log (services/battlog.c).
+
 config SCREEN_LAYERS
 	bool "Layers screen (UI over the video layer)"
 	default y

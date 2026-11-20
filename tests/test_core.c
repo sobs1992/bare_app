@@ -24,6 +24,10 @@
 #include "gui/control/control.h"
 #include "gui/ctx.h"
 #include "services/config.h"
+#ifdef CONFIG_SCREEN_BATTERY
+#include <sys/stat.h>
+#include "services/battlog.h"
+#endif
 #ifdef CONFIG_SYSMON
 #include <sys/stat.h>
 #include "services/sysmon.h"
@@ -3737,6 +3741,203 @@ static void test_game_labels(void)
 }
 #endif
 
+#ifdef CONFIG_SCREEN_BATTERY
+static void bput(const char *root, const char *rel, const char *text)
+{
+	char path[512], *p;
+	FILE *f;
+
+	snprintf(path, sizeof(path), "%s/%s", root, rel);
+	for (p = path + strlen(root) + 1; (p = strchr(p, '/')); p++) {
+		*p = '\0';
+		mkdir(path, 0755);
+		*p = '/';
+	}
+	f = fopen(path, "w");
+	CHECK(f != NULL);
+	if (f) {
+		fputs(text, f);
+		fclose(f);
+	}
+}
+
+static void bput_ll(const char *root, const char *rel, long long v)
+{
+	char text[32];
+
+	snprintf(text, sizeof(text), "%lld\n", v);
+	bput(root, rel, text);
+}
+
+/* A process's stat: utime is all its ticks */
+static void bproc(const char *root, int pid, const char *comm, unsigned long flags, long long ticks,
+		  long long start)
+{
+	char rel[64], text[320];
+
+	snprintf(rel, sizeof(rel), "proc/%d/stat", pid);
+	snprintf(text, sizeof(text), "%d (%s) S 1 1 1 0 -1 %lu 0 0 0 0 %lld 0 0 0 20 0 1 0 %lld 1000 10\n",
+		 pid, comm, flags, ticks, start);
+	bput(root, rel, text);
+}
+
+/* s seconds awake since the start, asleep_s asleep before them */
+static struct battlog_now bnow(uint64_t s, uint64_t asleep_s, bool online, bool full,
+			       enum battlog_state st, const char *game)
+{
+	return (struct battlog_now){ .mono_ms = 1000 + s * 1000, .boot_ms = 1000 + (s + asleep_s) * 1000,
+				     .real_ms = (1700000000ULL + s + asleep_s) * 1000, .online = online,
+				     .full = full, .state = st, .game = game };
+}
+
+/* Ticks every 5 s from s0 to s1 */
+static void bticks(struct battlog *b, uint64_t s0, uint64_t s1, uint64_t asleep, bool online,
+		   bool full, enum battlog_state st, const char *game)
+{
+	uint64_t s;
+
+	for (s = s0; s <= s1; s += 5) {
+		struct battlog_now n = bnow(s, asleep, online, full, st, game);
+
+		battlog_tick(b, &n);
+	}
+}
+
+#define BAT "sys/class/power_supply/bat/"
+/* uAh: the floor is 799.98 mA (13333 uAh over 60 s), not 800 */
+#define ABOUT(a, b) (llabs((long long)(a) - (long long)(b)) <= 1)
+
+/*
+ * The history: the current counted over the ticks, the records closed at
+ * a minute and at a change, sleep from the level, the time not running,
+ * the processes' estimate above the floor, the window since the last full
+ * charge, all kept across a restart. The numbers worked out by hand:
+ * 800 mA for 60 s = 13333 uAh, 1600 mA for 60 s = 26667 uAh, 2 % of
+ * 4000 mAh = 80000 uAh, 900 mA for 60 s = 15000 uAh.
+ */
+static void test_battlog(void)
+{
+	char root[] = "/tmp/bare_app_battlog_XXXXXX", bat[600], path[600], cmd[64];
+	struct battlog_info *in = malloc(sizeof(*in));
+	const struct battlog_rec *r;
+	long hz = sysconf(_SC_CLK_TCK);
+	struct battlog_now n;
+	struct battlog *b;
+	int nr, i;
+
+	if (!in || !mkdtemp(root)) {
+		CHECK(!"mkdtemp");
+		free(in);
+		return;
+	}
+	bput(root, "sys/class/power_supply/ac/type", "Mains\n");
+	bput(root, BAT "type", "Battery\n");
+	bput_ll(root, BAT "charge_full", 4000000);
+	bput_ll(root, BAT "capacity", 80);
+	bput(root, BAT "status", "Discharging\n");
+	bput_ll(root, BAT "voltage_now", 3900000);
+	/* positive while discharging: the status turns it round */
+	bput_ll(root, BAT "current_now", 800000);
+	bproc(root, 100, "game", 0, 0, 5 * hz);
+	bproc(root, 2, "kworker/0:1", 0x00200000UL, 0, 0);
+	snprintf(path, sizeof(path), "%s/hist", root);
+	snprintf(bat, sizeof(bat), "%s/" BAT, root);
+
+	b = battlog_open(root, NULL, path, 1700000000);
+	CHECK(b != NULL);
+	if (!b)
+		goto out;
+	/* the menu: 30 s of the game's CPU, 10 s of the kernel's */
+	bticks(b, 0, 55, 0, false, false, BATTLOG_MENU, NULL);
+	bproc(root, 100, "game", 0, 30 * hz, 5 * hz);
+	bproc(root, 2, "kworker/0:1", 0x00200000UL, 10 * hz, 0);
+	bticks(b, 60, 60, 0, false, false, BATTLOG_MENU, NULL);
+	r = battlog_records(b, &nr);
+	CHECK(nr == 1 && r[0].state == BATTLOG_MENU && r[0].dur_s == 60 && r[0].uah == -13333 &&
+	      r[0].cap == 80 && r[0].mv == 3900 && r[0].t == 1700000060 && !r[0].flags);
+	/* a game at 1600 mA, all of the CPU's time its */
+	bput_ll(root, BAT "current_now", 1600000);
+	bticks(b, 60, 115, 0, false, false, BATTLOG_GAME, "abcd1234");
+	bproc(root, 100, "game", 0, 90 * hz, 5 * hz);
+	bticks(b, 120, 120, 0, false, false, BATTLOG_GAME, "abcd1234");
+	r = battlog_records(b, &nr);
+	CHECK(nr == 2 && r[1].state == BATTLOG_GAME && !strcmp(r[1].game, "abcd1234") &&
+	      r[1].dur_s == 60 && r[1].uah == -26667);
+	/* ten minutes asleep, 2 % gone */
+	bput_ll(root, BAT "capacity", 78);
+	n = bnow(125, 600, false, false, BATTLOG_MENU, NULL);
+	CHECK(battlog_tick(b, &n));
+	r = battlog_records(b, &nr);
+	CHECK(nr == 3 && r[2].state == BATTLOG_SLEEP && r[2].dur_s == 600 && r[2].uah == -80000 &&
+	      (r[2].flags & BATTLOG_F_LEVEL) && r[2].t == 1700000720 && r[2].cap == 78);
+
+	battlog_summary(b, in);
+	CHECK(in->battery && in->capacity == 78 && in->ma == -1600 && in->full_mah == 4000);
+	CHECK(!in->since_full && in->from_t == 1700000000 && in->now_t == 1700000720);
+	CHECK(in->npoints == 4 && in->points[3].dur_s == 0);	/* the interval just opened */
+	CHECK(in->drained_uah == 120000 && in->awake_s == 120 && in->screen_s == 120 &&
+	      in->sleep_s == 600);
+	CHECK(in->nuses == 3 && in->uses[0].state == BATTLOG_SLEEP && in->uses[0].uah == 80000 &&
+	      in->uses[1].state == BATTLOG_GAME && in->uses[1].uah == 26667 &&
+	      in->uses[2].state == BATTLOG_MENU && in->uses[2].uah == 13333);
+	/* the floor 800 mA: the game 3/4 of the first minute (all of it the
+	 * floor's) and the whole second, 800 mA above it */
+	CHECK(in->floor_ma == 800 && ABOUT(in->idle_uah, 26667));
+	CHECK(in->nprocs == 2 && !strcmp(in->procs[0].name, "game") && ABOUT(in->procs[0].uah, 13333) &&
+	      in->procs[0].cpu_s == 90 && !strcmp(in->procs[1].name, BATTLOG_KERNEL) &&
+	      in->procs[1].uah == 0 && in->procs[1].cpu_s == 10);
+	/* awake 2 minutes only: the time left from the readings, 1600 mA */
+	CHECK(in->remain_min == 117);
+	CHECK(in->nlive == 27 && in->live[26].ma == -1600 && in->live[0].ma == -800);
+
+	/* restarted 200 s later: the time off a record, the processes kept */
+	battlog_close(b, &n);
+	b = battlog_open(root, bat, path, 1700000920);
+	CHECK(b != NULL);
+	if (!b)
+		goto out;
+	n = bnow(130, 790, false, false, BATTLOG_MENU, NULL);
+	battlog_tick(b, &n);
+	r = battlog_records(b, &nr);
+	CHECK(nr == 4 && r[3].state == BATTLOG_OFF && r[3].dur_s == 200 && r[3].uah == 0);
+	battlog_summary(b, in);
+	CHECK(in->nprocs == 2 && ABOUT(in->procs[0].uah, 13333) && ABOUT(in->idle_uah, 26667));
+
+	/* charged full, then off the charger: the window and the processes from there */
+	bput_ll(root, BAT "capacity", 100);
+	bput(root, BAT "status", "Full\n");
+	bput_ll(root, BAT "current_now", 0);
+	bticks(b, 135, 200, 790, true, true, BATTLOG_MENU, NULL);
+	battlog_summary(b, in);
+	CHECK(!in->since_full && in->online && in->remain_min == -1);
+	bput(root, BAT "status", "Discharging\n");
+	bput_ll(root, BAT "current_now", 900000);
+	bticks(b, 205, 205, 790, false, false, BATTLOG_MENU, NULL);	/* the charger's record */
+	r = battlog_records(b, &nr);
+	CHECK(r[nr - 1].flags == (BATTLOG_F_ONLINE | BATTLOG_F_FULL));
+	bticks(b, 210, 230, 790, false, false, BATTLOG_MENU, NULL);
+	/* born since the last record (after boot 1021 s): all its ticks count */
+	bproc(root, 300, "unzip", 0, 30 * hz, 1021 * hz);
+	bticks(b, 235, 265, 790, false, false, BATTLOG_MENU, NULL);
+	r = battlog_records(b, &nr);
+	CHECK(!r[nr - 1].flags && r[nr - 1].uah == -15000 && r[nr - 1].dur_s == 60);
+	battlog_summary(b, in);
+	CHECK(in->since_full && in->from_t == r[nr - 2].t && in->drained_uah == 15000 &&
+	      in->npoints == 2 && in->nuses == 1);
+	CHECK(in->procs_from_t == r[nr - 2].t && ABOUT(in->idle_uah, 13333));
+	CHECK(in->nprocs == 1 && !strcmp(in->procs[0].name, "unzip") && in->procs[0].cpu_s == 30 &&
+	      ABOUT(in->procs[0].uah, 1667));
+	for (i = 0; i < nr - 1; i++)
+		CHECK(r[i].t <= r[i + 1].t);
+	battlog_close(b, NULL);
+out:
+	snprintf(cmd, sizeof(cmd), "rm -rf %s", root);
+	i = system(cmd);
+	(void)i;
+	free(in);
+}
+#endif
+
 int main(void)
 {
 	test_joystick();
@@ -3780,6 +3981,9 @@ int main(void)
 #endif
 #ifdef CONFIG_SCREEN_FILES
 	test_files_card();
+#endif
+#ifdef CONFIG_SCREEN_BATTERY
+	test_battlog();
 #endif
 #if defined(CONFIG_WIFI) && defined(CONFIG_PLATFORM_OGA)
 	test_wpa();

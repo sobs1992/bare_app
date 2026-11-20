@@ -27,6 +27,8 @@ enum gui_action_type {
 	ACT_USB_DISK,		/* arg = 1 share the games partition again, 0 take it back */
 	ACT_SYSMON,		/* arg = enum sysmon_mode (ctx.h) */
 	ACT_GAME_PLAYED,	/* str = game_key() of the game that has just started */
+	ACT_GAME_ACTIVE,	/* str = game_key() of the game running now, "" none: it
+				 * ended, or it is minimised and stopped */
 	ACT_SET_GAME_HINT,	/* arg = 1 show the controls when a game starts, 0 not */
 	ACT_SET_CONTROL,	/* str = game_key(), arg = ACT_CONTROL_ARG(button, for the game) */
 	ACT_RESET_CONTROLS,	/* str = game_key(): its controls back to the default */

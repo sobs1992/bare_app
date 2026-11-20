@@ -130,4 +130,5 @@ const struct platform platform_ogu = {
 	/* 100, 90 or 85%: kept full on the charger a battery swells */
 	.charge_limit = "/usr/sbin/charge-limit",
 	.config_path = "/etc/bare_app.conf",
+	.battery_log = "/data/battery",
 };

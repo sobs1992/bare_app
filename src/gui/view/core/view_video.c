@@ -151,6 +151,23 @@ static void on_video_frame(int fd, short revents, void *ud)
 #endif
 
 #ifdef HAVE_GAMES
+static bool minimized_runs;	/* view_video_minimized_run(true) */
+
+/* ACT_GAME_ACTIVE when what runs changed: a game in front, or minimised
+ * and let run (a minimised game is stopped otherwise) */
+static void game_active(void)
+{
+	static char last[GAME_KEY_SIZE];
+	char key[GAME_KEY_SIZE] = "";
+
+	if (vcore.video_game && (!vcore.video_minimized || minimized_runs))
+		game_key(vcore.game, key);
+	if (!strcmp(key, last))
+		return;
+	memcpy(last, key, sizeof(last));
+	gui_action_post_str(ACT_GAME_ACTIVE, key);
+}
+
 /* A frame from the game, or the game has ended */
 static void on_game(int fd, short revents, void *ud)
 {
@@ -174,6 +191,7 @@ static void on_game(int fd, short revents, void *ud)
 	vcore.video_minimized = false;
 	frames_end_log(vcore.game.def->id);
 	vcore.game = (struct game_ref){ 0 };
+	game_active();
 	if (l)
 		video_clear(l);
 	vcore.video_src = VIDEO_NONE;
@@ -253,6 +271,7 @@ static void video_stop(struct hal_layer *l)
 		vcore.video_minimized = false;
 		frames_end_log(vcore.game.def->id);
 		vcore.game = (struct game_ref){ 0 };
+		game_active();
 	}
 #endif
 	video_clear(l);	/* leave the layer black */
@@ -276,6 +295,8 @@ void view_video_minimize(void)
 		return;
 	game_proc_pause(vcore.video_game);
 	vcore.video_minimized = true;
+	minimized_runs = false;
+	game_active();
 	LOGI(TAG, "%s minimised", vcore.game.def->id);
 #endif
 }
@@ -289,6 +310,8 @@ void view_video_minimized_run(bool run)
 		game_proc_resume(vcore.video_game);
 	else
 		game_proc_pause(vcore.video_game);
+	minimized_runs = run;
+	game_active();
 #else
 	(void)run;
 #endif
@@ -396,6 +419,7 @@ int view_video_set(enum video_source src)
 			/* its last frame is still in the layer, the count goes on */
 			game_proc_resume(vcore.video_game);
 			vcore.video_minimized = false;
+			game_active();
 			frames_restart(false);	/* the time away is no hitch */
 			LOGI(TAG, "%s back", vcore.game.def->id);
 		}
@@ -438,6 +462,7 @@ int view_video_set(enum video_source src)
 		if (!vcore.video_game)
 			return -1;
 		vcore.game = vcore.game_sel;
+		game_active();
 		mainloop_add_fd(vcore.ml, game_proc_fd(vcore.video_game), POLLIN, on_game, NULL);
 		LOGI(TAG, "game %s, entry %d", vcore.game.def->id, vcore.game.entry);
 		break;
