@@ -7,6 +7,11 @@
  *                   game is closed first, a game in front is refused
  *   quit-game       end the game in front, or the minimised one
  *   back            what B does on a screen: back one screen
+ *   press NAME      a button of the device held down, as its driver
+ *   release NAME    reports it (gp_button_name(): a, l2, f1, up...): a
+ *                   test's press for exactly as long as it wants (writing
+ *                   into gpio-keys-polled's evdev device lasts only until
+ *                   its next poll, 16 ms, which reports the real button)
  * Windows games take their own commands: bare_app_wine's CTL_PATH.
  */
 #include <errno.h>
@@ -19,6 +24,7 @@
 #include <unistd.h>
 
 #include "view_priv.h"
+#include "core/input.h"
 #include "core/log.h"
 #include "core/mainloop.h"
 #include "games/game.h"
@@ -55,6 +61,17 @@ static void launch(const char *what)
 #endif
 }
 
+/* a button by its name (gp_button_name()), -1 if none */
+static int button_by_name(const char *name)
+{
+	int b;
+
+	for (b = 0; b < GP_COUNT; b++)
+		if (gp_button_name(b) && !strcmp(gp_button_name(b), name))
+			return b;
+	return -1;
+}
+
 static void line(char *l)
 {
 	char *arg = strchr(l, ' ');
@@ -70,6 +87,13 @@ static void line(char *l)
 			view_video_set(VIDEO_NONE);
 	} else if (!strcmp(l, "back")) {
 		gui_action_post(ACT_BACK, 0);
+	} else if ((!strcmp(l, "press") || !strcmp(l, "release")) && arg) {
+		int b = button_by_name(arg);
+
+		if (b < 0)
+			LOGW(TAG, "%s %s: no such button", l, arg);
+		else
+			input_report_button((enum gp_button)b, l[0] == 'p');
 	} else if (*l) {
 		LOGW(TAG, "%s?", l);
 	}
