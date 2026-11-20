@@ -120,6 +120,7 @@ static struct {
 					 * out of unless the stick pushes it there */
 	bool fill;			/* scale = fill: the whole frame, the aspect not kept */
 	bool relative;			/* mouse = relative: moves sent as moves, see move_cursor() */
+	bool no_cursor;			/* cursor = hidden: the Windows cursor never drawn */
 	bool pad;			/* a gamepad for the game ("stick = pad", "a = pad_a"...) */
 	float gamma;			/* gamma = G: the screen's values to the power 1/G */
 	int rows;			/* rows = N [TOP [WxH]]: only N of the display mode's rows */
@@ -413,6 +414,10 @@ static int read_ini(const char *path)
 				cfg.rows_w = cfg.rows_h = 0;
 		} else if (!strcmp(key, "mouse")) {
 			cfg.relative = !strcmp(value, "relative");
+		} else if (!strcmp(key, "cursor")) {
+			if (strcmp(value, "hidden") && strcmp(value, "shown"))
+				msg("%s:%d: cursor %s?", path, lineno, value);
+			cfg.no_cursor = !strcmp(value, "hidden");
 		} else if (!strcmp(key, "scale")) {
 			if (strcmp(value, "fill") && strcmp(value, "aspect"))
 				msg("%s:%d: scale %s?", path, lineno, value);
@@ -1774,7 +1779,7 @@ static void set_cursor(const struct wb_msg *m, int fd)
 			cursor_hy = m->cursor.hot_y;
 		}
 	}
-	cursor_shown = m->cursor.visible;
+	cursor_shown = m->cursor.visible && !cfg.no_cursor;
 	dirty = true;
 }
 
@@ -2881,6 +2886,7 @@ int main(int argc, char **argv)
 	set_mode(cfg.mode);
 	cur_x = mode.width / 2;
 	cur_y = shown_rows(&mode) / 2;
+	cursor_shown = !cfg.no_cursor;
 	publish();	/* black until Wine draws */
 
 	sigemptyset(&mask);
