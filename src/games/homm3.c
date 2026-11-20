@@ -127,15 +127,16 @@ static enum str_id homm3_hint(const struct platform *pf)
 	return opt_is(pf, "homm3.keys", "ogu") ? S_HOMM3_HINT_OGU : S_HOMM3_HINT;
 }
 
-/* F5 is the game's on the GO Ultra: cancel or end the turn */
+/* F5, as in every game (F1 is the game's options) */
 static enum gp_button homm3_minimize(const struct platform *pf)
 {
-	return opt_is(pf, "homm3.keys", "ogu") ? GP_F1 : GP_F5;
+	(void)pf;
+	return GP_F5;
 }
 
-/* What its buttons do: VCMI's bare_app platform (package vcmi, patches 0001, 0016);
- * the row of F keys differs on the GO Ultra (homm3.keys=ogu: F1 minimises,
- * F5 is the game's), the right stick scrolls as the D-pad */
+/* What its buttons do: VCMI's bare_app platform (package vcmi, patches 0001,
+ * 0016, 0017): the row of F keys alike on both boards (F1 the game's
+ * options, as in every game), the right stick scrolls as the D-pad */
 static const char *homm3_label(int entry, int c, const struct platform *pf)
 {
 	static const enum str_id common[GAME_CONTROLS] = {
@@ -146,10 +147,7 @@ static const char *homm3_label(int entry, int c, const struct platform *pf)
 		[GAME_STICK_LEFT] = S_CTL_CURSOR, [GAME_STICK_RIGHT] = S_CTL_SCROLL,
 	};
 	static const enum str_id f_row[GP_F6 - GP_F1 + 1] = {
-		S_H3_CTRL, S_H3_SHIFT, S_H3_OPTIONS, S_H3_END_TURN,
-	};
-	static const enum str_id f_row_ogu[GP_F6 - GP_F1 + 1] = {
-		0, S_H3_CTRL, S_H3_SHIFT, S_H3_END_TURN, S_H3_END_OR_CANCEL,
+		S_H3_OPTIONS, S_H3_CTRL, S_H3_SHIFT, S_H3_END_TURN,
 	};
 	enum str_id s = 0;
 
@@ -157,7 +155,7 @@ static const char *homm3_label(int entry, int c, const struct platform *pf)
 	if (c < 0 || c >= GAME_CONTROLS)
 		return NULL;
 	if (c >= GP_F1 && c <= GP_F6)
-		s = (opt_is(pf, "homm3.keys", "ogu") ? f_row_ogu : f_row)[c - GP_F1];
+		s = f_row[c - GP_F1];
 	else
 		s = common[c];
 	/* 0 is a string too: only the ones set above */

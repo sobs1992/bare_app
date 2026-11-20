@@ -60,19 +60,19 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				RU("Нет IWAD-файла Doom:\n%s\nB  назад") },
 	[S_HOMM3]           = { "Heroes III" RU("Герои III") },
 	[S_HOMM3_HINT]      = { "A  click    Y  right click    B  cancel    X  accept    L1  zoom\n"
-				"F1  Ctrl    F2  Shift    F3  options    F4  end turn    L2 R2  volume\n"
+				"F1  options    F2  Ctrl    F3  Shift    F4  end turn    L2 R2  volume\n"
 				"F5  minimise    F6 (hold)  quit\n"
 				"F5 (hold)  system monitor"
 				RU("A  клик    Y  правый клик    B  отмена    X  да    L1  масштаб\n"
-				   "F1  Ctrl    F2  Shift    F3  меню    F4  конец хода    L2 R2  громкость\n"
+				   "F1  меню    F2  Ctrl    F3  Shift    F4  конец хода    L2 R2  громкость\n"
 				   "F5  свернуть    F6 (держать)  выйти\n"
 				   "F5 (держать)  монитор системы") },
 	[S_HOMM3_HINT_OGU]  = { "A  click    Y  right click    B  cancel    X  accept    L1  zoom\n"
-				"F1  minimise    F2  Ctrl (one off)    F3  Shift (split)    F4  end turn\n"
-				"F5  cancel / end turn    F6 (hold)  quit    F5 (hold)  system monitor"
+				"F1  options    F2  Ctrl (one off)    F3  Shift (split)    F4  end turn\n"
+				"F5  minimise    F6 (hold)  quit    F5 (hold)  system monitor"
 				RU("A  клик    Y  правый клик    B  отмена    X  да    L1  лупа\n"
-				   "F1  свернуть    F2  Ctrl (одного)    F3  Shift (поровну)    F4  конец хода\n"
-				   "F5  отмена / конец хода    F6 (держать)  выйти    F5 (держать)  монитор системы") },
+				   "F1  меню    F2  Ctrl (одного)    F3  Shift (поровну)    F4  конец хода\n"
+				   "F5  свернуть    F6 (держать)  выйти    F5 (держать)  монитор системы") },
 	[S_HALFLIFE]        = { "Half-Life" },
 	[S_HALFLIFE_HINT]   = { "R1  fire    A  use    B  jump    X  duck    L1  reload    L2/R2  weapon\n"
 				"F1  menu    F2  quick load    F3  quick save    F5  minimise    F6 (hold)  quit\n"
@@ -292,7 +292,6 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_H3_END_TURN]     = { "end turn, auto battle" RU("конец хода, автобой") },
 	[S_H3_NEXT_HERO]    = { "next hero, defend" RU("следующий герой, защита") },
 	[S_H3_OK]           = { "OK, accept" RU("OK, принять") },
-	[S_H3_END_OR_CANCEL] = { "end turn, cancel" RU("конец хода, отмена") },
 	[S_HL_MOVE]         = { "walk" RU("ходьба") },
 	[S_HL_LOOK]         = { "look" RU("обзор") },
 	[S_HL_JUMP]         = { "jump" RU("прыжок") },
