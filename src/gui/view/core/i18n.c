@@ -50,37 +50,40 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_LANGUAGE]        = { "Language" RU("Язык") },
 	[S_LANG_NAME]       = { "English" RU("Русский") },
 	[S_DOOM]            = { "Doom" },
-	[S_DOOM_HINT]       = { "F1  menu    F5  minimise\nF5 (hold)  system monitor\nF6 (hold)  quit"
-				RU("F1  меню    F5  свернуть\nF5 (держать)  монитор системы\n"
-				   "F6 (держать)  выйти") },
+	[S_DOOM_HINT]       = { "R1  fire    A  use    B  run    L2/R2  weapon    Y  map\n"
+				"F1  menu    F2  quick load    F3  quick save    F5  minimise\n"
+				"F5 (hold)  system monitor    F6 (hold)  quit"
+				RU("R1  огонь    A  открыть    B  бег    L2/R2  оружие    Y  карта\n"
+				   "F1  меню    F2  загрузка    F3  сохранение    F5  свернуть\n"
+				   "F5 (держать)  монитор системы    F6 (держать)  выйти") },
 	[S_DOOM_NO_WAD_FMT] = { "No Doom IWAD file:\n%s\nB  back"
 				RU("Нет IWAD-файла Doom:\n%s\nB  назад") },
 	[S_HOMM3]           = { "Heroes III" RU("Герои III") },
-	[S_HOMM3_HINT]      = { "L1  zoom    F3  cancel    F4  options\n"
-				"F1  Ctrl    F2  Shift    L2 R2  volume\n"
+	[S_HOMM3_HINT]      = { "A  click    Y  right click    B  cancel    X  accept    L1  zoom\n"
+				"F1  Ctrl    F2  Shift    F3  options    F4  end turn    L2 R2  volume\n"
 				"F5  minimise    F6 (hold)  quit\n"
 				"F5 (hold)  system monitor"
-				RU("L1  масштаб    F3  отмена    F4  меню\n"
-				   "F1  Ctrl    F2  Shift    L2 R2  громкость\n"
+				RU("A  клик    Y  правый клик    B  отмена    X  да    L1  масштаб\n"
+				   "F1  Ctrl    F2  Shift    F3  меню    F4  конец хода    L2 R2  громкость\n"
 				   "F5  свернуть    F6 (держать)  выйти\n"
 				   "F5 (держать)  монитор системы") },
-	[S_HOMM3_HINT_OGU]  = { "F1  minimise    F2  Ctrl (one off)    F3  Shift (split)\n"
-				"F4  accept    F5  cancel / end turn    F6 (hold)  quit\n"
-				"F5 (hold)  system monitor"
-				RU("F1  свернуть    F2  Ctrl (одного)    F3  Shift (поровну)\n"
-				   "F4  да    F5  отмена / конец хода    F6 (держать)  выйти\n"
-				   "F5 (держать)  монитор системы") },
+	[S_HOMM3_HINT_OGU]  = { "A  click    Y  right click    B  cancel    X  accept    L1  zoom\n"
+				"F1  minimise    F2  Ctrl (one off)    F3  Shift (split)    F4  end turn\n"
+				"F5  cancel / end turn    F6 (hold)  quit    F5 (hold)  system monitor"
+				RU("A  клик    Y  правый клик    B  отмена    X  да    L1  лупа\n"
+				   "F1  свернуть    F2  Ctrl (одного)    F3  Shift (поровну)    F4  конец хода\n"
+				   "F5  отмена / конец хода    F6 (держать)  выйти    F5 (держать)  монитор системы") },
 	[S_HALFLIFE]        = { "Half-Life" },
-	[S_HALFLIFE_HINT]   = { "F1  menu    F2  pause    F3  quick save    F4  quick load\n"
-				"F5  minimise    F6 (hold)  quit\n"
+	[S_HALFLIFE_HINT]   = { "R1  fire    A  use    B  jump    X  duck    L1  reload    L2/R2  weapon\n"
+				"F1  menu    F2  quick load    F3  quick save    F5  minimise    F6 (hold)  quit\n"
 				"F5 (hold)  system monitor"
-				RU("F1  меню    F2  пауза    F3  быстрое сохранение    F4  загрузка\n"
-				   "F5  свернуть    F6 (держать)  выйти\n"
+				RU("R1  огонь    A  действие    B  прыжок    X  присесть    L1  перезарядка    L2/R2  оружие\n"
+				   "F1  меню    F2  загрузка    F3  быстрое сохранение    F5  свернуть    F6 (держать)  выйти\n"
 				   "F5 (держать)  монитор системы") },
-	[S_WINE_HINT]       = { "Stick  mouse    A  left click    B  right click    Start  Esc\n"
+	[S_WINE_HINT]       = { "Stick  mouse    A  left click    B  Esc    Y  right click\n"
 				"F5  minimise    F6 (hold)  quit\n"
 				"F5 (hold)  system monitor"
-				RU("Стик  мышь    A  левая кнопка    B  правая    Start  Esc\n"
+				RU("Стик  мышь    A  левая кнопка    B  Esc    Y  правая\n"
 				   "F5  свернуть    F6 (держать)  выйти\n"
 				   "F5 (держать)  монитор системы") },
 	[S_NATIVE_HINT]     = { "F5  minimise    F6 (hold)  quit\nF5 (hold)  system monitor"
@@ -265,21 +268,21 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_CTL_SCROLL]      = { "map scrolling" RU("прокрутка карты") },
 	[S_CTL_CURSOR]      = { "cursor" RU("курсор") },
 	[S_CTL_PAD]         = { "gamepad" RU("геймпад") },
-	[S_DOOM_FIRE]       = { "fire, Enter" RU("огонь, Enter") },
-	[S_DOOM_USE]        = { "use, back" RU("открыть, назад") },
-	[S_DOOM_RUN]        = { "run" RU("бег") },
+	[S_DOOM_FIRE]       = { "fire" RU("огонь") },
+	[S_DOOM_USE]        = { "use, choose" RU("открыть, выбор") },
+	[S_DOOM_RUN]        = { "run, back" RU("бег, назад") },
 	[S_DOOM_WEAPON]     = { "next weapon" RU("следующее оружие") },
 	[S_DOOM_STRAFE_L]   = { "step left" RU("шаг влево") },
 	[S_DOOM_STRAFE_R]   = { "step right" RU("шаг вправо") },
 	[S_DOOM_MAP]        = { "map" RU("карта") },
 	[S_DOOM_MENU]       = { "menu" RU("меню") },
-	[S_DOOM_SAVE]       = { "save" RU("запись") },
-	[S_DOOM_LOAD]       = { "load" RU("загрузка") },
-	[S_DOOM_PAUSE]      = { "pause" RU("пауза") },
+	[S_DOOM_QUICK_SAVE] = { "quick save" RU("быстрое сохранение") },
+	[S_DOOM_QUICK_LOAD] = { "quick load" RU("быстрая загрузка") },
+	[S_DOOM_PREV_WEAPON] = { "previous weapon" RU("прошлое оружие") },
 	[S_DOOM_FORWARD]    = { "forward" RU("вперёд") },
 	[S_DOOM_BACK]       = { "back" RU("назад") },
-	[S_DOOM_TURN_L]     = { "turn left" RU("поворот влево") },
-	[S_DOOM_TURN_R]     = { "turn right" RU("поворот вправо") },
+	[S_DOOM_TURN]       = { "turn" RU("поворот") },
+	[S_DOOM_TURN_WALK]  = { "turn, walk" RU("поворот, ходьба") },
 	[S_H3_RCLICK]       = { "right click (hold: info)" RU("правый клик (держать — подсказка)") },
 	[S_H3_HERO_OK]      = { "open the hero, OK" RU("открыть героя, OK") },
 	[S_H3_CTRL]         = { "Ctrl (hold): one creature off" RU("Ctrl (держать): одно существо") },
@@ -404,7 +407,7 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_FPS_NONE]        = { "no limit" RU("без предела") },
 	[S_FILES_CARD_ASK]  = { "The games card is read only. Allow writing to it? (while this screen is open)"
 				RU("Карта с играми открыта только для чтения. Разрешить запись на неё? (пока открыт этот экран)") },
-	[S_DOOM_MOVE]       = { "walk, turn" RU("ходьба, поворот") },
+	[S_DOOM_MOVE]       = { "walk, step aside" RU("ходьба, шаг в сторону") },
 	[S_TASKS]           = { "Task manager" RU("Диспетчер задач") },
 	[S_TASKS_THREADS]   = { "Threads" RU("Потоки") },
 	[S_TASKS_PROCS]     = { "Processes" RU("Процессы") },

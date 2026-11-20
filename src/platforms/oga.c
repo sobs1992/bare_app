@@ -103,8 +103,11 @@ const struct platform platform_oga = {
 		 * draws them */
 		"halflife.renderer=soft",
 		/* one stick: it turns the view, the d-pad walks (the SDK's
-		 * xash3d-fwgs package has the preset) */
-		"halflife.gamepad=odroid_go_advance",
+		 * xash3d-fwgs package has the preset; version 2: the buttons
+		 * as the SDK's other shooters) */
+		"halflife.gamepad=odroid_go_advance_2",
+		/* Doom's one stick turns and walks, the d-pad walks and strafes */
+		"doom.sticks=one",
 		NULL },
 #ifdef CONFIG_WIFI
 	/* ESP8089 on the Black Edition; rev 1.0 has no wlan0 and never answers */

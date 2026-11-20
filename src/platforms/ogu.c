@@ -112,6 +112,9 @@ const struct platform platform_ogu = {
 		"homm3.view=fit",
 		/* a row of F1..F6 under the screen, two sticks */
 		"homm3.keys=ogu",
+		/* Half-Life's buttons as the SDK's other shooters (the SDK's
+		 * xash3d-fwgs package has the preset) */
+		"halflife.gamepad=odroid_go_ultra",
 		NULL },
 	.quit_combo = GP_BIT(GP_F6),
 	.poweroff = "/sbin/poweroff",	/* busybox: init runs rcK, then powers off */

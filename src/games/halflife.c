@@ -386,21 +386,46 @@ static bool hl_bound(const char *text, const char *key, char *buf, size_t size)
 	return hl_line(text, what, buf, size);
 }
 
+/* A preset's version: the number after its last '_' (1 without one), the
+ * name before it in *baselen (xash3d-fwgs patch 0013) */
+static int hl_preset_version(const char *name, size_t *baselen)
+{
+	const char *p = strrchr(name, '_');
+
+	*baselen = strlen(name);
+	if (!p || !p[1] || strspn(p + 1, "0123456789") != strlen(p + 1))
+		return 1;
+	*baselen = (size_t)(p - name);
+	return atoi(p + 1);
+}
+
+/* newer a later version of the preset older (odroid_go_advance_2 of
+ * odroid_go_advance): the engine applies it over that one */
+static bool hl_preset_replaces(const char *newer, const char *older)
+{
+	size_t n, o;
+	int nv = hl_preset_version(newer, &n), ov = hl_preset_version(older, &o);
+
+	return n == o && !strncasecmp(newer, older, n) && nv > ov;
+}
+
 /*
  * The platform's preset while the engine is yet to apply it: config.cfg
  * has none applied (joy_preset "") and the gamepad as it comes (the
- * engine's own check: every button bound as by default, the axes too).
- * NULL if there is none or config.cfg holds what the gamepad does.
+ * engine's own check: every button bound as by default, the axes too), or
+ * an older version of it applied (patch 0013). NULL if there is none or
+ * config.cfg holds what the gamepad does.
  */
 static const char *hl_pending(const struct platform *pf)
 {
 	const char *cfg = hl_config(), *preset = hl_preset(pf);
+	const char *name = platform_opt(pf, "halflife.gamepad");
 	char v[64];
 
 	if (!preset || !cfg)
 		return preset;
 	if (hl_line(cfg, "joy_preset \"", v, sizeof(v)) && v[0])
-		return NULL;
+		return hl_preset_replaces(name, v) ? preset : NULL;
 	if (hl_line(cfg, "joy_axis_binding \"", v, sizeof(v)) && strcmp(v, "sfpyrl"))
 		return NULL;
 	for (size_t i = 0; i < sizeof(hl_default_binds) / sizeof(hl_default_binds[0]); i++)
@@ -422,7 +447,9 @@ static bool hl_bind(const struct platform *pf, const char *key, char *buf, size_
 {
 	const char *cfg = hl_config(), *preset = hl_pending(pf);
 
-	if (preset && hl_pad_key(key))
+	/* the preset's: the gamepad's keys (it unbinds them all first) and
+	 * the others it binds (F6, F7) */
+	if (preset && (hl_pad_key(key) || hl_bound(preset, key, buf, size)))
 		return hl_bound(preset, key, buf, size);
 	if (cfg && hl_bound(cfg, key, buf, size))
 		return true;

@@ -11,7 +11,7 @@
 
 static const struct { const char *control, *action; } wine_default_keys[] = {
 	{ "up", "up" }, { "down", "down" }, { "left", "left" }, { "right", "right" },
-	{ "a", "lbutton" }, { "b", "rbutton" }, { "x", "enter" }, { "y", "space" },
+	{ "a", "lbutton" }, { "b", "esc" }, { "x", "enter" }, { "y", "rbutton" },
 	{ "l1", "pgup" }, { "r1", "pgdn" }, { "l2", "shift" }, { "r2", "ctrl" },
 	{ "select", "tab" }, { "start", "esc" },
 	{ "f1", "f1" }, { "f2", "f2" }, { "f3", "f3" }, { "f4", "f4" },
