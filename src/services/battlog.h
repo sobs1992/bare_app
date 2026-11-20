@@ -23,6 +23,13 @@
  *
  * The records go to "<path>.hist" (appended one by one), the processes'
  * sums to "<path>.procs", read back at battlog_open().
+ *
+ * Every reading also goes to "<path>.raw" as a line of text (BATTLOG_RAW_HEAD
+ * names the fields): the voltage and the current of the same moment, for
+ * fitting the battery's model (its capacity, OCV curve and resistance)
+ * on a PC. A new one starts when the battery turns full on the charger
+ * (the one before kept as "<path>.raw.prev"), so it holds the cycle since
+ * the last full charge; or when it outgrows BATTLOG_RAW_MAX.
  */
 #pragma once
 
@@ -39,6 +46,8 @@
 #define BATTLOG_LIVE 256	/* the latest readings */
 #define BATTLOG_KERNEL "[kernel]"	/* the kernel's threads, all of them */
 #define BATTLOG_OTHER "[other]"	/* processes past the ones counted by name */
+#define BATTLOG_RAW_MAX (16 << 20)
+#define BATTLOG_RAW_HEAD "real_ms,boot_ms,mono_ms,mv,ma,cap,ocv_mv,state,flags,game"
 
 enum battlog_state {
 	BATTLOG_MENU,		/* awake, the screen on, no game running */
@@ -138,7 +147,7 @@ struct battlog;
  * root: prefix for /proc and /sys (tests), NULL or "" for the real ones;
  * battery: the battery's power_supply directory, NULL: the first one of
  * type "Battery" under /sys/class/power_supply; path: where the history
- * is kept ("<path>.hist", "<path>.procs"), NULL: only in memory. now_s:
+ * is kept ("<path>.hist", "<path>.procs", "<path>.raw"), NULL: only in memory. now_s:
  * the Unix time, records older than BATTLOG_KEEP_S are dropped.
  */
 struct battlog *battlog_open(const char *root, const char *battery, const char *path, uint32_t now_s);
@@ -148,6 +157,8 @@ bool battlog_battery(const struct battlog *b);
 void battlog_close(struct battlog *b, const struct battlog_now *now);
 /* Reads the battery; true if it closed a record */
 bool battlog_tick(struct battlog *b, const struct battlog_now *now);
+/* The last tick's voltage (mV, 0 unknown) and current (mA, + into the battery); false none yet */
+bool battlog_last(const struct battlog *b, int *mv, int *ma);
 void battlog_summary(const struct battlog *b, struct battlog_info *out);
 /* The records kept, oldest first (tests) */
 const struct battlog_rec *battlog_records(const struct battlog *b, int *n);

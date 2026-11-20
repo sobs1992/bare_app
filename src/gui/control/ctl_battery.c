@@ -10,6 +10,13 @@
  *
  * After ctl_nav: an action that changes the screen has moved the stack
  * when this module looks at it.
+ *
+ * Off the charger, a voltage below the cut-off (CUTOFF_MV, or
+ * $BARE_APP_BATTERY_CUTOFF_MV, 0 none) at every reading for CUTOFF_MS of
+ * time awake powers the device off (ACT_POWER_OFF: the game quits, the
+ * history is saved) before the battery browns it out. Under a game's load
+ * the voltage dips by 100-200 mV in spikes: one reading above it starts
+ * the count again.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,12 +34,17 @@
 #define TAG "battery"
 #define TICK_MS 5000
 #define TICK_SHOWN_MS 1000
+#define CUTOFF_MV 3300
+#define CUTOFF_MS 30000
 
 static struct {
 	struct mainloop *ml;
 	struct battlog *log;
 	struct ml_timer *timer;
 	bool shown, screen_off, clock_set;
+	int cutoff_mv;
+	uint64_t low_since_ms;	/* CLOCK_MONOTONIC: below the cut-off since, 0 not */
+	bool off_posted;
 	char game[BATTLOG_KEY];
 	unsigned seq;
 } bt;
@@ -78,6 +90,28 @@ static void publish(void)
 	ctx_unlock(CTX_BATTERY);
 }
 
+static void check_cutoff(const struct battlog_now *n)
+{
+	int mv, ma;
+
+	if (!bt.cutoff_mv || n->online || !battlog_last(bt.log, &mv, &ma) || !mv ||
+	    mv >= bt.cutoff_mv) {
+		bt.low_since_ms = 0;
+		return;
+	}
+	if (!bt.low_since_ms) {
+		bt.low_since_ms = n->mono_ms;
+		LOGI(TAG, "%d mV at %d mA: below the cut-off %d mV", mv, ma, bt.cutoff_mv);
+		return;
+	}
+	if (n->mono_ms - bt.low_since_ms < CUTOFF_MS || bt.off_posted)
+		return;
+	LOGW(TAG, "%d mV at %d mA, below %d mV for %llu s: powering off", mv, ma, bt.cutoff_mv,
+	     (unsigned long long)(n->mono_ms - bt.low_since_ms) / 1000);
+	bt.off_posted = true;
+	gui_action_post(ACT_POWER_OFF, 0);
+}
+
 static void tick(void *unused)
 {
 	struct battlog_now n;
@@ -86,6 +120,7 @@ static void tick(void *unused)
 	if (!now_of(&n))
 		return;
 	battlog_tick(bt.log, &n);
+	check_cutoff(&n);
 	if (bt.shown)
 		publish();
 }
@@ -112,10 +147,12 @@ static const char *log_path(const char *path, char *buf, size_t size)
 static int battery_init(const struct control_env *env)
 {
 	const char *path = getenv("BARE_APP_BATTERY_LOG");
+	const char *cutoff = getenv("BARE_APP_BATTERY_CUTOFF_MV");
 	struct gui_ctx *c;
 	char buf[512];
 
 	bt.ml = env->ml;
+	bt.cutoff_mv = cutoff ? atoi(cutoff) : CUTOFF_MV;
 	if (!path)
 		path = log_path(env->pf->battery_log, buf, sizeof(buf));
 	/* the PC's simulated battery (drivers/sim.h), else the first one there is */

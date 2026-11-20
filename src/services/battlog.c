@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "core/log.h"
@@ -68,7 +69,8 @@ struct pstat {
 struct battlog {
 	char root[128];
 	char bat[PATH_LEN];		/* "" none */
-	char hist[PATH_LEN], procs[PATH_LEN];	/* "" not kept */
+	char hist[PATH_LEN], procs[PATH_LEN], raw[PATH_LEN];	/* "" not kept */
+	bool raw_known, raw_full;	/* the last reading's full, known */
 	int full_uah;			/* 0 unknown */
 	long clk_tck;
 
@@ -622,6 +624,44 @@ static void start(struct battlog *b, const struct battlog_now *in, int cap, uint
 	open_interval(b, in, flags);
 }
 
+/* ---- the raw readings --------------------------------------------------------- */
+
+/* A full charge starts a new file: not a start of bare_app while full */
+static void raw_append(struct battlog *b, const struct battlog_now *in, int cap, int ma, int mv,
+		       uint8_t flags)
+{
+	bool full = flags & BATTLOG_F_FULL;
+	long long ocv_uv = 0;
+	struct stat st;
+	FILE *f;
+
+	if (!b->raw[0])
+		return;
+	if ((full && b->raw_known && !b->raw_full) ||
+	    (!stat(b->raw, &st) && st.st_size > BATTLOG_RAW_MAX)) {
+		char prev[PATH_LEN + 8];
+
+		snprintf(prev, sizeof(prev), "%s.prev", b->raw);
+		if (rename(b->raw, prev))
+			LOGW(TAG, "%s: %s", prev, strerror(errno));
+	}
+	b->raw_known = true;
+	b->raw_full = full;
+	read_ll(b->bat, "voltage_ocv", &ocv_uv);
+	f = fopen(b->raw, "a");
+	if (!f) {
+		LOGW(TAG, "%s: %s", b->raw, strerror(errno));
+		return;
+	}
+	if (stat(b->raw, &st) || !st.st_size)
+		fputs(BATTLOG_RAW_HEAD "\n", f);
+	fprintf(f, "%llu,%llu,%llu,%d,%d,%d,%lld,%d,%u,%s\n", (unsigned long long)in->real_ms,
+		(unsigned long long)in->boot_ms, (unsigned long long)in->mono_ms, mv, ma, cap,
+		ocv_uv / 1000, (int)in->state, flags,
+		in->state == BATTLOG_GAME && in->game ? in->game : "");
+	fclose(f);
+}
+
 struct battlog *battlog_open(const char *root, const char *battery, const char *path, uint32_t now_s)
 {
 	struct battlog *b = calloc(1, sizeof(*b));
@@ -637,6 +677,7 @@ struct battlog *battlog_open(const char *root, const char *battery, const char *
 	if (path && *path) {
 		snprintf(b->hist, sizeof(b->hist), "%.500s.hist", path);
 		snprintf(b->procs, sizeof(b->procs), "%.500s.procs", path);
+		snprintf(b->raw, sizeof(b->raw), "%.500s.raw", path);
 	}
 	b->clk_tck = sysconf(_SC_CLK_TCK);
 	if (b->clk_tck <= 0)
@@ -679,6 +720,7 @@ bool battlog_tick(struct battlog *b, const struct battlog_now *in)
 
 	if (!b->bat[0] || !read_battery(b, &cap, &ma, &mv, &mw))
 		return false;
+	raw_append(b, in, cap, ma, mv, flags);
 	if (!b->started) {
 		b->started = true;
 		b->mv = mv;
@@ -731,6 +773,15 @@ bool battlog_tick(struct battlog *b, const struct battlog_now *in)
 bool battlog_battery(const struct battlog *b)
 {
 	return b->bat[0] != '\0';
+}
+
+bool battlog_last(const struct battlog *b, int *mv, int *ma)
+{
+	if (!b->started)
+		return false;
+	*mv = b->mv > 0 ? b->mv : 0;
+	*ma = b->ma;
+	return true;
 }
 
 const struct battlog_rec *battlog_records(const struct battlog *b, int *n)

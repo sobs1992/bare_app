@@ -3936,6 +3936,102 @@ out:
 	(void)i;
 	free(in);
 }
+
+/* The lines of a file, its first one into first ("" none); -1 no file */
+static int blines(const char *path, char *first, size_t size)
+{
+	char line[256];
+	int n = 0;
+	FILE *f = fopen(path, "r");
+
+	first[0] = '\0';
+	if (!f)
+		return -1;
+	while (fgets(line, sizeof(line), f))
+		if (!n++)
+			snprintf(first, size, "%s", line);
+	fclose(f);
+	return n;
+}
+
+/*
+ * The raw readings: a line a tick with the voltage and the current of the
+ * same moment; a new file when the battery turns full on the charger, the
+ * old one kept as .prev; a restart while full starts none.
+ */
+static void test_battlog_raw(void)
+{
+	char root[] = "/tmp/bare_app_battraw_XXXXXX", path[600], raw[620], prev[640], line[256],
+	     cmd[64];
+	struct battlog_now n;
+	struct battlog *b;
+	int mv, ma, i;
+
+	if (!mkdtemp(root)) {
+		CHECK(!"mkdtemp");
+		return;
+	}
+	bput(root, BAT "type", "Battery\n");
+	bput_ll(root, BAT "charge_full", 4000000);
+	bput_ll(root, BAT "capacity", 30);
+	bput(root, BAT "status", "Discharging\n");
+	bput_ll(root, BAT "voltage_now", 3650000);
+	bput_ll(root, BAT "voltage_ocv", 3700000);
+	bput_ll(root, BAT "current_now", 1500000);
+	snprintf(path, sizeof(path), "%s/hist", root);
+	snprintf(raw, sizeof(raw), "%s.raw", path);
+	snprintf(prev, sizeof(prev), "%s.raw.prev", path);
+
+	b = battlog_open(root, NULL, path, 1700000000);
+	CHECK(b != NULL);
+	if (!b)
+		goto out;
+	CHECK(!battlog_last(b, &mv, &ma));
+	bticks(b, 0, 10, 0, false, false, BATTLOG_GAME, "abcd1234");
+	CHECK(battlog_last(b, &mv, &ma) && mv == 3650 && ma == -1500);
+	CHECK(blines(raw, line, sizeof(line)) == 4 && !strcmp(line, BATTLOG_RAW_HEAD "\n"));
+	{
+		FILE *f = fopen(raw, "r");
+		char l2[256] = "";
+
+		if (f) {
+			for (i = 0; i < 2 && fgets(l2, sizeof(l2), f); i++)
+				;
+			fclose(f);
+		}
+		CHECK(!strcmp(l2, "1700000000000,1000,1000,3650,-1500,30,3700,1,0,abcd1234\n"));
+	}
+	/* on the charger, charging: the same file */
+	bput(root, BAT "status", "Charging\n");
+	bput_ll(root, BAT "current_now", 1200000);
+	bticks(b, 15, 20, 0, true, false, BATTLOG_MENU, NULL);
+	CHECK(blines(raw, line, sizeof(line)) == 6 && blines(prev, line, sizeof(line)) == -1);
+	/* full: a new file, the cycle before kept */
+	bput(root, BAT "status", "Full\n");
+	bticks(b, 25, 35, 0, true, true, BATTLOG_MENU, NULL);
+	CHECK(blines(prev, line, sizeof(line)) == 6);
+	CHECK(blines(raw, line, sizeof(line)) == 4 && !strcmp(line, BATTLOG_RAW_HEAD "\n"));
+	/* restarted while full: goes on in the same file */
+	n = bnow(40, 0, true, true, BATTLOG_MENU, NULL);
+	battlog_close(b, &n);
+	b = battlog_open(root, NULL, path, 1700000040);
+	CHECK(b != NULL);
+	if (!b)
+		goto out;
+	bticks(b, 40, 40, 0, true, true, BATTLOG_MENU, NULL);
+	CHECK(blines(raw, line, sizeof(line)) == 5 && blines(prev, line, sizeof(line)) == 6);
+	/* off the charger and full again later: the next cycle */
+	bput(root, BAT "status", "Discharging\n");
+	bticks(b, 45, 45, 0, false, false, BATTLOG_MENU, NULL);
+	bput(root, BAT "status", "Full\n");
+	bticks(b, 50, 50, 0, true, true, BATTLOG_MENU, NULL);
+	CHECK(blines(prev, line, sizeof(line)) == 6 && blines(raw, line, sizeof(line)) == 2);
+	battlog_close(b, NULL);
+out:
+	snprintf(cmd, sizeof(cmd), "rm -rf %s", root);
+	i = system(cmd);
+	(void)i;
+}
 #endif
 
 int main(void)
@@ -3984,6 +4080,7 @@ int main(void)
 #endif
 #ifdef CONFIG_SCREEN_BATTERY
 	test_battlog();
+	test_battlog_raw();
 #endif
 #if defined(CONFIG_WIFI) && defined(CONFIG_PLATFORM_OGA)
 	test_wpa();
