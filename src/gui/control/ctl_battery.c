@@ -11,12 +11,16 @@
  * After ctl_nav: an action that changes the screen has moved the stack
  * when this module looks at it.
  *
- * Off the charger, a voltage below the cut-off (CUTOFF_MV, or
- * $BARE_APP_BATTERY_CUTOFF_MV, 0 none) at every reading for CUTOFF_MS of
- * time awake powers the device off (ACT_POWER_OFF: the game quits, the
- * history is saved) before the battery browns it out. Under a game's load
- * the voltage dips by 100-200 mV in spikes: one reading above it starts
- * the count again.
+ * Off the charger the device powers off (ACT_POWER_OFF: the game quits,
+ * the history is saved) before the battery browns it out:
+ * - the driver's level at 0% for ZERO_MS of time awake (the GO Ultra's is
+ *   0 with 3% of the capacity it learnt still in the battery, kernel 0035,
+ *   and it learns from this clean end);
+ * - with $BARE_APP_BATTERY_CUTOFF_MV, the voltage averaged over about
+ *   CUTOFF_MS (a mean in time, the readings' spacing changes) below it.
+ *   None by default: under a game's 2.3 A the GO Ultra's battery reads
+ *   the same 3.3 V at 13% and at the brown-out, in swings of 80 mV
+ *   between two readings (2026-11-21).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,8 +38,9 @@
 #define TAG "battery"
 #define TICK_MS 5000
 #define TICK_SHOWN_MS 1000
-#define CUTOFF_MV 3300
+#define CUTOFF_MV 0
 #define CUTOFF_MS 30000
+#define ZERO_MS 10000
 
 static struct {
 	struct mainloop *ml;
@@ -43,7 +48,10 @@ static struct {
 	struct ml_timer *timer;
 	bool shown, screen_off, clock_set;
 	int cutoff_mv;
-	uint64_t low_since_ms;	/* CLOCK_MONOTONIC: below the cut-off since, 0 not */
+	double mean_mv;		/* the voltage's mean over ~CUTOFF_MS, 0 none */
+	uint64_t mean_ms;	/* CLOCK_MONOTONIC: its last reading */
+	uint64_t mean_for_ms;	/* how long it has been averaging */
+	uint64_t zero_since_ms;	/* the level at 0 since, 0 not */
 	bool off_posted;
 	char game[BATTLOG_KEY];
 	unsigned seq;
@@ -90,26 +98,52 @@ static void publish(void)
 	ctx_unlock(CTX_BATTERY);
 }
 
-static void check_cutoff(const struct battlog_now *n)
+static void power_off(const char *why, int mv, int ma)
 {
-	int mv, ma;
-
-	if (!bt.cutoff_mv || n->online || !battlog_last(bt.log, &mv, &ma) || !mv ||
-	    mv >= bt.cutoff_mv) {
-		bt.low_since_ms = 0;
+	if (bt.off_posted)
 		return;
-	}
-	if (!bt.low_since_ms) {
-		bt.low_since_ms = n->mono_ms;
-		LOGI(TAG, "%d mV at %d mA: below the cut-off %d mV", mv, ma, bt.cutoff_mv);
-		return;
-	}
-	if (n->mono_ms - bt.low_since_ms < CUTOFF_MS || bt.off_posted)
-		return;
-	LOGW(TAG, "%d mV at %d mA, below %d mV for %llu s: powering off", mv, ma, bt.cutoff_mv,
-	     (unsigned long long)(n->mono_ms - bt.low_since_ms) / 1000);
+	LOGW(TAG, "%s (%d mV at %d mA): powering off", why, mv, ma);
 	bt.off_posted = true;
 	gui_action_post(ACT_POWER_OFF, 0);
+}
+
+static void check_cutoff(const struct battlog_now *n)
+{
+	struct gui_ctx *c;
+	int mv, ma, level;
+	uint64_t dt;
+
+	if (n->online || !battlog_last(bt.log, &mv, &ma) || !mv) {
+		bt.mean_mv = 0;
+		bt.zero_since_ms = 0;
+		return;
+	}
+	c = ctx_lock();
+	level = c->power.capacity;
+	ctx_unlock(0);
+
+	if (level != 0) {
+		bt.zero_since_ms = 0;
+	} else if (!bt.zero_since_ms) {
+		bt.zero_since_ms = n->mono_ms;
+		LOGI(TAG, "the battery at 0%% (%d mV at %d mA)", mv, ma);
+	} else if (n->mono_ms - bt.zero_since_ms >= ZERO_MS) {
+		power_off("the battery at 0%", mv, ma);
+	}
+
+	if (!bt.cutoff_mv)
+		return;
+	dt = n->mono_ms - bt.mean_ms;
+	if (!bt.mean_mv || n->mono_ms < bt.mean_ms || dt > CUTOFF_MS) {
+		bt.mean_mv = mv;	/* the first one, or after a sleep */
+		bt.mean_for_ms = 0;
+	} else {
+		bt.mean_mv += (mv - bt.mean_mv) * (double)dt / CUTOFF_MS;
+		bt.mean_for_ms += dt;
+	}
+	bt.mean_ms = n->mono_ms;
+	if (bt.mean_for_ms >= CUTOFF_MS && bt.mean_mv < bt.cutoff_mv)
+		power_off("the voltage below the cut-off", (int)bt.mean_mv, ma);
 }
 
 static void tick(void *unused)
