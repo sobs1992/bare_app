@@ -118,6 +118,7 @@ const struct platform platform_ogu = {
 		NULL },
 	.quit_combo = GP_BIT(GP_F6),
 	.poweroff = "/sbin/poweroff",	/* busybox: init runs rcK, then powers off */
+	.reboot = "/sbin/reboot",	/* the same, then restarts (U-Boot reads the SD at 50 MHz) */
 	/* the SDK's: suspend to idle, or with the setting on hibernate (RAM to
 	 * the eMMC, off; the power key starts it and it resumes; without its
 	 * swap file, or too big for it, suspend to idle) */

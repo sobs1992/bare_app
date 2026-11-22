@@ -51,6 +51,9 @@ bool view_video_available(void)
 #define FRAME_LATE_US 60000
 
 /* Frame times start again: a new source, or one back from the background */
+/* view_video_hold(true) stopped the game in front */
+static bool held_for_sleep;
+
 static void frames_restart(bool new_source)
 {
 	frametimes_reset(&vcore.frame_times);
@@ -227,6 +230,7 @@ static void on_game(int fd, short revents, void *ud)
 	status = game_proc_stop(vcore.video_game);
 	vcore.video_game = NULL;
 	vcore.video_minimized = false;
+	held_for_sleep = false;
 	frames_end_log(vcore.game.def->id, game_title(vcore.game));
 	vcore.game = (struct game_ref){ 0 };
 	game_active();
@@ -307,6 +311,7 @@ static void video_stop(struct hal_layer *l)
 		game_proc_stop(vcore.video_game);
 		vcore.video_game = NULL;
 		vcore.video_minimized = false;
+		held_for_sleep = false;
 		frames_end_log(vcore.game.def->id, game_title(vcore.game));
 		vcore.game = (struct game_ref){ 0 };
 		game_active();
@@ -336,6 +341,31 @@ void view_video_minimize(void)
 	minimized_runs = false;
 	game_active();
 	LOGI(TAG, "%s minimised", vcore.game.def->id);
+#endif
+}
+
+void view_video_hold(bool hold)
+{
+#ifdef HAVE_GAMES
+	if (hold) {
+		if (held_for_sleep || !view_game_in_front())
+			return;
+		game_proc_pause(vcore.video_game);
+		held_for_sleep = true;
+		LOGI(TAG, "%s held while the screen is off", vcore.game.def->id);
+		return;
+	}
+	if (!held_for_sleep)
+		return;
+	held_for_sleep = false;
+	if (vcore.video_game && !vcore.video_minimized) {
+		game_proc_resume(vcore.video_game);
+		frames_restart(false);	/* the time held is no hitch */
+		LOGI(TAG, "%s goes on", vcore.game.def->id);
+	}
+#else
+	(void)hold;
+	(void)held_for_sleep;
 #endif
 }
 

@@ -46,6 +46,15 @@ struct view_backend_ops {
 	 * B lets it go. It may go by itself (another screen). NULL: none. */
 	void (*quick_show)(bool show);
 	bool (*quick_shown)(void);
+	/* The power menu (the power key held, home's power button): sleep,
+	 * restart, turn off. Like the quick menu: over everything, the buttons
+	 * go to it as UI keys while it is shown, B lets it go. NULL: none. */
+	void (*power_show)(bool show);
+	bool (*power_shown)(void);
+	/* The lock screen after waking up, over everything: presses < 0 hides
+	 * it, 0.. shows it with that many presses of one button counted (the
+	 * view core counts them and unlocks). NULL: none, no locking. */
+	void (*lock_show)(int presses);
 	void (*deinit)(void);
 };
 
@@ -78,6 +87,16 @@ void view_input_release(void *ud);
 void view_input_keys(void *ud, bool on);
 
 const char *ui_key_name(enum ui_key key);
+
+/* The power menu's choices (view_input.c): sleep as a short press of the
+ * power key does; the screen dark at once, then the device turns off or
+ * restarts (the platform's poweroff, reboot; without them it quits) */
+void view_power_sleep(void);
+void view_power_off(bool restart);
+/* The power menu opened (home's power button) */
+void view_power_menu(void);
+/* The lock screen is up: the next presses of one button unlock it */
+bool view_locked(void);
 
 /* Volume keys (and what a game uses instead) change the volume this much */
 #define VIEW_VOLUME_STEP 5	/* percent */

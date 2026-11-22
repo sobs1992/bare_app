@@ -139,6 +139,7 @@ struct gui_ctx {
 		char platform[16];
 		char model[64];
 		bool can_hibernate;	/* the platform has a hibernate command */
+		bool can_sleep;		/* ...a suspend command: the power key sleeps */
 		bool can_set_clock;	/* ...a command setting the date and time */
 		struct sys_choice gpu;		/* the GPU's top clock, MHz (platform gpu_freq) */
 		struct sys_choice charge;	/* the level a charge ends at, % (platform charge_limit) */
@@ -150,6 +151,7 @@ struct gui_ctx {
 		bool game_hint;		/* the controls hint when a game starts */
 		bool stream;		/* the screen and the sound over RTSP (the view runs it) */
 		bool hibernate;		/* sleep by hibernating (system.can_hibernate) */
+		bool lock_screen;	/* the lock screen after waking up */
 		int ncontrols;
 		struct game_controls controls[CONTROLS_MAX];
 		int noptions;

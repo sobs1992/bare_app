@@ -46,7 +46,7 @@
 
 enum row_id {
 	R_BRIGHTNESS, R_VOLUME, R_OUTPUT, R_WIFI, R_IP, R_STREAM, R_GAME_HINT, R_MOTION, R_LANG, R_CLOCK,
-	R_HIBERNATE, R_GPU, R_DEVICE, R_PLATFORM, R_BATTERY, R_CHARGE, R_INPUT_TEST, R_BENCH, R_COUNT
+	R_HIBERNATE, R_LOCK, R_GPU, R_DEVICE, R_PLATFORM, R_BATTERY, R_CHARGE, R_INPUT_TEST, R_BENCH, R_COUNT
 };
 
 enum row_kind {
@@ -88,6 +88,7 @@ struct settings {
 	bool game_hint;
 	bool stream;
 	bool hibernate;
+	bool lock_screen;
 	int gpu_next;		/* the GPU top clock A chooses, MHz */
 	int charge_next;	/* the charge limit A chooses, % */
 	lv_timer_t *viewers;	/* the stream's row: its viewers change */
@@ -319,6 +320,9 @@ static void row_change(struct row *r, int dir)
 		break;
 	case R_HIBERNATE:
 		gui_action_post(ACT_SET_HIBERNATE, !s->hibernate);
+		break;
+	case R_LOCK:
+		gui_action_post(ACT_SET_LOCK_SCREEN, !s->lock_screen);
 		break;
 	case R_GPU:
 		gui_action_post(ACT_SET_GPU_FREQ, s->gpu_next);
@@ -581,6 +585,8 @@ static void build_system(struct settings *s)
 	show_clock(s);
 	if (c && c->system.can_hibernate)
 		row_new(s, R_HIBERNATE, ROW_CHOICE, S_HIBERNATE);
+	if (c && c->system.can_sleep)
+		row_new(s, R_LOCK, ROW_CHOICE, S_LOCK_SCREEN);
 	if (c && c->system.gpu.n > 1)
 		row_new(s, R_GPU, ROW_CHOICE, S_GPU_TOP);
 	row_new(s, R_DEVICE, ROW_INFO, S_DEVICE);
@@ -934,6 +940,10 @@ static void update_system(struct settings *s, const struct gui_ctx *c)
 	if (s->rows[R_HIBERNATE].obj) {
 		s->hibernate = c->settings.hibernate;
 		ui_set_text(s->rows[R_HIBERNATE].value, tr(s->hibernate ? S_ON : S_OFF));
+	}
+	if (s->rows[R_LOCK].obj) {
+		s->lock_screen = c->settings.lock_screen;
+		ui_set_text(s->rows[R_LOCK].value, tr(s->lock_screen ? S_ON : S_OFF));
 	}
 	if (s->rows[R_GPU].obj)
 		update_gpu(s, c);

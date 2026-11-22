@@ -36,6 +36,11 @@ lv_obj_t *statusbar_create(lv_obj_t *parent, const char *symbol, const char *tit
 /* widgets/quick.c: the quick menu (view_backend_ops quick_show, quick_shown) */
 void quick_show(bool show);
 bool quick_shown(void);
+/* widgets/power.c: the power menu (view_backend_ops power_show, power_shown) */
+void power_show(bool show);
+bool power_shown(void);
+/* widgets/lock.c: the lock screen (view_backend_ops lock_show) */
+void lock_show(int presses);
 /* widgets/dialog.c: text, Cancel and ok over scr; ok calls on_ok(ud) once it is closed */
 void ui_confirm(lv_obj_t *scr, const char *text, const char *ok, void (*on_ok)(void *ud), void *ud);
 /* widgets/battery.c: the battery as a frame with the percent inside */

@@ -12,6 +12,7 @@
 #define TAG "headless"
 
 static int sub;
+static bool power_menu;	/* "shown": Accept in it turns off */
 
 static void on_ctx(void *self, const struct gui_ctx *c, uint32_t changed)
 {
@@ -56,6 +57,14 @@ static bool headless_key(enum ui_key key, bool pressed, bool repeat)
 {
 	if (pressed)
 		LOGI(TAG, "key %s%s", ui_key_name(key), repeat ? " (repeat)" : "");
+	if (power_menu) {
+		if (key == UI_KEY_ACCEPT && !pressed) {
+			LOGI(TAG, "power menu: turn off");
+			power_menu = false;
+			view_power_off(false);
+		}
+		return true;
+	}
 	/* the only navigation headless offers: Accept opens the input test */
 	if (key == UI_KEY_ACCEPT && pressed && !repeat &&
 	    ctx_screen(view_ctx()) == SCREEN_HOME)
@@ -66,6 +75,26 @@ static bool headless_key(enum ui_key key, bool pressed, bool repeat)
 static void headless_notify(const struct gui_notify *n)
 {
 	LOGI(TAG, "notify %d (%d)", n->kind, n->value);
+}
+
+static void headless_power_show(bool show)
+{
+	if (show != power_menu)
+		LOGI(TAG, "power menu %s", show ? "shown" : "hidden");
+	power_menu = show;
+}
+
+static bool headless_power_shown(void)
+{
+	return power_menu;
+}
+
+static void headless_lock_show(int presses)
+{
+	if (presses < 0)
+		LOGI(TAG, "lock off");
+	else
+		LOGI(TAG, "lock %d", presses);
 }
 
 static void headless_deinit(void)
@@ -79,5 +108,8 @@ const struct view_backend_ops view_backend_headless = {
 	.on_key = headless_key,
 	.on_notify = headless_notify,
 	.process = NULL,
+	.power_show = headless_power_show,
+	.power_shown = headless_power_shown,
+	.lock_show = headless_lock_show,
 	.deinit = headless_deinit,
 };

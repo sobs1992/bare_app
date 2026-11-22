@@ -58,35 +58,38 @@ struct entry {
 	enum video_source video;	/* what the screen shows in the video layer */
 	bool needs_games;		/* takes /games away: a minimised game must close */
 	struct game_ref game;		/* a game: SCREEN_GAME plays it */
+	bool power;			/* not a screen: the power menu (sleep, restart, off) */
 };
 
 static const struct entry entries[] = {
 #ifdef CONFIG_SCREEN_USB_DISK
-	{ LV_SYMBOL_USB, S_USB_DISK, ACT_OPEN_SCREEN, SCREEN_USB_DISK, VIDEO_NONE, true, { 0 } },
+	{ LV_SYMBOL_USB, S_USB_DISK, ACT_OPEN_SCREEN, SCREEN_USB_DISK, VIDEO_NONE, true, { 0 }, false },
 #endif
 #ifdef CONFIG_SCREEN_FILES
-	{ LV_SYMBOL_DIRECTORY, S_FILES, ACT_OPEN_SCREEN, SCREEN_FILES, VIDEO_NONE, false, { 0 } },
+	{ LV_SYMBOL_DIRECTORY, S_FILES, ACT_OPEN_SCREEN, SCREEN_FILES, VIDEO_NONE, false, { 0 }, false },
 #endif
 #ifdef CONFIG_SCREEN_TASKS
-	{ LV_SYMBOL_BARS, S_TASKS, ACT_OPEN_SCREEN, SCREEN_TASKS, VIDEO_NONE, false, { 0 } },
+	{ LV_SYMBOL_BARS, S_TASKS, ACT_OPEN_SCREEN, SCREEN_TASKS, VIDEO_NONE, false, { 0 }, false },
 #endif
 #ifdef CONFIG_SCREEN_BATTERY
 	/* not a battery: a level that is not the battery's would mislead */
-	{ LV_SYMBOL_CHARGE, S_BATT, ACT_OPEN_SCREEN, SCREEN_BATTERY, VIDEO_NONE, false, { 0 } },
+	{ LV_SYMBOL_CHARGE, S_BATT, ACT_OPEN_SCREEN, SCREEN_BATTERY, VIDEO_NONE, false, { 0 }, false },
 #endif
 #ifdef CONFIG_SCREEN_SETTINGS
-	{ LV_SYMBOL_SETTINGS, S_SETTINGS, ACT_OPEN_SCREEN, SCREEN_SETTINGS, VIDEO_NONE, false, { 0 } },
+	{ LV_SYMBOL_SETTINGS, S_SETTINGS, ACT_OPEN_SCREEN, SCREEN_SETTINGS, VIDEO_NONE, false, { 0 }, false },
 #endif
 #ifdef CONFIG_SCREEN_LAYERS
-	{ LV_SYMBOL_IMAGE, S_LAYERS, ACT_OPEN_SCREEN, SCREEN_LAYERS, VIDEO_TEST_PATTERN, false, { 0 } },
+	{ LV_SYMBOL_IMAGE, S_LAYERS, ACT_OPEN_SCREEN, SCREEN_LAYERS, VIDEO_TEST_PATTERN, false, { 0 }, false },
 #endif
+	/* last, as a console's sleep button: the power menu */
+	{ LV_SYMBOL_POWER, S_POWER, ACT_BACK, 0, VIDEO_NONE, false, { 0 }, true },
 };
 
 #define N_ENTRIES (sizeof(entries) / sizeof(entries[0]))
 
 /* The last tile of home: the library */
 static const struct entry library_entry = {
-	LV_SYMBOL_LIST, S_LIBRARY, ACT_OPEN_SCREEN, SCREEN_LIBRARY, VIDEO_NONE, false, { 0 }
+	LV_SYMBOL_LIST, S_LIBRARY, ACT_OPEN_SCREEN, SCREEN_LIBRARY, VIDEO_NONE, false, { 0 }, false
 };
 
 /* Every game's entries, then entries[] */
@@ -158,7 +161,7 @@ static void build_menu(void)
 			if (!game_available(r) && !game_ref_eq(r, running))
 				continue;
 			menu[n_menu++] = (struct entry){ LV_SYMBOL_PLAY, 0, ACT_OPEN_SCREEN, SCREEN_GAME,
-							 VIDEO_GAME, false, r };
+							 VIDEO_GAME, false, r, false };
 		}
 	}
 #else
@@ -177,6 +180,10 @@ static const char *entry_text(const struct entry *en)
 
 static void start(const struct entry *en)
 {
+	if (en->power) {
+		view_power_menu();
+		return;
+	}
 	if (en->game.def)
 		view_game_select(en->game);
 	gui_action_post(en->action, en->arg);
@@ -189,7 +196,7 @@ static void start(const struct entry *en)
 static const struct entry *running_entry(void)
 {
 	static struct entry other = { LV_SYMBOL_PLAY, 0, ACT_OPEN_SCREEN, SCREEN_GAME, VIDEO_GAME,
-				      false, { 0 } };
+				      false, { 0 }, false };
 	struct game_ref g = view_game();
 	size_t i;
 

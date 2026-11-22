@@ -52,9 +52,14 @@ struct view_state {
 	bool quit_game;			/* ...ends the game in front instead */
 	uint32_t quick_held;		/* GP_BIT()s down when the quick menu came: their
 					 * releases go where their presses went */
-	struct ml_timer *power_hold;	/* the power key is down: warns, then turns off */
+	struct ml_timer *power_hold;	/* the power key is down: warns, then the power menu */
 	bool power_down;		/* a press of it that counts is going on */
 	bool power_warned;		/* ...and has gone past POWER_SHORT_MS */
+	bool locked;			/* the lock screen is up (be->lock_show) */
+	enum gp_button lock_button;	/* ...the button pressed last, */
+	int lock_presses;		/* ...how often in a row, */
+	uint64_t lock_last_ms;		/* ...when */
+	uint32_t lock_swallow;		/* GP_BIT()s pressed while locked: their releases stay here */
 	struct ml_timer *deep_sleep;	/* the screen is off: real sleep when it fires */
 	bool screen_off;		/* first stage of sleep: no input but the power key */
 	bool asleep;			/* ACT_SUSPEND posted, NOTIFY_RESUMED not yet */
@@ -111,6 +116,9 @@ void view_game_quit(void);
 void view_game_unminimize(void);
 /* Back from sleep: the time asleep is no hitch of the frames shown */
 void view_video_woken(void);
+/* The game in front stops while the screen is off and locked (true), goes
+ * on (false) if it was this that stopped it */
+void view_video_hold(bool hold);
 /* The stream follows the setting (CTX_SETTINGS changed); stopped at the end */
 void view_stream_follow(void);
 void view_stream_end(void);

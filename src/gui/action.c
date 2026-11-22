@@ -92,6 +92,8 @@ const char *action_name(enum gui_action_type type)
 	case ACT_SET_FPS_LIMIT:  return "set-fps-limit";
 	case ACT_SET_STREAM:     return "set-stream";
 	case ACT_SET_HIBERNATE:  return "set-hibernate";
+	case ACT_REBOOT:         return "reboot";
+	case ACT_SET_LOCK_SCREEN: return "set-lock-screen";
 	case ACT_SET_CLOCK:      return "set-clock";
 	case ACT_SET_GPU_FREQ:   return "set-gpu-freq";
 	case ACT_SET_CHARGE_LIMIT: return "set-charge-limit";

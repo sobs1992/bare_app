@@ -477,4 +477,7 @@ const struct view_backend_ops view_backend_lvgl = {
 	.deinit = backend_deinit,
 	.quick_show = quick_show,
 	.quick_shown = quick_shown,
+	.power_show = power_show,
+	.power_shown = power_shown,
+	.lock_show = lock_show,
 };

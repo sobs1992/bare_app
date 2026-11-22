@@ -1,10 +1,11 @@
 /*
  * The view core's gamepad (view_priv.h): what every event goes through
  * before a screen or the toolkit sees it. The power key (sleep, holding
- * it turns off), the quit combo (a tap: the quick menu; held: quits, over
- * a game ends the game), F5 held for the system monitor, the volume keys;
- * then the quick menu while it is shown, the screen that grabbed the
- * gamepad, or UI keys for the backend.
+ * it: the power menu), the lock screen after waking up (it takes every
+ * button), the quit combo (a tap: the quick menu; held: quits, over a
+ * game ends the game), F5 held for the system monitor, the volume keys;
+ * then the power menu or the quick menu while one is shown, the screen
+ * that grabbed the gamepad, or UI keys for the backend.
  */
 #include "view_priv.h"
 
@@ -17,9 +18,12 @@
 #include "gui/action.h"
 
 #define TAG "view"
-#define HOLD_MS 2000		/* the quit combo and the power key act once held this long */
+#define HOLD_MS 2000		/* the quit combo acts once held this long */
 #define QUIT_TAP_MS 500		/* the quit combo let go sooner: a tap (the quick menu) */
-#define POWER_SHORT_MS 500	/* a longer press of the power key starts turning off */
+#define POWER_SHORT_MS 500	/* the power key let go sooner: sleep; later: a hint, */
+#define POWER_MENU_MS 1500	/* ...and held this long: the power menu */
+#define LOCK_PRESSES 3		/* presses of one button in a row unlock the lock screen */
+#define LOCK_GAP_MS 1500	/* ...each within this of the one before */
 #define SCREEN_OFF_MS 10000	/* asleep with the screen off this long: real sleep */
 #define SYSMON_HOLD_MS 600	/* F5 held this long shows or hides the system monitor */
 
@@ -142,10 +146,23 @@ static void quit_combo_changed(void)
  * input away; a press brings the screen back. Ten seconds later the device
  * really sleeps (the platform's suspend command) until the power key wakes
  * it. That wake press arrives once it is awake again: everything until
- * shortly after NOTIFY_RESUMED is ignored. Holding the key turns the
- * device off: past POWER_SHORT_MS the backend warns, letting go then
- * cancels; at HOLD_MS the screen goes dark, the sign to let go.
+ * shortly after NOTIFY_RESUMED is ignored. The game in front stops with
+ * the screen (view_video_hold()). Holding the key: past POWER_SHORT_MS the
+ * backend hints, letting go then does nothing; at POWER_MENU_MS the power
+ * menu comes (sleep, restart, turn off).
+ *
+ * Waking up (the screen back on) shows the lock screen when the setting
+ * says so: every button goes to it, LOCK_PRESSES presses of one button in
+ * a row take it away, and only then the game goes on.
  */
+static void lock_count(enum gp_button b);
+static bool in_power(void);
+
+static bool lock_wanted(void)
+{
+	return vcore.be->lock_show && vcore.snap.settings.lock_screen;
+}
+
 void view_screen_on(void)
 {
 	if (vcore.deep_sleep)
@@ -153,6 +170,29 @@ void view_screen_on(void)
 	vcore.deep_sleep = NULL;
 	vcore.screen_off = false;
 	gui_action_post(ACT_SCREEN_OFF, 0);
+	if (lock_wanted()) {
+		if (!vcore.locked)
+			LOGI(TAG, "locked");
+		vcore.locked = true;
+		vcore.lock_presses = 0;
+		vcore.lock_button = GP_NONE;
+		vcore.be->lock_show(0);
+	} else {
+		view_video_hold(false);
+	}
+}
+
+bool view_locked(void)
+{
+	return vcore.locked;
+}
+
+static void unlock(void)
+{
+	vcore.locked = false;
+	vcore.be->lock_show(-1);
+	LOGI(TAG, "unlocked");
+	view_video_hold(false);
 }
 
 static void on_deep_sleep(void *ud)
@@ -163,12 +203,62 @@ static void on_deep_sleep(void *ud)
 	gui_action_post(ACT_SUSPEND, 0);
 }
 
+static void menus_away(void)
+{
+	if (vcore.be->quick_show)
+		vcore.be->quick_show(false);
+	if (vcore.be->power_show)
+		vcore.be->power_show(false);
+}
+
 static void screen_off(void)
 {
+	menus_away();
+	view_video_hold(true);
 	vcore.screen_off = true;
 	gui_action_post(ACT_SCREEN_OFF, 1);
 	if (vcore.pf->suspend)
 		vcore.deep_sleep = mainloop_add_timer(vcore.ml, SCREEN_OFF_MS, 0, on_deep_sleep, NULL);
+}
+
+void view_power_sleep(void)
+{
+	if (!vcore.screen_off && !vcore.asleep && !vcore.quit_sent)
+		screen_off();
+}
+
+void view_power_off(bool restart)
+{
+	if (vcore.quit_sent)
+		return;
+	menus_away();
+	vcore.quit_sent = true;
+	/* dark at once: the device turns off by itself */
+	gui_action_post(ACT_SCREEN_OFF, 1);
+	gui_action_post(restart ? ACT_REBOOT : ACT_POWER_OFF, 0);
+}
+
+void view_power_menu(void)
+{
+	static const enum gp_axis axes[] = { GP_AXIS_LX, GP_AXIS_LY, GP_AXIS_RX, GP_AXIS_RY };
+
+	if (!vcore.be->power_show || vcore.locked || vcore.screen_off || vcore.quit_sent || in_power())
+		return;
+	if (vcore.be->quick_show)
+		vcore.be->quick_show(false);
+	/* what is held lets go where it was pressed (a game), the sticks too */
+	vcore.quick_held = input_buttons() & ~GP_BIT(GP_POWER);
+	for (size_t i = 0; vcore.grab && i < sizeof(axes) / sizeof(axes[0]); i++) {
+		struct gp_event centre = { .type = GP_EV_AXIS, .code = axes[i] };
+
+		vcore.grab(&centre, vcore.grab_ud);
+	}
+	vcore.be->power_show(true);
+}
+
+static bool in_power(void)
+{
+	return vcore.be->power_shown && vcore.be->power_shown();
 }
 
 static void on_power_hold(void *ud)
@@ -176,18 +266,20 @@ static void on_power_hold(void *ud)
 	(void)ud;
 	if (!vcore.power_warned) {
 		vcore.power_warned = true;
-		vcore.power_hold = mainloop_add_timer(vcore.ml, HOLD_MS - POWER_SHORT_MS, 0, on_power_hold, NULL);
-		view_notify_backend(NOTIFY_POWER_HOLD, HOLD_MS - POWER_SHORT_MS);
+		vcore.power_hold = mainloop_add_timer(vcore.ml, POWER_MENU_MS - POWER_SHORT_MS, 0,
+						      on_power_hold, NULL);
+		view_notify_backend(NOTIFY_POWER_HOLD, POWER_MENU_MS - POWER_SHORT_MS);
 		return;
 	}
 	vcore.power_hold = NULL;
-	vcore.power_down = false;
-	vcore.quit_sent = true;
-	/* dark at once: the key can be let go, the device turns off by
-	 * itself (held on, the PMIC's own long press may cut the power
-	 * before the file systems are put away) */
-	gui_action_post(ACT_SCREEN_OFF, 1);
-	gui_action_post(ACT_POWER_OFF, 0);
+	vcore.power_down = false;	/* its release does nothing more */
+	view_notify_backend(NOTIFY_POWER_HOLD, 0);
+	if (vcore.be->power_show) {
+		view_power_menu();
+	} else {
+		/* a backend without the menu: held, it turns off as it did */
+		view_power_off(false);
+	}
 }
 
 static void power_key(const struct gp_event *ev)
@@ -200,6 +292,9 @@ static void power_key(const struct gp_event *ev)
 		if (vcore.screen_off) {
 			view_screen_on();	/* this press is done: its release does nothing */
 		} else if (!vcore.power_down) {
+			/* the menu open: it goes, and this is a press as any */
+			if (in_power())
+				vcore.be->power_show(false);
 			vcore.power_down = true;
 			vcore.power_warned = false;
 			vcore.power_hold = mainloop_add_timer(vcore.ml, POWER_SHORT_MS, 0, on_power_hold, NULL);
@@ -212,12 +307,58 @@ static void power_key(const struct gp_event *ev)
 	mainloop_timer_cancel(vcore.ml, vcore.power_hold);
 	vcore.power_hold = NULL;
 	if (vcore.power_warned)
-		view_notify_backend(NOTIFY_POWER_HOLD, 0);	/* let go: not turning off */
+		view_notify_backend(NOTIFY_POWER_HOLD, 0);	/* let go: nothing */
 	else
 		screen_off();
 }
 
+/* The lock screen takes every button: presses count (lock_count()), the
+ * releases of what was pressed meanwhile stay here even once unlocked.
+ * The volume keys still set the volume. True: it took the event. */
+static bool lock_input(const struct gp_event *ev)
+{
+	if (ev->type == GP_EV_BUTTON && !ev->pressed && (vcore.lock_swallow & GP_BIT(ev->code))) {
+		vcore.lock_swallow &= ~GP_BIT(ev->code);
+		return true;
+	}
+	if (!vcore.locked)
+		return false;
+	if (ev->type == GP_EV_BUTTON) {
+		if (ev->code == GP_VOL_UP || ev->code == GP_VOL_DOWN) {
+			if (ev->pressed)
+				gui_action_post(ACT_VOLUME_STEP, ev->code == GP_VOL_UP ? VIEW_VOLUME_STEP
+										 : -VIEW_VOLUME_STEP);
+			return true;
+		}
+		if (ev->pressed && !ev->repeat) {
+			vcore.lock_swallow |= GP_BIT(ev->code);
+			lock_count(ev->code);
+		}
+		return true;
+	}
+	if (ev->type == GP_EV_KEY && ev->pressed && !ev->repeat)
+		lock_count(GP_NONE);	/* a keyboard's key: a press too, of "a key" */
+	return true;	/* the sticks, a mouse, the motion sensor: nothing */
+}
+
+static void lock_count(enum gp_button b)
+{
+	uint64_t now = now_ms();
+
+	if (b == vcore.lock_button && vcore.lock_presses > 0 && now - vcore.lock_last_ms <= LOCK_GAP_MS)
+		vcore.lock_presses++;
+	else
+		vcore.lock_presses = 1;
+	vcore.lock_button = b;
+	vcore.lock_last_ms = now;
+	if (vcore.lock_presses >= LOCK_PRESSES)
+		unlock();
+	else
+		vcore.be->lock_show(vcore.lock_presses);
+}
+
 static void deliver(const struct gp_event *ev);
+static bool power_input(const struct gp_event *ev);
 
 #ifdef CONFIG_SYSMON
 static void on_f5_hold(void *ud)
@@ -282,9 +423,14 @@ void view_on_gamepad(const struct gp_event *ev, void *ud)
 	if (ev->type == GP_EV_KEY || ev->type == GP_EV_MOUSE_BUTTON || ev->type == GP_EV_MOUSE_MOVE) {
 		/* a keyboard and a mouse as they are: only a game in front gets
 		 * them (core/input asked view_hid_game_in_front()); presses not while
-		 * the screen is off, releases always */
+		 * the screen is off, locked or under the power menu, releases always */
 		if ((vcore.screen_off || vcore.asleep) && (ev->type == GP_EV_MOUSE_MOVE || ev->pressed))
 			return;
+		if ((vcore.locked || in_power()) && (ev->type == GP_EV_MOUSE_MOVE || ev->pressed)) {
+			if (vcore.locked && ev->type == GP_EV_KEY)
+				lock_input(ev);
+			return;
+		}
 		/* ...or the screen typing into a text (view_input_keys()) */
 		if (ev->type == GP_EV_KEY && vcore.grab && vcore.grab_keys && !view_game_in_front()) {
 			vcore.grab(ev, vcore.grab_ud);
@@ -296,7 +442,8 @@ void view_on_gamepad(const struct gp_event *ev, void *ud)
 	if (ev->type == GP_EV_MOTION) {
 		/* to the screen that grabbed the gamepad: a game turns its view by
 		 * it (screens/game.c), the motion screen shows it */
-		if (!vcore.screen_off && !vcore.asleep && vcore.grab && !in_quick())
+		if (!vcore.screen_off && !vcore.asleep && !vcore.locked && vcore.grab && !in_quick() &&
+		    !in_power())
 			vcore.grab(ev, vcore.grab_ud);
 		return;
 	}
@@ -312,6 +459,8 @@ void view_on_gamepad(const struct gp_event *ev, void *ud)
 	/* Nobody sees what presses would do. Releases still go: a button held
 	 * when the screen went off must not stay pressed in a game. */
 	if ((vcore.screen_off || vcore.asleep) && (ev->type == GP_EV_BUTTON ? ev->pressed : ev->value != 0))
+		return;
+	if (lock_input(ev) || power_input(ev))
 		return;
 	if (ev->type == GP_EV_BUTTON && !(vcore.grab && vcore.grab_all)) {
 		if (combo && (GP_BIT(ev->code) & combo)) {
@@ -336,6 +485,40 @@ void view_on_gamepad(const struct gp_event *ev, void *ud)
 								 : -VIEW_VOLUME_STEP);
 	}
 	deliver(ev);
+}
+
+/* ---- the power menu ---------------------------------------------------- */
+
+/* While it is shown: its keys, as the quick menu's (B on release, the
+ * volume keys still the volume). What was held when it came lets go where
+ * it was pressed. False: not the menu's. */
+static bool power_input(const struct gp_event *ev)
+{
+	int key;
+
+	if (ev->type == GP_EV_BUTTON && !ev->pressed && (vcore.quick_held & GP_BIT(ev->code))) {
+		vcore.quick_held &= ~GP_BIT(ev->code);
+		return false;
+	}
+	if (!in_power())
+		return false;
+	if (ev->type != GP_EV_BUTTON)
+		return true;	/* the sticks, the motion sensor: nothing to the game */
+	if (ev->code == GP_VOL_UP || ev->code == GP_VOL_DOWN) {
+		if (ev->pressed)
+			gui_action_post(ACT_VOLUME_STEP, ev->code == GP_VOL_UP ? VIEW_VOLUME_STEP
+									 : -VIEW_VOLUME_STEP);
+		return true;
+	}
+	if (ev->code == GP_B) {
+		if (!ev->pressed)
+			vcore.be->power_show(false);
+		return true;
+	}
+	key = button_to_key(ev->code);
+	if (key >= 0)
+		vcore.be->on_key(key, ev->pressed, ev->repeat);
+	return true;
 }
 
 /* ---- the quick menu ---------------------------------------------------- */

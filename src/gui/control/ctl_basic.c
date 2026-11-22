@@ -15,12 +15,13 @@
 /* ---- app: quitting, powering off -------------------------------------- */
 
 static struct mainloop *app_loop;
-static const char *app_poweroff_avail, *app_poweroff;
+static const char *app_poweroff_avail, *app_reboot_avail, *app_poweroff;
 
 static int app_init(const struct control_env *env)
 {
 	app_loop = env->ml;
 	app_poweroff_avail = env->pf->poweroff;
+	app_reboot_avail = env->pf->reboot;
 	return 0;
 }
 
@@ -30,13 +31,18 @@ static void app_action(const struct gui_action *a)
 		LOGI("app", "power off requested");
 		app_poweroff = app_poweroff_avail;
 		mainloop_quit(app_loop);
-	} else if (a->type == ACT_QUIT || a->type == ACT_POWER_OFF) {
+	} else if (a->type == ACT_REBOOT && app_reboot_avail) {
+		LOGI("app", "restart requested");
+		app_poweroff = app_reboot_avail;
+		mainloop_quit(app_loop);
+	} else if (a->type == ACT_QUIT || a->type == ACT_POWER_OFF || a->type == ACT_REBOOT) {
 		LOGI("app", "quit requested");
 		mainloop_quit(app_loop);
 	}
 }
 
-/* main() runs it after the screen has gone back to the console */
+/* main() runs it after the screen has gone back to the console: the
+ * platform's poweroff or reboot, NULL to just quit */
 const char *control_poweroff_cmd(void)
 {
 	return app_poweroff;
@@ -264,6 +270,7 @@ static int system_init(const struct control_env *env)
 	/* "" when unknown: wording is the view's business */
 	snprintf(c->system.model, sizeof(c->system.model), "%s", platform_model());
 	c->system.can_hibernate = env->pf->hibernate != NULL;
+	c->system.can_sleep = env->pf->suspend != NULL;
 	c->system.can_set_clock = env->pf->clock != NULL;
 	for (i = 0; i < SYS_COUNT; i++)
 		*choice_of(c, i) = ch[i];

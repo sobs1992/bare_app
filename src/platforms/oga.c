@@ -116,6 +116,7 @@ const struct platform platform_oga = {
 #endif
 	.quit_combo = GP_BIT(GP_F6),
 	.poweroff = "/sbin/poweroff",	/* busybox: init runs rcK, then powers off */
+	.reboot = "/sbin/reboot",	/* the same, then restarts (kernel 0002: the RK817 resets) */
 	.suspend = "/usr/sbin/pm-suspend",	/* the SDK's: suspend to RAM, the power key wakes */
 	.clock = "/usr/sbin/rtc-clock",	/* the SDK's: the RK817's RTC (Settings > System) */
 	/* 100 or 90%: kept full on the charger a battery swells */

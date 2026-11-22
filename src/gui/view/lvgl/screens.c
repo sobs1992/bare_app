@@ -77,7 +77,8 @@ static void show(enum screen_id id, bool keep_focus)
 	lv_group_t *old_group = sm.group;
 	int focus = keep_focus ? focused_index(old_group) : 0;
 
-	quick_show(false);	/* it gives the keys back to the old screen first */
+	quick_show(false);	/* they give the keys back to the old screen first */
+	power_show(false);
 	sm.group = lv_group_create();
 	lv_group_set_wrap(sm.group, true);
 	lv_group_set_default(sm.group);	/* focusable widgets join it on creation */
@@ -133,6 +134,8 @@ int screens_init(void)
 void screens_deinit(void)
 {
 	quick_show(false);
+	power_show(false);
+	lock_show(-1);
 	view_unsubscribe(sm.sub);
 	if (sm.screen) {
 		lv_screen_load(lv_obj_create(NULL));	/* never delete the active screen */

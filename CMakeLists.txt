@@ -179,12 +179,15 @@ if(CONFIG_VIEW_LVGL)
 		src/gui/view/lvgl/widgets/console.c
 		src/gui/view/lvgl/widgets/dialog.c
 		src/gui/view/lvgl/widgets/quick.c
+		src/gui/view/lvgl/widgets/power.c
+		src/gui/view/lvgl/widgets/lock.c
 		src/gui/view/lvgl/screens/home.c
 	)
 	if(CONFIG_UI_FONT_CYRILLIC)
 		list(APPEND LVGL_SOURCES src/gui/view/lvgl/fonts/ui_font_14.c
 					 src/gui/view/lvgl/fonts/ui_font_20.c
-					 src/gui/view/lvgl/fonts/ui_font_28.c)
+					 src/gui/view/lvgl/fonts/ui_font_28.c
+					 src/gui/view/lvgl/fonts/ui_font_clock.c)
 	endif()
 	if(CONFIG_SCREEN_SETTINGS)
 		list(APPEND LVGL_SOURCES src/gui/view/lvgl/screens/settings.c)

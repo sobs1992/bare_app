@@ -13,6 +13,8 @@ struct hal_display;
 #ifdef CONFIG_UI_FONT_CYRILLIC
 /* Noto Sans with Cyrillic (fonts/, tools/gen_font.py); icons fall back to Montserrat */
 extern const lv_font_t ui_font_14, ui_font_20, ui_font_28;
+/* the lock screen's clock: digits and ':' only, 112 px */
+extern const lv_font_t ui_font_clock;
 #endif
 /* The two text sizes, by the screen's size (widgets/console.c) */
 enum ui_text {

@@ -8,6 +8,9 @@ come from the fallback font (a built-in Montserrat of the same size).
 
   tools/gen_font.py --size 20 --name ui_font_20 --fallback lv_font_montserrat_20 \
       -o src/gui/view/lvgl/fonts/ui_font_20.c [--font /path/to/font.ttf]
+
+--chars "0123456789:" takes only those characters (a clock's big digits:
+ui_font_clock, the lock screen's).
 """
 import argparse
 import os
@@ -63,8 +66,12 @@ def main():
     ap.add_argument("--name", required=True, help="C name of the lv_font_t")
     ap.add_argument("--fallback", help="lv_font_t used for missing glyphs (icons)")
     ap.add_argument("--bpp", type=int, default=4, choices=(1, 2, 4, 8))
+    ap.add_argument("--chars", help="only these characters (default: the whole set)")
     ap.add_argument("-o", "--output", required=True)
     a = ap.parse_args()
+    global CHARS
+    if a.chars:
+        CHARS = sorted(set(ord(c) for c in a.chars))
 
     font = ImageFont.truetype(a.font, a.size)
     ascent, descent = font.getmetrics()

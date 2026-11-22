@@ -75,6 +75,14 @@ static void set_hibernate(bool on)
 	ctx_unlock(CTX_SETTINGS);
 }
 
+static void set_lock_screen(bool on)
+{
+	struct gui_ctx *c = ctx_lock();
+
+	c->settings.lock_screen = on;
+	ctx_unlock(CTX_SETTINGS);
+}
+
 /* ---- a game's own controls: "controls.<game_key()>" in the config ------ */
 
 #define CONTROLS_KEY "controls."
@@ -289,6 +297,7 @@ static int settings_init(const struct control_env *env)
 	set_game_hint(config_get_int("game_hint", 0));
 	set_stream(config_get_int("stream", 0));
 	set_hibernate(config_get_int("hibernate", 1));
+	set_lock_screen(config_get_int("lock_screen", 1));
 	config_each(CONTROLS_KEY, load_controls, ctx_lock());
 	ctx_unlock(CTX_SETTINGS);
 	config_each(OPTIONS_KEY, load_options, ctx_lock());
@@ -313,6 +322,11 @@ static void settings_action(const struct gui_action *a)
 	if (a->type == ACT_SET_HIBERNATE) {
 		set_hibernate(a->arg);
 		config_set_int("hibernate", !!a->arg);
+		return;
+	}
+	if (a->type == ACT_SET_LOCK_SCREEN) {
+		set_lock_screen(a->arg);
+		config_set_int("lock_screen", !!a->arg);
 		return;
 	}
 	if (a->type == ACT_SET_CONTROL || a->type == ACT_SET_INVERT || a->type == ACT_SET_GYRO ||
