@@ -2358,9 +2358,25 @@ static void magnifier_tick(float dt)
 	scroll_update(true);
 }
 
+/*
+ * A ctl move of a relative mouse (ctl_cursor()): its steps go one a tick
+ * (ctl_move_tick()), the main loop running on between them. Slept through
+ * in one go, no frame went out for a second or two and a game waiting for
+ * one took all the steps in one frame: Call of Duty 2's menu pointer, all
+ * of the push past the corner and the move back added up, stayed in the
+ * corner. The ctl lines after it wait for its end.
+ */
+static struct ctl_move {
+	bool on;
+	int phase;		/* 0 past the top left corner, 1 to the point */
+	int32_t dx, dy;		/* left of this phase */
+	int32_t x, y;		/* the point */
+	uint64_t next_ns;	/* the next step */
+} ctl_move;
+
 static bool moving(void)
 {
-	if (numpad.release || turn.key || scroll_waiting)
+	if (numpad.release || turn.key || scroll_waiting || ctl_move.on)
 		return true;
 	if (cfg.rstick == STICK_SCROLL && magnify && (curve(axis[GP_AXIS_RX]) || curve(axis[GP_AXIS_RY])))
 		return true;
@@ -2754,29 +2770,15 @@ static void ctl_cursor(long x, long y)
 		 * game keeps it in the screen), then moved to the point: there
 		 * where the game takes a move's pixels as its own (Fallout 2,
 		 * Prince of Persia's menus). In steps of CTL_STEP, a few
-		 * milliseconds apart: some games cut a bigger move of one poll
-		 * short (Shade's menu).
+		 * milliseconds apart (ctl_move_tick()): some games cut a bigger
+		 * move of one poll short (Shade's menu).
 		 */
-		struct client *c = input_client();
-		struct wb_msg m = { .type = WB_INPUT_MOUSE };
-		int32_t dx, dy, step;
-
-		if (!c)
-			return;
-		m.mouse.flags = WB_MOUSE_MOVE | WB_MOUSE_RELATIVE;
-		for (step = 0; step < 2; step++) {
-			dx = step ? (int32_t)cur_x : -2 * (int32_t)mode.width;
-			dy = step ? (int32_t)cur_y : -2 * (int32_t)rows;
-			while (dx || dy) {
-				m.mouse.x = dx > CTL_STEP ? CTL_STEP : dx < -CTL_STEP ? -CTL_STEP : dx;
-				m.mouse.y = dy > CTL_STEP ? CTL_STEP : dy < -CTL_STEP ? -CTL_STEP : dy;
-				dx -= m.mouse.x;
-				dy -= m.mouse.y;
-				client_send(c, &m);
-				usleep(CTL_STEP_US);
-			}
-		}
-		dirty = true;
+		ctl_move = (struct ctl_move){
+			.on = true,
+			.dx = -2 * (int32_t)mode.width, .dy = -2 * (int32_t)rows,
+			.x = (int32_t)cur_x, .y = (int32_t)cur_y,
+			.next_ns = mono_ns(),
+		};
 		return;
 	}
 	pointer_at(&px, &py);
@@ -2820,23 +2822,62 @@ static void ctl_line(char *line)
 	}
 }
 
+/* The lines read, until one starts a move that takes a while */
+static void ctl_lines(void)
+{
+	char *nl;
+
+	while (!ctl_move.on && (nl = strchr(ctl_buf, '\n'))) {
+		*nl = '\0';
+		ctl_line(ctl_buf);
+		ctl_len -= (size_t)(nl + 1 - ctl_buf);
+		memmove(ctl_buf, nl + 1, ctl_len + 1);
+	}
+}
+
+/* Not while a move goes on: the FIFO keeps the lines after it */
 static void ctl_read(void)
 {
 	ssize_t n;
-	char *nl;
 
-	while ((n = read(ctl_fd, ctl_buf + ctl_len, sizeof(ctl_buf) - 1 - ctl_len)) > 0) {
+	while (!ctl_move.on &&
+	       (n = read(ctl_fd, ctl_buf + ctl_len, sizeof(ctl_buf) - 1 - ctl_len)) > 0) {
 		ctl_len += (size_t)n;
 		ctl_buf[ctl_len] = '\0';
-		while ((nl = strchr(ctl_buf, '\n'))) {
-			*nl = '\0';
-			ctl_line(ctl_buf);
-			ctl_len -= (size_t)(nl + 1 - ctl_buf);
-			memmove(ctl_buf, nl + 1, ctl_len + 1);
-		}
-		if (ctl_len == sizeof(ctl_buf) - 1)
+		ctl_lines();
+		if (!ctl_move.on && ctl_len == sizeof(ctl_buf) - 1) {
 			ctl_len = 0;	/* a line too long: dropped */
+			ctl_buf[0] = '\0';
+		}
 	}
+}
+
+/* The next step of a ctl move when it is due; at its end the lines after it */
+static void ctl_move_tick(void)
+{
+	struct client *c = input_client();
+	struct wb_msg m = { .type = WB_INPUT_MOUSE };
+	uint64_t now = mono_ns();
+
+	if (!ctl_move.on || now < ctl_move.next_ns)
+		return;
+	while (c && !ctl_move.dx && !ctl_move.dy && !ctl_move.phase++) {
+		ctl_move.dx = ctl_move.x;
+		ctl_move.dy = ctl_move.y;
+	}
+	if (!c || (!ctl_move.dx && !ctl_move.dy)) {
+		ctl_move.on = false;
+		dirty = true;
+		ctl_lines();
+		return;
+	}
+	m.mouse.flags = WB_MOUSE_MOVE | WB_MOUSE_RELATIVE;
+	m.mouse.x = ctl_move.dx > CTL_STEP ? CTL_STEP : ctl_move.dx < -CTL_STEP ? -CTL_STEP : ctl_move.dx;
+	m.mouse.y = ctl_move.dy > CTL_STEP ? CTL_STEP : ctl_move.dy < -CTL_STEP ? -CTL_STEP : ctl_move.dy;
+	ctl_move.dx -= m.mouse.x;
+	ctl_move.dy -= m.mouse.y;
+	client_send(c, &m);
+	ctl_move.next_ns = now + CTL_STEP_US * 1000ULL;
 }
 
 /*
@@ -3048,7 +3089,7 @@ int main(int argc, char **argv)
 		pfd[n++] = (struct pollfd){ .fd = sig_fd, .events = POLLIN };
 		pfd[n++] = (struct pollfd){ .fd = tick_fd, .events = POLLIN };
 		ctl_idx = -1;
-		if (ctl_fd >= 0) {
+		if (ctl_fd >= 0 && !ctl_move.on) {
 			ctl_idx = (int)n;
 			pfd[n++] = (struct pollfd){ .fd = ctl_fd, .events = POLLIN };
 		}
@@ -3114,6 +3155,7 @@ int main(int argc, char **argv)
 
 			if (read(tick_fd, &ticks, sizeof(ticks)) > 0) {
 				move_tick();
+				ctl_move_tick();
 				/* the moves come oftener than frames may go */
 				if (dirty && mono_ns() >= next_publish && publish() < 0) {
 					msg("bare_app is gone");
