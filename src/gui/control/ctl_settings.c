@@ -118,20 +118,31 @@ static void load_controls(const char *key, const char *value, void *ud)
 	gc->map = m;
 }
 
-/* A change to the controls of a game, kept in the config: one button (from
- * >= 0), one axis inverted or not (axis >= 0), the motion sensor (gyro >=
- * GP_GYRO_GAME, sens > 0), or all back to the default */
-static void change_controls(const char *game, int from, int to, int axis, bool invert, int gyro,
-			    int sens)
+/* A change to the controls of a game, kept in the config: one of its parts,
+ * or (none set) all back to the default */
+struct control_change {
+	int from, to;		/* a button (from >= 0) and what it is for the game */
+	int axis;		/* an axis (>= 0) inverted or not */
+	bool invert;
+	int gyro;		/* the motion sensor (>= GP_GYRO_GAME), sens > 0 its sensitivity */
+	int gyro_sens;
+	int stick;		/* a stick (>= 0) and its sensitivity, percent */
+	int stick_sens;
+};
+#define CONTROL_CHANGE_NONE { .from = -1, .axis = -1, .gyro = -2, .stick = -1 }
+
+static void change_controls(const char *game, const struct control_change *ch)
 {
 	struct gui_ctx *c;
 	struct game_controls *gc;
 	char key[sizeof(CONTROLS_KEY) + GAME_KEY_LEN], text[256];
-	bool keep, gyro_change = gyro >= GP_GYRO_GAME || sens > 0;
-	bool one = from >= 0 || axis >= 0 || gyro_change;
+	bool keep, gyro_change = ch->gyro >= GP_GYRO_GAME || ch->gyro_sens > 0;
+	bool one = ch->from >= 0 || ch->axis >= 0 || gyro_change || ch->stick >= 0;
 
-	if (!game_key_ok(game) || from >= GP_COUNT || to < GP_NONE || to >= GP_COUNT ||
-	    axis >= GP_AXIS_COUNT || gyro > 1 || sens > GP_GYRO_SENS_MAX)
+	if (!game_key_ok(game) || ch->from >= GP_COUNT || ch->to < GP_NONE || ch->to >= GP_COUNT ||
+	    ch->axis >= GP_AXIS_COUNT || ch->gyro > 1 || ch->gyro_sens > GP_GYRO_SENS_MAX ||
+	    ch->stick >= INPUT_STICKS ||
+	    (ch->stick >= 0 && (ch->stick_sens < GP_STICK_SENS_MIN || ch->stick_sens > GP_STICK_SENS_MAX)))
 		return;
 	c = ctx_lock();
 	gc = controls_of(c, game, one);
@@ -142,16 +153,19 @@ static void change_controls(const char *game, int from, int to, int axis, bool i
 		return;
 	}
 	if (gyro_change) {
-		if (gyro >= GP_GYRO_GAME)
-			gc->map.gyro = (int8_t)gyro;
-		if (sens > 0)
-			gc->map.gyro_sens = (uint8_t)(sens < GP_GYRO_SENS_MIN ? GP_GYRO_SENS_MIN : sens);
-	} else if (from >= 0)
-		gc->map.to[from] = (int8_t)to;
-	else if (axis >= 0 && invert)
-		gc->map.invert |= (uint8_t)GP_BIT(axis);
-	else if (axis >= 0)
-		gc->map.invert &= (uint8_t)~GP_BIT(axis);
+		if (ch->gyro >= GP_GYRO_GAME)
+			gc->map.gyro = (int8_t)ch->gyro;
+		if (ch->gyro_sens > 0)
+			gc->map.gyro_sens = (uint8_t)(ch->gyro_sens < GP_GYRO_SENS_MIN ? GP_GYRO_SENS_MIN
+										: ch->gyro_sens);
+	} else if (ch->stick >= 0)
+		gc->map.stick_sens[ch->stick] = (uint8_t)ch->stick_sens;
+	else if (ch->from >= 0)
+		gc->map.to[ch->from] = (int8_t)ch->to;
+	else if (ch->axis >= 0 && ch->invert)
+		gc->map.invert |= (uint8_t)GP_BIT(ch->axis);
+	else if (ch->axis >= 0)
+		gc->map.invert &= (uint8_t)~GP_BIT(ch->axis);
 	else
 		gp_remap_reset(&gc->map);
 	keep = !gp_remap_is_default(&gc->map);
@@ -301,24 +315,28 @@ static void settings_action(const struct gui_action *a)
 		config_set_int("hibernate", !!a->arg);
 		return;
 	}
-	if (a->type == ACT_SET_CONTROL) {
-		change_controls(a->str, ACT_CONTROL_FROM(a->arg), ACT_CONTROL_TO(a->arg), -1, false, -2, 0);
-		return;
-	}
-	if (a->type == ACT_SET_INVERT) {
-		change_controls(a->str, -1, 0, ACT_INVERT_AXIS(a->arg), ACT_INVERT_ON(a->arg), -2, 0);
-		return;
-	}
-	if (a->type == ACT_SET_GYRO) {
-		change_controls(a->str, -1, 0, -1, false, ACT_GYRO_ON(a->arg), ACT_GYRO_SENS(a->arg));
+	if (a->type == ACT_SET_CONTROL || a->type == ACT_SET_INVERT || a->type == ACT_SET_GYRO ||
+	    a->type == ACT_SET_STICK_SENS || a->type == ACT_RESET_CONTROLS) {
+		struct control_change ch = CONTROL_CHANGE_NONE;
+
+		if (a->type == ACT_SET_CONTROL) {
+			ch.from = ACT_CONTROL_FROM(a->arg);
+			ch.to = ACT_CONTROL_TO(a->arg);
+		} else if (a->type == ACT_SET_INVERT) {
+			ch.axis = ACT_INVERT_AXIS(a->arg);
+			ch.invert = ACT_INVERT_ON(a->arg);
+		} else if (a->type == ACT_SET_GYRO) {
+			ch.gyro = ACT_GYRO_ON(a->arg);
+			ch.gyro_sens = ACT_GYRO_SENS(a->arg);
+		} else if (a->type == ACT_SET_STICK_SENS) {
+			ch.stick = ACT_STICK_SENS_STICK(a->arg);
+			ch.stick_sens = ACT_STICK_SENS_PERCENT(a->arg);
+		}
+		change_controls(a->str, &ch);
 		return;
 	}
 	if (a->type == ACT_SET_FPS_LIMIT) {
 		change_fps_limit(a->str, a->arg);
-		return;
-	}
-	if (a->type == ACT_RESET_CONTROLS) {
-		change_controls(a->str, -1, 0, -1, false, -2, 0);
 		return;
 	}
 	if (!a->str[0] || strchr(a->str, ','))

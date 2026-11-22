@@ -5,8 +5,9 @@
 /*
  * Scripted input from stdin (only when stdin is not a terminal): words
  * separated by spaces or newlines. A button name (see gp_button_name())
- * is a press and release, "NAME:MS" holds it MS ms, "wait:MS" pauses. One
- * word per 'interval_ms'.
+ * is a press and release, "NAME:MS" holds it MS ms, "wait:MS" pauses,
+ * "lx=0.6" (lx, ly, rx, ry; -1..1) puts a stick's axis there until the
+ * next one. One word per 'interval_ms'.
  *
  *   echo "down a wait:500 b f6:2500" | bare_app --platform pc
  *

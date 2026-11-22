@@ -23,7 +23,11 @@
  * turn each button into the one the game gets, after the buttons bare_app
  * keeps (the minimise button, the triggers for the volume). Directions of
  * the left stick are not buttons to map, but they follow its axes when the
- * controls invert them, as the axes the game gets do.
+ * controls invert them, as the axes the game gets do. Each stick's
+ * position goes to the game as the controls turn it (gp_remap_stick():
+ * inverted, times the stick's sensitivity for the game), both axes of it
+ * at each move of one; the directions the left stick makes stay the
+ * device's.
  *
  * The game's own options (ctx settings.options, its options screen, else
  * the game's defaults): its frame limit is set when the game starts or
@@ -69,6 +73,8 @@ struct game_screen {
 	int fps_default;	/* game_fps_limit() */
 	float gyro_counts;
 	float gyro_rest[2];	/* parts of a count not sent yet */
+	float axes[GP_AXIS_COUNT];	/* the sticks as the device gives them */
+	float sent[GP_AXIS_COUNT];	/* the axes as the game got them */
 };
 
 static bool game_shown;		/* a game screen is up: the battery is said here */
@@ -280,10 +286,23 @@ static void on_input(const struct gp_event *ev, void *ud)
 			view_video_input(&mapped);
 		return;
 	}
-	if (m && ev->type == GP_EV_AXIS) {
-		mapped = *ev;
-		mapped.value = gp_remap_axis(m, ev->code, ev->value);
-		view_video_input(&mapped);
+	if (ev->type == GP_EV_AXIS && ev->code >= 0 && ev->code < GP_AXIS_COUNT) {
+		int s = ev->code / 2, a;
+		float v[2];
+
+		g->axes[ev->code] = ev->value;
+		gp_remap_stick(m, s, g->axes[2 * s], g->axes[2 * s + 1], &v[0], &v[1]);
+		for (a = 2 * s; a < 2 * s + 2; a++) {
+			/* the one that moved always: what the game had before
+			 * may not be what it has now (paused, started again) */
+			if (a != ev->code && v[a - 2 * s] == g->sent[a])
+				continue;
+			mapped = *ev;
+			mapped.code = (enum gp_axis)a;
+			mapped.value = v[a - 2 * s];
+			g->sent[a] = mapped.value;
+			view_video_input(&mapped);
+		}
 		return;
 	}
 	view_video_input(ev);

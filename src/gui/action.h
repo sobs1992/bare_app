@@ -34,6 +34,7 @@ enum gui_action_type {
 	ACT_RESET_CONTROLS,	/* str = game_key(): its controls back to the default */
 	ACT_SET_INVERT,		/* str = game_key(), arg = ACT_INVERT_ARG(axis, inverted) */
 	ACT_SET_GYRO,		/* str = game_key(), arg = ACT_GYRO_ARG(on, sensitivity) */
+	ACT_SET_STICK_SENS,	/* str = game_key(), arg = ACT_STICK_SENS_ARG(stick, percent) */
 	ACT_SET_FPS_LIMIT,	/* str = game_key(), arg = its frames a second at most, 0 none,
 				 * GAME_OPTION_DEFAULT the game's own */
 	ACT_SET_STREAM,		/* arg = 1 stream the screen and the sound, 0 not */
@@ -59,6 +60,11 @@ enum gui_action_type {
 #define ACT_GYRO_ARG(on, sens) (((on) + 2) | (sens) << 8)
 #define ACT_GYRO_ON(arg) (((arg) & 0xff) - 2)
 #define ACT_GYRO_SENS(arg) (((arg) >> 8) & 0xff)
+
+/* ACT_SET_STICK_SENS: stick 0 the left one, its sensitivity for the game in percent */
+#define ACT_STICK_SENS_ARG(stick, percent) ((stick) | (percent) << 8)
+#define ACT_STICK_SENS_STICK(arg) ((arg) & 0xff)
+#define ACT_STICK_SENS_PERCENT(arg) (((arg) >> 8) & 0xffff)
 
 struct gui_action {
 	enum gui_action_type type;

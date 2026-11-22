@@ -55,6 +55,12 @@ static void step(void *ud)
 		schedule(s, atoi(w + 5));
 		return;
 	}
+	if (w[0] && w[1] && w[2] == '=' && (w[0] == 'l' || w[0] == 'r') &&
+	    (w[1] == 'x' || w[1] == 'y')) {	/* lx=0.6: a stick's axis stays there */
+		input_report_axis((enum gp_axis)((w[0] == 'r') * 2 + (w[1] == 'y')), strtof(w + 3, NULL));
+		schedule(s, s->interval);
+		return;
+	}
 	colon = strchr(w, ':');
 	if (colon) {
 		*colon = '\0';

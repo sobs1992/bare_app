@@ -226,6 +226,7 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_CLOSE]           = { "Close" RU("Закрыть") },
 	[S_GYRO]            = { "Gyro aiming" RU("Прицел гироскопом") },
 	[S_GYRO_SENS]       = { "Gyro sensitivity" RU("Чувствительность гироскопа") },
+	[S_STICK_SENS]      = { "sensitivity" RU("чувствительность") },
 	[S_MOTION]          = { "Motion sensor" RU("Датчик движения") },
 	[S_MOTION_NONE]     = { "Not connected: plug the motion sensor into the USB port"
 				RU("Не подключён: вставьте датчик движения в USB") },

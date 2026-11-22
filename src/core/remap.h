@@ -8,12 +8,20 @@
  * gets the axis the other way round, and the left stick's directions (the
  * D-pad it makes) swap with it.
  *
+ * Each stick has a sensitivity for the game, on top of the device's own
+ * (input_set_stick_tune()): the stick's position the game gets is times
+ * it, both axes together, so a push keeps its direction; past the edge it
+ * stays on the edge (joy_stick_gain()). Below 100 % the stick's whole reach
+ * is slower, above it a lighter push is already the full one.
+ *
  * The motion sensor (gyro aiming, screens/game.c) is on or off for the game
  * (else as the game says: game_gyro()), with its own sensitivity.
  *
- * Kept as text in the config: "a=b,b=a,x=-,ly=invert,gyro=on,gyrosens=2.5"
+ * Kept as text in the config:
+ * "a=b,b=a,x=-,ly=invert,lsens=150,rsens=70,gyro=on,gyrosens=2.5"
  * (gp_button_name()s, "-" for a button that does nothing in the game; lx,
- * ly, rx, ry of an inverted axis), only what differs.
+ * ly, rx, ry of an inverted axis; lsens, rsens the left and right stick's
+ * sensitivity in percent), only what differs.
  */
 #pragma once
 
@@ -27,12 +35,18 @@
 #define GP_GYRO_SENS_DEFAULT 20		/* tenths: the view turns twice the device's turn */
 #define GP_GYRO_SENS_MIN 2
 #define GP_GYRO_SENS_MAX 80
+/* A stick's sensitivity, percent: the device's own range (INPUT_SENS_MIN, _MAX) */
+#define GP_STICK_SENS_DEFAULT 100
+#define GP_STICK_SENS_MIN 50
+#define GP_STICK_SENS_MAX 200
+#define GP_STICK_SENS_STEP 5
 
 struct gp_remap {
 	int8_t to[GP_COUNT];	/* enum gp_button, GP_NONE: nothing */
 	uint8_t invert;		/* GP_BIT(enum gp_axis) of the inverted axes */
 	int8_t gyro;		/* GP_GYRO_GAME, 0 off, 1 on */
 	uint8_t gyro_sens;	/* tenths, GP_GYRO_SENS_MIN..MAX */
+	uint8_t stick_sens[INPUT_STICKS];	/* percent, GP_STICK_SENS_MIN..MAX */
 };
 
 void gp_remap_reset(struct gp_remap *m);		/* every button itself, no axis inverted */
@@ -47,6 +61,13 @@ static inline float gp_remap_axis(const struct gp_remap *m, enum gp_axis a, floa
 {
 	return a >= 0 && a < GP_AXIS_COUNT && (m->invert & GP_BIT(a)) ? -value : value;
 }
+/*
+ * A stick's position for the game (stick 0 the left one, x, y its two axes
+ * as the device gives them): each axis inverted as the controls say, both
+ * times the stick's sensitivity. m NULL: as it is
+ */
+void gp_remap_stick(const struct gp_remap *m, int stick, float x, float y, float *out_x,
+		    float *out_y);
 /* The motion sensor for the game: on (the game's default given), its sensitivity */
 static inline bool gp_remap_gyro(const struct gp_remap *m, bool game_default)
 {

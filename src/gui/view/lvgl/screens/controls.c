@@ -7,7 +7,10 @@
  * ACT_SET_CONTROL at once (ctx settings.controls, kept in the config) and
  * counts from the next press, also in a minimised game. Under the buttons
  * a row per axis of each stick the device has: the game gets it inverted
- * or not (A, Left or Right turn it over, X back to not; ACT_SET_INVERT).
+ * or not (A, Left or Right turn it over, X back to not; ACT_SET_INVERT),
+ * then the stick's sensitivity for the game (50..200 %, Left and Right by
+ * 5 %, X back to 100 %; ACT_SET_STICK_SENS; on top of the device's own of
+ * the input test).
  * The game's own hint at the top says what its buttons do, and each row
  * what its button is for in the game (game_control_label() of the button
  * it gives the game), each stick's rows what the stick is for.
@@ -38,6 +41,8 @@ struct controls {
 	int8_t shown[GP_COUNT];		/* the button shown in each row, -2 nothing yet */
 	lv_obj_t *axis_rows[GP_AXIS_COUNT], *axis_values[GP_AXIS_COUNT];
 	int8_t axis_shown[GP_AXIS_COUNT];	/* inverted shown: 1, 0, -1 nothing yet */
+	lv_obj_t *stick_rows[INPUT_STICKS], *stick_values[INPUT_STICKS];
+	int stick_shown[INPUT_STICKS];		/* percent shown, -1 nothing yet */
 	lv_obj_t *gyro_row, *gyro_value, *sens_row, *sens_value;
 	int gyro_shown, sens_shown;	/* -10: nothing yet */
 	bool gyro_default;		/* game_gyro() */
@@ -72,6 +77,16 @@ static int row_axis(struct controls *c, lv_obj_t *row)
 	for (a = 0; a < GP_AXIS_COUNT; a++)
 		if (c->axis_rows[a] == row)
 			return a;
+	return -1;
+}
+
+static int row_stick(struct controls *c, lv_obj_t *row)
+{
+	int s;
+
+	for (s = 0; s < INPUT_STICKS; s++)
+		if (c->stick_rows[s] == row)
+			return s;
 	return -1;
 }
 
@@ -118,6 +133,12 @@ static bool inverted(const struct controls *c, int a)
 	return c->map.invert & GP_BIT(a);
 }
 
+static void set_stick_sens(struct controls *c, int s, int percent)
+{
+	if (percent >= GP_STICK_SENS_MIN && percent <= GP_STICK_SENS_MAX)
+		gui_action_post_str_arg(ACT_SET_STICK_SENS, c->key, ACT_STICK_SENS_ARG(s, percent));
+}
+
 static void set_gyro(struct controls *c, int on, int sens)
 {
 	gui_action_post_str_arg(ACT_SET_GYRO, c->key, ACT_GYRO_ARG(on, sens));
@@ -132,7 +153,7 @@ static void on_key(lv_event_t *e)
 {
 	struct controls *c = lv_event_get_user_data(e);
 	lv_obj_t *obj = lv_event_get_target_obj(e);
-	int b = row_button(c, obj), a = row_axis(c, obj);
+	int b = row_button(c, obj), a = row_axis(c, obj), s = row_stick(c, obj);
 	uint32_t key = lv_event_get_key(e);
 
 	if (obj && obj == c->gyro_row) {
@@ -155,6 +176,14 @@ static void on_key(lv_event_t *e)
 		return;
 	}
 
+	if (s >= 0) {
+		if (key == LV_KEY_LEFT || key == LV_KEY_RIGHT)
+			set_stick_sens(c, s, c->map.stick_sens[s] +
+						     (key == LV_KEY_RIGHT ? 1 : -1) * GP_STICK_SENS_STEP);
+		else if (key == UI_LV_KEY_ALT)
+			set_stick_sens(c, s, GP_STICK_SENS_DEFAULT);
+		return;
+	}
 	if (a >= 0) {
 		if (key == LV_KEY_LEFT || key == LV_KEY_RIGHT)
 			set_invert(c, a, !inverted(c, a));
@@ -264,6 +293,8 @@ static void *controls_init(lv_obj_t *parent, lv_obj_t **root)
 	gp_remap_reset(&c->map);
 	memset(c->shown, -2, sizeof(c->shown));
 	memset(c->axis_shown, -1, sizeof(c->axis_shown));
+	for (b = 0; b < INPUT_STICKS; b++)
+		c->stick_shown[b] = -1;
 	c->gyro_shown = c->sens_shown = -10;
 	snprintf(title, sizeof(title), "%s: %s", tr(S_CONTROLS),
 		 c->game.def ? game_title(c->game) : "");
@@ -307,20 +338,33 @@ static void *controls_init(lv_obj_t *parent, lv_obj_t **root)
 	}
 	listed = axes_listed();
 	for (b = 0; b < GP_AXIS_COUNT; b++) {
+		int st = b / 2;
 		lv_obj_t *r;
 
-		if (!(listed & GP_BIT(b)))
+		if (listed & GP_BIT(b)) {
+			r = c->axis_rows[b] = row_new(c, group);
+			lv_obj_add_event_cb(r, on_key, LV_EVENT_KEY, c);
+			label = lv_label_create(r);
+			lv_obj_set_style_text_font(label, UI_FONT_MID, 0);
+			lv_label_set_text_fmt(label, "%s: %s", tr(st ? S_RIGHT_STICK : S_LEFT_STICK),
+					      tr(b == GP_AXIS_LX || b == GP_AXIS_RX ? S_INVERT_X : S_INVERT_Y));
+			label = what_label(r);
+			lv_label_set_text(label, what(c, st ? GAME_STICK_RIGHT : GAME_STICK_LEFT));
+			c->axis_values[b] = lv_label_create(r);
+			lv_obj_set_style_text_font(c->axis_values[b], UI_FONT_MID, 0);
+		}
+		/* after the stick's axes: its sensitivity */
+		if (b % 2 == 0 || !(listed & (GP_BIT(b - 1) | GP_BIT(b))))
 			continue;
-		r = c->axis_rows[b] = row_new(c, group);
+		r = c->stick_rows[st] = row_new(c, group);
 		lv_obj_add_event_cb(r, on_key, LV_EVENT_KEY, c);
 		label = lv_label_create(r);
+		lv_obj_set_flex_grow(label, 1);
 		lv_obj_set_style_text_font(label, UI_FONT_MID, 0);
-		lv_label_set_text_fmt(label, "%s: %s", tr(b < GP_AXIS_RX ? S_LEFT_STICK : S_RIGHT_STICK),
-				      tr(b == GP_AXIS_LX || b == GP_AXIS_RX ? S_INVERT_X : S_INVERT_Y));
-		label = what_label(r);
-		lv_label_set_text(label, what(c, b < GP_AXIS_RX ? GAME_STICK_LEFT : GAME_STICK_RIGHT));
-		c->axis_values[b] = lv_label_create(r);
-		lv_obj_set_style_text_font(c->axis_values[b], UI_FONT_MID, 0);
+		lv_label_set_text_fmt(label, "%s: %s", tr(st ? S_RIGHT_STICK : S_LEFT_STICK),
+				      tr(S_STICK_SENS));
+		c->stick_values[st] = lv_label_create(r);
+		lv_obj_set_style_text_font(c->stick_values[st], UI_FONT_MID, 0);
 	}
 #ifdef CONFIG_INPUT_IMU
 	{
@@ -383,6 +427,16 @@ static void controls_update(void *self, const struct gui_ctx *ctx, uint32_t chan
 		c->axis_shown[b] = (int8_t)on;
 		lv_label_set_text(c->axis_values[b], tr(on ? S_ON : S_OFF));
 		lv_obj_set_style_text_color(c->axis_values[b], on ? UI_COLOR_ACCENT : lv_color_white(), 0);
+	}
+	for (b = 0; b < INPUT_STICKS; b++) {
+		int p = c->map.stick_sens[b];
+
+		if (!c->stick_values[b] || c->stick_shown[b] == p)
+			continue;
+		c->stick_shown[b] = p;
+		lv_label_set_text_fmt(c->stick_values[b], "%d%%", p);
+		lv_obj_set_style_text_color(c->stick_values[b], p == GP_STICK_SENS_DEFAULT
+							       ? lv_color_white() : UI_COLOR_ACCENT, 0);
 	}
 	if (c->gyro_value && c->gyro_shown != gyro_on(c)) {
 		c->gyro_shown = gyro_on(c);

@@ -286,6 +286,56 @@ static void test_frametimes(void)
 	CHECK(n == 10 && t[9] == us);
 }
 
+/* A stick's position for the game: every mode, through gp_remap_stick() */
+static void test_remap_stick(void)
+{
+	static const struct {
+		const char *controls;	/* the game's */
+		int stick;
+		float x, y;		/* the device's */
+		float gx, gy;		/* what the game gets */
+	} cells[] = {
+		/* no controls, the default ones: as it is, every reach */
+		{ NULL,                0,  0.3f, -0.4f,  0.3f, -0.4f },
+		{ "",                  0,  0.3f, -0.4f,  0.3f, -0.4f },
+		{ "",                  1, -1,     0,    -1,     0    },
+		{ "",                  0,  0,     0,     0,     0    },
+		/* inverted only: the sign, not the reach */
+		{ "ly=invert",         0,  0.3f, -0.4f,  0.3f,  0.4f },
+		{ "rx=invert",         1,  0.6f,  0.8f, -0.6f,  0.8f },
+		{ "rx=invert",         0,  0.6f,  0.8f,  0.6f,  0.8f },	/* the other stick's */
+		/* slower: the whole reach, the direction kept */
+		{ "lsens=50",          0,  0.6f,  0.8f,  0.3f,  0.4f },
+		{ "lsens=50",          0,  0.1f,  0,     0.05f, 0    },
+		{ "lsens=50",          1,  0.6f,  0.8f,  0.6f,  0.8f },	/* the left one's only */
+		{ "rsens=70",          1, -0.6f,  0.8f, -0.42f, 0.56f },
+		/* faster: a lighter push is the full one, the edge stays the edge */
+		{ "lsens=200",         0,  0.3f,  0.4f,  0.6f,  0.8f },
+		{ "lsens=200",         0,  0.6f,  0.8f,  0.6f,  0.8f },
+		{ "lsens=200",         0,  1,     0,     1,     0    },
+		{ "lsens=150",         0, -0.6f, -0.8f, -0.6f, -0.8f },
+		{ "rsens=150",         1,  0.2f,  0,     0.3f,  0    },
+		{ "lsens=200",         0,  0,     0,     0,     0    },
+		/* both: inverted, then times it */
+		{ "lx=invert,lsens=50", 0, 0.6f,  0.8f, -0.3f,  0.4f },
+		{ "ry=invert,rsens=200", 1, 0.3f, 0.4f,  0.6f, -0.8f },
+	};
+	unsigned i;
+
+	for (i = 0; i < sizeof(cells) / sizeof(cells[0]); i++) {
+		struct gp_remap m;
+		float x, y;
+
+		if (cells[i].controls)
+			CHECK(gp_remap_parse(&m, cells[i].controls) == 0);
+		gp_remap_stick(cells[i].controls ? &m : NULL, cells[i].stick, cells[i].x, cells[i].y, &x, &y);
+		if (!NEAR(x, cells[i].gx) || !NEAR(y, cells[i].gy))
+			fprintf(stderr, "remap stick cell %u (%s): %.3f %.3f\n", i,
+				cells[i].controls ? cells[i].controls : "NULL", x, y);
+		CHECK(NEAR(x, cells[i].gx) && NEAR(y, cells[i].gy));
+	}
+}
+
 static void test_remap(void)
 {
 	struct gp_remap m;
@@ -327,6 +377,20 @@ static void test_remap(void)
 	CHECK(gp_remap_parse(&m, "gyro=off") == 0 && !gp_remap_gyro(&m, true));
 	CHECK(gp_remap_format(&m, buf, sizeof(buf)) && !strcmp(buf, "gyro=off"));
 	CHECK(gp_remap_parse(&m, "gyro=maybe,gyrosens=99,gyrosens=x") == -1 && gp_remap_is_default(&m));
+
+	/* a stick's sensitivity: kept as percent, only off the default */
+	CHECK(gp_remap_parse(&m, "lsens=150,rsens=70") == 0 && !gp_remap_is_default(&m));
+	CHECK(m.stick_sens[0] == 150 && m.stick_sens[1] == 70);
+	CHECK(gp_remap_format(&m, buf, sizeof(buf)) && !strcmp(buf, "lsens=150,rsens=70"));
+	CHECK(gp_remap_parse(&m, "a=b,ly=invert,rsens=50,gyro=on") == 0);
+	CHECK(gp_remap_format(&m, buf, sizeof(buf)) && !strcmp(buf, "a=b,ly=invert,rsens=50,gyro=on"));
+	CHECK(gp_remap_parse(&m, "lsens=100") == 0 && gp_remap_is_default(&m));
+	CHECK(gp_remap_format(&m, buf, sizeof(buf)) && !strcmp(buf, ""));
+	CHECK(gp_remap_parse(&m, "lsens=45,rsens=205,lsens=x,rsens=1.5,lsens=") == -1);
+	CHECK(gp_remap_is_default(&m));
+	CHECK(gp_remap_parse(&m, "lsens=50,rsens=200") == 0 && m.stick_sens[0] == GP_STICK_SENS_MIN &&
+	      m.stick_sens[1] == GP_STICK_SENS_MAX);
+	test_remap_stick();
 }
 
 /* n samples of a turn (deg/s) at 1 kHz, the accelerometer at 'up' */
@@ -3920,7 +3984,7 @@ static void test_game_labels(void)
 	CHECK(!strcmp(game_control_label(g, GP_L1, NULL), "Num 5"));		/* [keys] */
 	CHECK(!strcmp(game_control_label(g, GP_R2, NULL), "left click"));
 	CHECK(!strcmp(game_control_label(g, GP_X, NULL), "Enter"));		/* default */
-	CHECK(!strcmp(game_control_label(g, GP_Y, NULL), "Space"));
+	CHECK(!strcmp(game_control_label(g, GP_Y, NULL), "right click"));	/* wine.ini y = rbutton */
 	CHECK(!strcmp(game_control_label(g, GP_UP, NULL), "cursor"));		/* dpad = mouse */
 	CHECK(!strcmp(game_control_label(g, GAME_STICK_RIGHT, NULL), "Home/End/Del/PgDn"));
 	CHECK(game_control_label(g, GP_B, NULL) == NULL);			/* none */
@@ -3930,7 +3994,7 @@ static void test_game_labels(void)
 	i18n_set("ru");
 	CHECK(!strcmp(game_control_label(g, GP_A, NULL), "удар"));		/* [labels.ru] */
 	CHECK(!strcmp(game_control_label(g, GP_X, NULL), "Enter"));
-	CHECK(!strcmp(game_control_label(g, GP_Y, NULL), "Пробел"));
+	CHECK(!strcmp(game_control_label(g, GP_Y, NULL), "правый клик"));
 	CHECK(!strcmp(game_control_label(g, GAME_STICK_LEFT, NULL), "стрелки"));	/* not [labels] */
 	i18n_set("en");
 #endif
