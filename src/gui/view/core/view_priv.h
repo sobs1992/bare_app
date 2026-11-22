@@ -60,6 +60,7 @@ struct view_state {
 	int lock_presses;		/* ...how often in a row, */
 	uint64_t lock_last_ms;		/* ...when */
 	uint32_t lock_swallow;		/* GP_BIT()s pressed while locked: their releases stay here */
+	uint64_t last_input_ms;		/* now_ms() of the last press or stick push (auto sleep) */
 	struct ml_timer *deep_sleep;	/* the screen is off: real sleep when it fires */
 	bool screen_off;		/* first stage of sleep: no input but the power key */
 	bool asleep;			/* ACT_SUSPEND posted, NOTIFY_RESUMED not yet */
@@ -102,6 +103,8 @@ void view_notify_backend(enum notify_kind kind, int value);
 
 /* view_input.c */
 void view_on_gamepad(const struct gp_event *ev, void *ud);
+/* Its timers (auto sleep), once the loop is there */
+void view_input_start(void);
 void view_screen_on(void);
 
 /* view_ctl.c: commands for tests and tools in a FIFO */

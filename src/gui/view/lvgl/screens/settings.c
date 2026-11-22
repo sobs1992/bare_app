@@ -45,7 +45,7 @@
 #define ROW_CELLS 2	/* a category, a setting at least */
 
 enum row_id {
-	R_BRIGHTNESS, R_VOLUME, R_OUTPUT, R_WIFI, R_IP, R_STREAM, R_GAME_HINT, R_MOTION, R_LANG, R_CLOCK,
+	R_BRIGHTNESS, R_AUTO_SLEEP, R_VOLUME, R_OUTPUT, R_WIFI, R_IP, R_STREAM, R_GAME_HINT, R_MOTION, R_LANG, R_CLOCK,
 	R_HIBERNATE, R_LOCK, R_GPU, R_DEVICE, R_PLATFORM, R_BATTERY, R_CHARGE, R_INPUT_TEST, R_BENCH, R_COUNT
 };
 
@@ -89,6 +89,7 @@ struct settings {
 	bool stream;
 	bool hibernate;
 	bool lock_screen;
+	int auto_sleep;		/* minutes, shown */
 	int gpu_next;		/* the GPU top clock A chooses, MHz */
 	int charge_next;	/* the charge limit A chooses, % */
 	lv_timer_t *viewers;	/* the stream's row: its viewers change */
@@ -97,6 +98,19 @@ struct settings {
 	int field;		/* CLOCK_DAY... */
 	int edit[CLOCK_FIELDS];
 };
+
+/* Auto sleep: never, then these minutes; A the next */
+static const int auto_sleep_choices[] = { 0, 3, 5, 10, 30 };
+
+static int auto_sleep_next(int now)
+{
+	size_t i, n = sizeof(auto_sleep_choices) / sizeof(auto_sleep_choices[0]);
+
+	for (i = 0; i < n; i++)
+		if (auto_sleep_choices[i] == now)
+			return auto_sleep_choices[(i + 1) % n];
+	return 0;
+}
 
 static int kept_cat;	/* the category last shown */
 static int kept_row = -1;	/* the link row whose screen was opened: focused again */
@@ -324,6 +338,9 @@ static void row_change(struct row *r, int dir)
 	case R_LOCK:
 		gui_action_post(ACT_SET_LOCK_SCREEN, !s->lock_screen);
 		break;
+	case R_AUTO_SLEEP:
+		gui_action_post(ACT_SET_AUTO_SLEEP, auto_sleep_next(s->auto_sleep));
+		break;
 	case R_GPU:
 		gui_action_post(ACT_SET_GPU_FREQ, s->gpu_next);
 		break;
@@ -540,8 +557,24 @@ static struct row *row_new(struct settings *s, enum row_id id, enum row_kind kin
 
 static void build_screen(struct settings *s)
 {
+	const struct gui_ctx *c = view_ctx();
+
 	row_new(s, R_BRIGHTNESS, ROW_SLIDER, S_BRIGHTNESS);
 	lv_slider_set_range(s->rows[R_BRIGHTNESS].slider, 1, 100 / STEP);
+	if (c && c->system.can_sleep)
+		row_new(s, R_AUTO_SLEEP, ROW_CHOICE, S_AUTO_SLEEP);
+}
+
+static void update_auto_sleep(struct settings *s, const struct gui_ctx *c)
+{
+	char text[32];
+
+	s->auto_sleep = c->settings.auto_sleep;
+	if (s->auto_sleep > 0)
+		snprintf(text, sizeof(text), tr(S_AUTO_SLEEP_FMT), s->auto_sleep);
+	else
+		snprintf(text, sizeof(text), "%s", tr(S_OFF));
+	ui_set_text(s->rows[R_AUTO_SLEEP].value, text);
 }
 
 #ifdef CONFIG_AUDIO
@@ -1037,6 +1070,8 @@ static void settings_update(void *self, const struct gui_ctx *c, uint32_t change
 		update_battery(s, c);
 	if ((changed & CTX_SETTINGS) && s->rows[R_GAME_HINT].obj)
 		update_games(s, c);
+	if ((changed & CTX_SETTINGS) && s->rows[R_AUTO_SLEEP].obj)
+		update_auto_sleep(s, c);
 #ifdef CONFIG_INPUT_IMU
 	if ((changed & CTX_INPUT) && s->rows[R_MOTION].obj)
 		update_motion(s, c);

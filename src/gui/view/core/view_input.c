@@ -24,6 +24,8 @@
 #define POWER_MENU_MS 1500	/* ...and held this long: the power menu */
 #define LOCK_PRESSES 3		/* presses of one button in a row unlock the lock screen */
 #define LOCK_GAP_MS 1500	/* ...each within this of the one before */
+#define AUTO_SLEEP_CHECK_MS 15000	/* how often idleness is looked at */
+#define AUTO_SLEEP_PUSH 0.3f	/* a stick pushed further is a use of the device */
 #define SCREEN_OFF_MS 10000	/* asleep with the screen off this long: real sleep */
 #define SYSMON_HOLD_MS 600	/* F5 held this long shows or hides the system monitor */
 
@@ -415,11 +417,68 @@ static void f5_key(const struct gp_event *ev)
 }
 #endif
 
+/*
+ * Auto sleep (Settings > Screen): no press, no stick pushed for that many
+ * minutes, the screen goes off as a short press of the power key does (the
+ * game pauses, real sleep 10 s later). Not while the media viewer plays,
+ * nor while somebody watches the stream.
+ */
+static void on_auto_sleep_check(void *ud)
+{
+	int minutes = vcore.snap.settings.auto_sleep;
+	struct game_ref g = view_game();
+
+	(void)ud;
+	if (minutes <= 0 || vcore.screen_off || vcore.asleep || vcore.locked || vcore.quit_sent)
+		return;
+	if (now_ms() - vcore.last_input_ms < (uint64_t)minutes * 60000)
+		return;
+	if (view_video_shown() == VIDEO_GAME && g.def && !strcmp(g.def->id, "media"))
+		return;
+#ifdef CONFIG_STREAM
+	if (vcore.stream_watched)
+		return;
+#endif
+	LOGI(TAG, "auto sleep after %d min", minutes);
+	screen_off();
+}
+
+void view_input_start(void)
+{
+	vcore.last_input_ms = now_ms();
+	mainloop_add_timer(vcore.ml, AUTO_SLEEP_CHECK_MS, AUTO_SLEEP_CHECK_MS, on_auto_sleep_check, NULL);
+}
+
+static void note_use(const struct gp_event *ev)
+{
+	bool used;
+
+	switch (ev->type) {
+	case GP_EV_BUTTON:
+	case GP_EV_KEY:
+	case GP_EV_MOUSE_BUTTON:
+		used = ev->pressed;
+		break;
+	case GP_EV_AXIS:
+		used = ev->value > AUTO_SLEEP_PUSH || ev->value < -AUTO_SLEEP_PUSH;
+		break;
+	case GP_EV_MOUSE_MOVE:
+		used = true;
+		break;
+	default:
+		used = false;	/* the motion sensor moves with the hands at rest */
+		break;
+	}
+	if (used)
+		vcore.last_input_ms = now_ms();
+}
+
 void view_on_gamepad(const struct gp_event *ev, void *ud)
 {
 	uint32_t combo = vcore.pf->quit_combo;
 
 	(void)ud;
+	note_use(ev);
 	if (ev->type == GP_EV_KEY || ev->type == GP_EV_MOUSE_BUTTON || ev->type == GP_EV_MOUSE_MOVE) {
 		/* a keyboard and a mouse as they are: only a game in front gets
 		 * them (core/input asked view_hid_game_in_front()); presses not while

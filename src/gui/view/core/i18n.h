@@ -140,6 +140,7 @@ enum str_id {
 	S_SYSMON, S_SYSMON_FULL, S_SYSMON_FRAMES,	/* the quick menu's monitor row */
 	S_BATT_FROM, S_BATT_INTO, S_BATT_CAPACITY, S_BATT_OFF_CHARGER,
 	S_BATT_TO_FULL_FMT,	/* "%s": a time */
+	S_AUTO_SLEEP, S_AUTO_SLEEP_FMT,	/* "%d": minutes */
 	S_LOCK_DATE_FMT,	/* "%s %d %s": the weekday, the day, the month */
 	S_SUNDAY, S_MONDAY, S_TUESDAY, S_WEDNESDAY, S_THURSDAY, S_FRIDAY, S_SATURDAY,
 	S_JANUARY, S_FEBRUARY, S_MARCH, S_APRIL, S_MAY, S_JUNE,

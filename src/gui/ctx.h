@@ -152,6 +152,7 @@ struct gui_ctx {
 		bool stream;		/* the screen and the sound over RTSP (the view runs it) */
 		bool hibernate;		/* sleep by hibernating (system.can_hibernate) */
 		bool lock_screen;	/* the lock screen after waking up */
+		int auto_sleep;		/* minutes without a press before sleep, 0 never */
 		int ncontrols;
 		struct game_controls controls[CONTROLS_MAX];
 		int noptions;

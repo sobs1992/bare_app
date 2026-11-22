@@ -83,6 +83,15 @@ static void set_lock_screen(bool on)
 	ctx_unlock(CTX_SETTINGS);
 }
 
+/* 0 (never) or one of the choices of the screen settings */
+static void set_auto_sleep(int minutes)
+{
+	struct gui_ctx *c = ctx_lock();
+
+	c->settings.auto_sleep = minutes > 0 && minutes <= 120 ? minutes : 0;
+	ctx_unlock(CTX_SETTINGS);
+}
+
 /* ---- a game's own controls: "controls.<game_key()>" in the config ------ */
 
 #define CONTROLS_KEY "controls."
@@ -298,6 +307,7 @@ static int settings_init(const struct control_env *env)
 	set_stream(config_get_int("stream", 0));
 	set_hibernate(config_get_int("hibernate", 1));
 	set_lock_screen(config_get_int("lock_screen", 1));
+	set_auto_sleep(config_get_int("auto_sleep", 0));
 	config_each(CONTROLS_KEY, load_controls, ctx_lock());
 	ctx_unlock(CTX_SETTINGS);
 	config_each(OPTIONS_KEY, load_options, ctx_lock());
@@ -327,6 +337,11 @@ static void settings_action(const struct gui_action *a)
 	if (a->type == ACT_SET_LOCK_SCREEN) {
 		set_lock_screen(a->arg);
 		config_set_int("lock_screen", !!a->arg);
+		return;
+	}
+	if (a->type == ACT_SET_AUTO_SLEEP) {
+		set_auto_sleep(a->arg);
+		config_set_int("auto_sleep", a->arg);
 		return;
 	}
 	if (a->type == ACT_SET_CONTROL || a->type == ACT_SET_INVERT || a->type == ACT_SET_GYRO ||
