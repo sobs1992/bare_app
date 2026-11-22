@@ -2,7 +2,7 @@
  * The screen of every game (games/game.h), the one view_game_selected()
  * names when it opens: the game draws into the video layer under
  * a transparent screen and gets the gamepad. "Loading..." stays until its
- * first frame that is not all black, then a hint shows the controls if the setting says so
+ * first frame that is not all black (a minute of black frames at most), then a hint shows the controls if the setting says so
  * (ctx settings.game_hint, off by default). Games that do not need the
  * triggers leave them for the volume (L2 down, R2 up). F5 (Heroes III
  * with the GO Ultra's keys: F1) minimises the game: it stops in the
@@ -45,6 +45,8 @@
 #include "gui/action.h"
 
 #define WAIT_MS 100
+/* frames all black for this long: a dark game, not a loading one */
+#define DARK_TICKS (60000 / WAIT_MS)
 #define BATTERY_WARN_MS 6000
 #define BATTERY_CRITICAL 5	/* percent: the corner's battery from here */
 
@@ -58,6 +60,7 @@ struct game_screen {
 	char key[GAME_KEY_SIZE];
 	lv_obj_t *loading;
 	lv_timer_t *wait;	/* for the first frame */
+	unsigned dark_ticks;	/* WAIT_MS ticks since frames came, all black */
 	int battery_next;	/* battery_levels[] index not warned at yet */
 	lv_obj_t *battery_warn, *battery_corner;	/* on the top layer */
 	lv_timer_t *battery_timer;	/* takes the warning away */
@@ -216,7 +219,8 @@ static void on_wait(lv_timer_t *t)
 {
 	struct game_screen *g = lv_timer_get_user_data(t);
 
-	if (!view_video_lit())	/* black frames: still loading (Serious Sam) */
+	/* black frames: still loading (Serious Sam), unless they go on and on */
+	if (!view_video_lit() && (!view_video_frames() || ++g->dark_ticks < DARK_TICKS))
 		return;
 	stop_waiting(g);
 	show_hint(g);

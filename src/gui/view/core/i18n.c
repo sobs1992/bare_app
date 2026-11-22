@@ -76,12 +76,12 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				   "F2  Ctrl (одного)    F3  Shift (поровну)    F4  конец хода\n"
 				   "F5  свернуть    F6 (держать)  выйти    F5 (держать)  монитор системы") },
 	[S_HALFLIFE]        = { "Half-Life" },
-	[S_HALFLIFE_HINT]   = { "R1  fire    A  use    B  jump    X  duck    L1  reload    L2/R2  weapon\n"
-				"F1  menu    F2  quick load    F3  quick save    F5  minimise    F6 (hold)  quit\n"
-				"F5 (hold)  system monitor"
-				RU("R1  огонь    A  действие    B  прыжок    X  присесть    L1  перезарядка    L2/R2  оружие\n"
-				   "F1  меню    F2  загрузка    F3  быстрое сохранение    F5  свернуть    F6 (держать)  выйти\n"
-				   "F5 (держать)  монитор системы") },
+	[S_HALFLIFE_HINT]   = { "Stick  look    D-pad  walk    R1  fire    A  use    B  jump    X  duck    Y  flashlight    L1  reload    L2/R2  weapon\n"
+				"F1  menu (again: back to the game)    F2  quick load    F3  quick save    F4  secondary fire\n"
+				"F5  minimise    F6 (hold)  quit    F5 (hold)  system monitor"
+				RU("Стик  обзор    крестовина  ходьба    R1  огонь    A  действие    B  прыжок    X  присесть    Y  фонарик    L1  перезарядка    L2/R2  оружие\n"
+				   "F1  меню (ещё раз — в игру)    F2  загрузка    F3  быстрое сохранение    F4  второй режим огня\n"
+				   "F5  свернуть    F6 (держать)  выйти    F5 (держать)  монитор системы") },
 	[S_HALFLIFE_HINT_OGU] = { "R1  fire    L1  secondary fire    A  use    B  jump    X  duck    Y  flashlight    L2/R2  weapon\n"
 				"D-pad  up reload, down last weapon, left walk slowly, right spray\n"
 				"F1  menu (again: back to the game)    F2  quick load    F3  quick save    F4  pause    F5  minimise    F6 (hold)  quit"

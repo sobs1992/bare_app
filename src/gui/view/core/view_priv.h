@@ -71,6 +71,9 @@ struct view_state {
 		uint64_t last_us;	/* the last frame, 0: none yet */
 		unsigned over50, over100;	/* frames later than that many ms */
 		uint32_t worst_us;
+		unsigned counted;	/* frame_shown()s: new pictures and the same ones */
+		unsigned pauses;	/* gaps over FRAMETIMES_IDLE_US of a game that is not paced */
+		uint32_t pause_worst_us;
 		uint64_t log_us;	/* BARE_APP_FRAME_STATS: the last line, 0 off */
 		bool log_late;		/* BARE_APP_FRAME_STATS=2: also each late frame */
 	} frame_stats;

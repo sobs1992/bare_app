@@ -59,6 +59,8 @@ static void frames_restart(bool new_source)
 		return;
 	vcore.frame_stats.over50 = vcore.frame_stats.over100 = 0;
 	vcore.frame_stats.worst_us = 0;
+	vcore.frame_stats.counted = vcore.frame_stats.pauses = 0;
+	vcore.frame_stats.pause_worst_us = 0;
 	vcore.frame_stats.log_us = getenv("BARE_APP_FRAME_STATS") ? now_us() : 0;
 	vcore.frame_stats.log_late = vcore.frame_stats.log_us && !strcmp(getenv("BARE_APP_FRAME_STATS"), "2");
 }
@@ -84,16 +86,21 @@ static void frames_log(uint64_t now)
  * A frame on the screen. The gap since the last one is a hitch, unless it
  * is a pause: a game that does not say when its picture stays the same
  * (view_video_paced()) sends nothing over a still picture, and a gap over
- * FRAMETIMES_IDLE_US is such a pause, as in frametimes_summarize(). The
- * time minimised or asleep is no gap at all (frames_restart()).
+ * FRAMETIMES_IDLE_US is such a pause, as in frametimes_summarize(): counted
+ * apart (a loading screen of Wine's is one too). The time minimised or
+ * asleep is no gap at all (frames_restart()).
  */
 static void frame_shown(void)
 {
 	uint64_t now = now_us();
 	uint32_t d = vcore.frame_stats.last_us ? (uint32_t)MIN(now - vcore.frame_stats.last_us, UINT32_MAX) : 0;
 
-	if (d > FRAMETIMES_IDLE_US && !view_video_paced())
+	vcore.frame_stats.counted++;
+	if (d > FRAMETIMES_IDLE_US && !view_video_paced()) {
+		vcore.frame_stats.pauses++;
+		vcore.frame_stats.pause_worst_us = MAX(vcore.frame_stats.pause_worst_us, d);
 		d = 0;
+	}
 
 	frametimes_add(&vcore.frame_times, now);
 	vcore.frame_stats.last_us = now;
@@ -108,9 +115,11 @@ static void frame_shown(void)
 
 static void frames_end_log(const char *what, const char *title)
 {
-	LOGI(TAG, "%s (%s): %u frames shown, %u over 50 ms, %u over 100 ms, worst %u ms", what,
-	     title ? title : "", vcore.video_frames, vcore.frame_stats.over50, vcore.frame_stats.over100,
-	     vcore.frame_stats.worst_us / 1000);
+	LOGI(TAG, "%s (%s): %u frames shown (%u with the same picture), %u over 50 ms, %u over 100 ms, "
+	     "worst %u ms; %u pauses without frames over %u ms, longest %u ms", what,
+	     title ? title : "", vcore.video_frames, vcore.frame_stats.counted - MIN(vcore.frame_stats.counted, vcore.video_frames),
+	     vcore.frame_stats.over50, vcore.frame_stats.over100, vcore.frame_stats.worst_us / 1000,
+	     vcore.frame_stats.pauses, FRAMETIMES_IDLE_US / 1000, vcore.frame_stats.pause_worst_us / 1000);
 }
 
 /*
