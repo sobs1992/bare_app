@@ -162,9 +162,24 @@ static void fmt_clock(char *buf, size_t size, uint32_t t)
 
 /* ---- the top ------------------------------------------------------------------- */
 
+static bool live_stats(const struct battlog_info *in, uint64_t span, int *mean, int *lo, int *hi);
+
+/* Minutes until full on the charger at the current of the last minute (the
+ * charge slows down at the end: a little more in fact), -1 unknown */
+static int to_full_min(const struct battlog_info *in)
+{
+	int mean, lo, hi;
+
+	if (!in->online || in->full || in->full_mah <= 0 || in->capacity < 0 || in->capacity >= 100 ||
+	    !live_stats(in, LIVE_MEAN_MS, &mean, &lo, &hi) || -mean < 50)
+		return -1;
+	return (int)((long long)in->full_mah * (100 - in->capacity) * 60 / 100 / -mean);
+}
+
 static void show_top(struct battery_view *v, const struct battlog_info *in)
 {
-	char buf[128], a[32], b[32], d[32];
+	char buf[160], a[32], b[32], d[32];
+	int full_min = to_full_min(in);
 
 	snprintf(buf, sizeof(buf), "%d %%", in->capacity);
 	ui_set_text(v->level, in->capacity >= 0 ? buf : "");
@@ -178,19 +193,24 @@ static void show_top(struct battery_view *v, const struct battlog_info *in)
 			snprintf(b, sizeof(b), tr(S_BATT_REMAIN_FMT), a);
 			snprintf(buf, sizeof(buf), "%s \xe2\x80\x93 %s", tr(S_BATT_DISCHARGING), b);
 		}
+	} else if (full_min >= 0) {
+		fmt_dur(a, sizeof(a), (uint32_t)full_min * 60);
+		snprintf(b, sizeof(b), tr(S_BATT_TO_FULL_FMT), a);
+		snprintf(buf, sizeof(buf), "%s \xe2\x80\x93 %s", tr(S_BATT_CHARGING), b);
 	} else {
 		snprintf(buf, sizeof(buf), "%s", tr(in->full ? S_BATT_FULL : in->ma > 0 ? S_BATT_CHARGING
 										: S_BATT_ON_CHARGER));
 	}
 	ui_set_text(v->status, buf);
+	/* which way it flows in words, not a sign: "out of the battery 201 mA" */
 	fmt_milli(a, sizeof(a), in->mv, 2);
-	fmt_milli(b, sizeof(b), in->mw, 1);
-	snprintf(d, sizeof(d), "%+d", in->ma);
-	snprintf(buf, sizeof(buf), "%s %s   %s %s   %s %s", d, tr(S_UNIT_MA), a, tr(S_UNIT_V), b,
-		 tr(S_UNIT_W));
+	fmt_milli(b, sizeof(b), abs(in->mw), 1);
+	snprintf(d, sizeof(d), "%d", abs(in->ma));
+	snprintf(buf, sizeof(buf), "%s %s %s   %s %s   %s %s", tr(in->ma > 0 ? S_BATT_INTO : S_BATT_FROM),
+		 d, tr(S_UNIT_MA), a, tr(S_UNIT_V), b, tr(S_UNIT_W));
 	if (in->full_mah > 0)
-		snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), "   %d %s", in->full_mah,
-			 tr(S_UNIT_MAH));
+		snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), "   %s %d %s", tr(S_BATT_CAPACITY),
+			 in->full_mah, tr(S_UNIT_MAH));
 	ui_set_text(v->numbers, buf);
 }
 
@@ -624,7 +644,7 @@ static void show_live_text(struct battery_view *v, const struct battlog_info *in
 
 static void show_summary(struct battery_view *v, const struct battlog_info *in)
 {
-	char buf[200], a[32], b[32], d[32], s[16], since[48];
+	char buf[240], a[32], b[32], d[32], s[16], since[48], off[32];
 
 	fmt_clock(a, sizeof(a), in->from_t);
 	if (in->since_full)
@@ -635,11 +655,14 @@ static void show_summary(struct battery_view *v, const struct battlog_info *in)
 	fmt_mah(b, sizeof(b), in->drained_uah);
 	fmt_share(s, sizeof(s), in->drained_uah, in->full_mah);
 	fmt_dur(d, sizeof(d), in->screen_s);
-	snprintf(buf, sizeof(buf), "%s: %s   %s %s%s%s%s   %s %s", since, a, tr(S_BATT_USED), b,
-		 s[0] ? " (" : "", s, s[0] ? ")" : "", tr(S_BATT_SCREEN_ON), d);
+	/* what follows counts off the charger only: said so, with how long that was */
+	fmt_dur(off, sizeof(off), in->awake_s + in->sleep_s);
+	snprintf(buf, sizeof(buf), "%s: %s   %s %s: %s %s%s%s%s, %s %s", since, a,
+		 tr(S_BATT_OFF_CHARGER), off, tr(S_BATT_USED), b, s[0] ? " (" : "", s, s[0] ? ")" : "",
+		 tr(S_BATT_SCREEN_ON), d);
 	if (in->sleep_s) {
 		fmt_dur(d, sizeof(d), in->sleep_s);
-		snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), "   %s %s", tr(S_BATT_ASLEEP), d);
+		snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), ", %s %s", tr(S_BATT_ASLEEP), d);
 	}
 	ui_set_text(v->summary, buf);
 }

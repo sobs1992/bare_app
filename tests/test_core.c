@@ -3263,6 +3263,7 @@ static void put(const char *root, const char *rel, const char *text)
 static void put_procs(const char *root, int self, int game, unsigned long game_ticks)
 {
 	char rel[64], text[256];
+	int wine = game + 1;
 
 	snprintf(rel, sizeof(rel), "proc/%d/stat", self);
 	snprintf(text, sizeof(text), "%d (bare_app) S 1 1 1 0 -1 4194560 100 0 0 0 10 5 0 0 20 0 3 0 "
@@ -3274,6 +3275,12 @@ static void put_procs(const char *root, int self, int game, unsigned long game_t
 		 "200 900000000 25600\n", game, self, game, game, game_ticks);
 	put(root, rel, text);
 	put(root, "proc/1/stat", "1 (init) S 0 1 1 0 -1 0 0 0 0 0 1 1 0 0 20 0 1 0 1 100 50\n");
+	/* a process of the game's group that bare_app did not start (Wine's
+	 * .exe: its parent is gone), busier and bigger than the game's own */
+	snprintf(rel, sizeof(rel), "proc/%d/stat", wine);
+	snprintf(text, sizeof(text), "%d (speed.exe) R 1 %d %d 0 -1 0 0 0 0 0 %lu 0 0 0 20 0 12 0 "
+		 "300 900000000 51200\n", wine, game, game, game_ticks * 2);
+	put(root, rel, text);
 }
 
 #ifdef CONFIG_SCREEN_TASKS
@@ -3774,6 +3781,7 @@ static void test_sysmon(void)
 	put(root, "sys/class/power_supply/rk818-battery/voltage_now", "3900000\n");
 	put(root, "sys/class/power_supply/rk818-battery/current_now", "500000\n");	/* wrong sign */
 	put(root, "sys/class/power_supply/rk818-battery/status", "Discharging\n");
+	put(root, "sys/class/power_supply/rk818-battery/charge_full", "4000000\n");
 	put(root, "sys/block/mmcblk1/device/type", "MMC\n");
 	put(root, "sys/block/mmcblk1boot0/device/type", "MMC\n");
 	put(root, "sys/block/loop0/size", "0\n");
@@ -3815,7 +3823,12 @@ static void test_sysmon(void)
 	CHECK(in.nprocs == 2 && in.procs[0].self && in.procs[0].pid == self);
 	CHECK(!strcmp(in.procs[0].name, "bare_app") && in.procs[0].cpu == -1);
 	CHECK(in.procs[0].rss_mb == (uint32_t)(2560 * (sysconf(_SC_PAGESIZE) / 1024) / 1024));
-	CHECK(!in.procs[1].self && in.procs[1].pid == game && !strcmp(in.procs[1].name, "vcmi (main) x"));
+	/* the game: its group, both processes; the bigger one's name (no loads yet) */
+	CHECK(!in.procs[1].self && in.procs[1].pid == game && !strcmp(in.procs[1].name, "speed.exe"));
+	CHECK(in.procs[1].nmembers == 2 && in.procs[1].cpu == -1 && in.procs[1].gpu == -1);
+	CHECK(in.procs[1].rss_mb == (uint32_t)((25600 + 51200) * (sysconf(_SC_PAGESIZE) / 1024) / 1024));
+	CHECK(in.gpu_busy == -1);			/* no DRM client */
+	CHECK(in.bat_full_mah == 4000 && in.bat_left_min == -1);	/* one current: no average */
 	CHECK(in.uptime_s == 3725);
 
 	/* a second later: cpu0 half busy, cpu1 and cpu2 all busy; the disk read
@@ -3830,7 +3843,11 @@ static void test_sysmon(void)
 	CHECK(in.cpu_total == 83);			/* 250 of 300 */
 	CHECK(in.disks[0].read_kbs == 1024 && in.disks[0].write_kbs == 2048);
 	CHECK(in.disks[0].busy == 25);
-	CHECK(in.procs[0].cpu == 0 && in.procs[1].cpu == 100);
+	/* the game a CPU, its .exe two: 300 % for the group, named by the busiest */
+	CHECK(in.procs[0].cpu == 0 && in.procs[1].cpu == 300);
+	CHECK(!strcmp(in.procs[1].name, "speed.exe") && in.procs[1].nmembers == 2);
+	/* 87 % of 4000 mAh at 500 mA: 3480 mAh, 418 minutes */
+	CHECK(in.bat_left_min == 418);
 	sysmon_close(s);
 
 	snprintf(cmd, sizeof(cmd), "rm -rf %s", root);

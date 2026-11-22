@@ -25,6 +25,7 @@ enum gui_action_type {
 	ACT_REBOOT,		/* the power menu's Restart: quits and restarts the device
 				   (platform reboot), quits without one */
 	ACT_SET_LOCK_SCREEN,	/* arg = 1 the lock screen after waking up, 0 not */
+	ACT_GPU_TOP,		/* arg = 1 the GPU held at its top clock (a game's gpu_top), 0 not */
 	ACT_SCREEN_OFF,		/* arg = 1 backlight off (sleep, first stage), 0 back on */
 	ACT_SUSPEND,		/* sleep until woken (control answers NOTIFY_RESUMED) */
 	ACT_USB_DISK,		/* arg = 1 share the games partition again, 0 take it back */

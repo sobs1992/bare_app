@@ -35,6 +35,7 @@ struct wine_game {
 	int minimize;			/* "minimize": f1..f6, -1 F5 (games' own) */
 	bool trigger_volume;		/* "volume = triggers": L2, R2 */
 	int fps_limit;			/* "fps_limit": frames a second, 0 none */
+	bool gpu_top;			/* "gpu = top": the GPU at its top clock (game_def.gpu_top) */
 	/* [keys] as written: a control's action or a stick's use, "" not
 	 * given; the D-pad's use, the sticks' direction keys ([0] stick_up..,
 	 * [1] rstick_up..) */
@@ -103,6 +104,8 @@ static bool ini_value(const char *section, const char *key, const char *value, v
 		g->trigger_volume = ini_yes(value);
 	else if (!strcasecmp(key, "fps_limit"))
 		g->fps_limit = game_fps_limit_parse(value, g->dir);
+	else if (!strcasecmp(key, "gpu"))
+		g->gpu_top = game_gpu_parse(value, g->dir);
 	return true;
 }
 
@@ -190,6 +193,7 @@ static void wine_info(int i, struct game_info *gi)
 		gi->minimize = g->minimize;
 		gi->trigger_volume = g->trigger_volume;
 		gi->fps_limit = g->fps_limit;
+		gi->gpu_top = g->gpu_top;
 	}
 }
 

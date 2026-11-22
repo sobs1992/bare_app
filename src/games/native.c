@@ -42,6 +42,7 @@ struct native_game {
 	bool gyro_on;			/* "gyro = <counts a degree>", "on", "off" */
 	float gyro_counts;
 	int fps_limit;			/* "fps_limit": frames a second, 0 none */
+	bool gpu_top;			/* "gpu = top": the GPU at its top clock (game_def.gpu_top) */
 	int stop_wait_ms;		/* "stop_wait": ms to end after SIGTERM, 0 the default */
 	/* SDL_BAREAPP_*: keys, gamepad, scale, filter, fps */
 	char keys[STR], gamepad[STR], scale[16], filter[16], fps[8];
@@ -113,6 +114,8 @@ static bool ini_value(const char *section, const char *key, const char *value, v
 		g->stop_wait_ms = atoi(value);
 	else if (!strcasecmp(key, "fps_limit"))
 		g->fps_limit = game_fps_limit_parse(value, g->id);
+	else if (!strcasecmp(key, "gpu"))
+		g->gpu_top = game_gpu_parse(value, g->id);
 	else
 		LOGW(TAG, "%s: unknown key \"%s\"", g->id, key);
 	return true;
@@ -235,6 +238,7 @@ static void native_info(int i, struct game_info *gi)
 	gi->gyro_on = g->gyro_on;
 	gi->gyro_counts = g->gyro_counts;
 	gi->fps_limit = g->fps_limit;
+	gi->gpu_top = g->gpu_top;
 	gi->cover = g->cover[0] ? g->cover : NULL;
 }
 

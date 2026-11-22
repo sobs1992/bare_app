@@ -430,7 +430,8 @@ static int read_ini(const char *path)
 			cfg.fill = !strcmp(value, "fill");
 		} else if (strcmp(key, "name") && strcmp(key, "render") && strcmp(key, "cover") &&
 			   strcmp(key, "minimize") && strcmp(key, "volume") && strcmp(key, "fps_limit") &&
-			   strncmp(key, "hint", 4)) {	/* bare_app's: the menu entry, its buttons, frames */
+			   strcmp(key, "gpu") &&
+			   strncmp(key, "hint", 4)) {	/* bare_app's: the menu entry, its buttons, frames, GPU */
 			msg("%s:%d: %s?", path, lineno, key);
 		}
 	}

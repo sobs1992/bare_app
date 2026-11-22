@@ -45,7 +45,7 @@ static struct game_info info(struct game_ref g)
 {
 	struct game_info gi = { .trigger_volume = g.def->trigger_volume, .minimize = -1,
 				.gyro_on = g.def->gyro_on, .gyro_counts = g.def->gyro_counts,
-				.fps_limit = g.def->fps_limit };
+				.fps_limit = g.def->fps_limit, .gpu_top = g.def->gpu_top };
 
 	if (g.def->info)
 		g.def->info(g.entry, &gi);
@@ -192,9 +192,23 @@ bool game_gyro(struct game_ref g, float *counts)
 	return gi.gyro_on;
 }
 
+bool game_gpu_top(struct game_ref g)
+{
+	return g.def ? info(g).gpu_top : false;
+}
+
 int game_fps_limit(struct game_ref g)
 {
 	return g.def ? info(g).fps_limit : 0;
+}
+
+bool game_gpu_parse(const char *value, const char *who)
+{
+	if (!strcasecmp(value, "top"))
+		return true;
+	if (strcasecmp(value, "auto"))
+		LOGW(TAG, "%s: gpu = %s? (top, auto)", who, value);
+	return false;
 }
 
 int game_fps_limit_parse(const char *value, const char *who)

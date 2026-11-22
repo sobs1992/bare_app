@@ -42,6 +42,7 @@ struct game_info {
 	bool gyro_on;		/* as game_def.gyro_on, gyro_counts */
 	float gyro_counts;
 	int fps_limit;		/* as game_def.fps_limit */
+	bool gpu_top;		/* as game_def.gpu_top */
 };
 
 struct game_def {
@@ -66,6 +67,12 @@ struct game_def {
 	/* The frame limit it runs with unless its options choose another
 	 * (frames a second, 0 none): what suits it on the device */
 	int fps_limit;
+	/* The GPU kept at its top clock while the game is in front and runs
+	 * (ACT_GPU_TOP, the platform's gpu_freq "hold"): for a game whose CPU
+	 * and GPU wait for each other, where the GPU's governor clocks down
+	 * between frames and the next frame is late (Need for Speed: Most
+	 * Wanted, its "gpu = top") */
+	bool gpu_top;
 	/*
 	 * Games found at run time (Windows games of the games partition):
 	 * how many entries there are, looked for again if rescan. NULL: one.
@@ -153,11 +160,15 @@ enum gp_button game_minimize_button(struct game_ref g, const struct platform *pf
 bool game_gyro(struct game_ref g, float *counts);
 /* Its frame limit unless its options choose another, frames a second (0: none) */
 int game_fps_limit(struct game_ref g);
+/* game_info.gpu_top of the entry */
+bool game_gpu_top(struct game_ref g);
 /* What a frame limit may be (frames a second), 0 none */
 #define GAME_FPS_MIN 10
 #define GAME_FPS_MAX 240
 /* "fps_limit" of a game's ini: a number of them or none (0); who for the log */
 int game_fps_limit_parse(const char *value, const char *who);
+/* "gpu" of a game's ini: "top" (game_def.gpu_top) or "auto"; who for the log */
+bool game_gpu_parse(const char *value, const char *who);
 /* The entry WHAT names: its directory's name (monkey1), its title, its
  * game_key() or, for a game of its own, its id (heroes3); false if none */
 bool game_find(const char *what, struct game_ref *out);

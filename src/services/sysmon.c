@@ -9,6 +9,7 @@
 
 #include <ctype.h>
 #include <dirent.h>
+#include <glob.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,7 +22,14 @@
 
 #define MAX_POLICIES 32
 #define MAX_PARTS 64		/* /proc/diskstats lines looked at */
-#define MAX_KIDS 8		/* processes whose CPU time is followed */
+#define MAX_KIDS 64		/* processes whose CPU time is followed (bare_app, the games' groups) */
+#define MAX_SCAN 1024		/* processes looked at in a sample */
+#define MAX_CLIENTS 16		/* the games' DRM clients followed */
+#define MAX_ENGINES 4		/* drm-engine-* names */
+#define ENGINE_NAME 24
+#define MAX_PROFILING 4		/* panfrost GPUs */
+#define FDINFO_LEN 2048
+#define BAT_AVG_KEEP 0.8	/* the battery's current: what the average keeps each sample */
 #define PATH_LEN 320
 
 struct ticks {
@@ -72,6 +80,22 @@ struct sysmon {
 	} disks[SYSMON_MAX_DISKS];
 	int nkids;
 	struct proc_ticks kids[MAX_KIDS];	/* last sample's, bare_app included */
+	/* the games' GPU time by DRM client (last sample's), the engines' names */
+	int nclients;
+	struct gpu_client {
+		unsigned long long id;
+		unsigned long long ns[MAX_ENGINES];
+	} clients[MAX_CLIENTS];
+	int nengines;
+	char engines[MAX_ENGINES][ENGINE_NAME];
+	/* panfrost counts the clients' time only with "profiling" on: on while
+	 * open, what it was put back at the close */
+	int nprof;
+	char prof_path[MAX_PROFILING][PATH_LEN];
+	char prof_old[MAX_PROFILING][8];
+	/* the battery's current, averaged (mA, the sign of bat_ma); valid if set */
+	double bat_avg_ma;
+	bool bat_avg_set;
 };
 
 /* ---- files ------------------------------------------------------------ */
@@ -375,6 +399,29 @@ static void find_disks(struct sysmon *s)
 	closedir(d);
 }
 
+/* panfrost's per-client GPU time (drm fdinfo) is counted only with profiling on */
+static void profiling_on(struct sysmon *s)
+{
+	char pattern[PATH_LEN], buf[8];
+	glob_t g;
+	size_t i;
+
+	path_of(s, pattern, "%s%s", "/sys/bus/platform/drivers/panfrost/*/profiling", "");
+	if (glob(pattern, 0, NULL, &g))
+		return;
+	for (i = 0; i < g.gl_pathc && s->nprof < MAX_PROFILING; i++) {
+		if (read_text_file(g.gl_pathv[i], buf, sizeof(buf)) <= 0)
+			continue;
+		buf[strcspn(buf, "\n")] = '\0';
+		copy_str(s->prof_path[s->nprof], PATH_LEN, g.gl_pathv[i]);
+		copy_str(s->prof_old[s->nprof], sizeof(s->prof_old[0]), buf);
+		s->nprof++;
+		if (strcmp(buf, "1"))
+			write_int_file(g.gl_pathv[i], 1);
+	}
+	globfree(&g);
+}
+
 struct sysmon *sysmon_open(const char *root)
 {
 	struct sysmon *s = calloc(1, sizeof(*s));
@@ -393,11 +440,17 @@ struct sysmon *sysmon_open(const char *root)
 	find_entry(s, "/sys/class/devfreq", is_gpu, s->gpu, sizeof(s->gpu));
 	find_entry(s, "/sys/class/power_supply", is_battery, s->battery, sizeof(s->battery));
 	find_disks(s);
+	profiling_on(s);
 	return s;
 }
 
 void sysmon_close(struct sysmon *s)
 {
+	if (!s)
+		return;
+	for (int i = 0; i < s->nprof; i++)
+		if (strcmp(s->prof_old[i], "1"))
+			write_int_file(s->prof_path[i], atoi(s->prof_old[i]));
 	free(s);
 }
 
@@ -559,6 +612,43 @@ static void sample_gpu(struct sysmon *s, struct sysmon_info *out)
 		out->gpu_max_mhz = (int)(hz / 1000000);
 }
 
+/*
+ * How long the charge lasts at the current (averaged over the samples: a
+ * game's load comes and goes), or how long until full on the charger. The
+ * charge when full from charge_full (the gauge's; the RK818's is 4000 mAh),
+ * the level from capacity. Unknown when the current is small (full, or
+ * idle on the charger) or the direction changed just now.
+ */
+static void battery_left(struct sysmon *s, struct sysmon_info *out, const char *status)
+{
+	const char *dir = "/sys/class/power_supply/%s%s";
+	long long uah = 0;
+	double ma = out->bat_ma, left_mah, avg;
+
+	out->bat_full_mah = 0;
+	out->bat_left_min = -1;
+	if (read_ll(s, &uah, dir, s->battery, "/charge_full") || uah <= 0)
+		read_ll(s, &uah, dir, s->battery, "/charge_full_design");
+	if (uah > 0)
+		out->bat_full_mah = (int)(uah / 1000);
+	/* a new average when the current turns round (the charger came or went) */
+	if (!s->bat_avg_set || (s->bat_avg_ma < 0) != (ma < 0)) {
+		s->bat_avg_ma = ma;
+		s->bat_avg_set = true;
+		return;		/* one reading is not enough */
+	}
+	avg = s->bat_avg_ma = s->bat_avg_ma * BAT_AVG_KEEP + ma * (1 - BAT_AVG_KEEP);
+	if (!out->bat_full_mah || out->bat_capacity < 0 || !strcmp(status, "Full"))
+		return;
+	if (avg < -20)
+		left_mah = out->bat_full_mah * out->bat_capacity / 100.0;
+	else if (avg > 50 && out->bat_capacity < 100)
+		left_mah = out->bat_full_mah * (100 - out->bat_capacity) / 100.0;
+	else
+		return;
+	out->bat_left_min = (int)(left_mah * 60 / (avg < 0 ? -avg : avg) + 0.5);
+}
+
 static void sample_battery(struct sysmon *s, struct sysmon_info *out)
 {
 	const char *dir = "/sys/class/power_supply/%s%s";
@@ -589,6 +679,7 @@ static void sample_battery(struct sysmon *s, struct sysmon_info *out)
 	out->bat_mv = (int)(uv / 1000);
 	out->bat_ma = (int)(ua / 1000);
 	out->bat_mw = (int)(uw / 1000);
+	battery_left(s, out, status);
 }
 
 /* /proc/diskstats: counters of the known disks; every line's numbers and
@@ -736,8 +827,8 @@ static void sample_disks(struct sysmon *s, struct sysmon_info *out, uint64_t dt)
 }
 
 /* Name, parent, CPU ticks and resident pages from /proc/PID/stat */
-static int read_proc(const struct sysmon *s, int pid, char *name, int *ppid,
-		     unsigned long long *ticks, long *rss)
+static int read_proc(const struct sysmon *s, int pid, char name[SYSMON_NAME], int *ppid,
+		     int *pgrp, unsigned long long *ticks, long *rss)
 {
 	char buf[1024], num[16], *open, *close;
 	unsigned long long utime, stime;
@@ -756,65 +847,230 @@ static int read_proc(const struct sysmon *s, int pid, char *name, int *ppid,
 	/* after the name: state ppid pgrp session tty tpgid flags minflt cminflt
 	 * majflt cmajflt utime stime cutime cstime priority nice threads
 	 * itrealvalue starttime vsize rss */
-	if (sscanf(close + 2, "%*s %d %*s %*s %*s %*s %*s %*s %*s %*s %*s %llu %llu "
-		   "%*s %*s %*s %*s %*s %*s %*s %*s %ld", ppid, &utime, &stime, rss) != 4)
+	if (sscanf(close + 2, "%*s %d %d %*s %*s %*s %*s %*s %*s %*s %*s %llu %llu "
+		   "%*s %*s %*s %*s %*s %*s %*s %*s %ld", ppid, pgrp, &utime, &stime, rss) != 5)
 		return -1;
 	*ticks = utime + stime;
 	return 0;
 }
 
-static void add_proc(struct sysmon *s, struct sysmon_info *out, int pid, bool self,
-		     struct proc_ticks *seen, int *nseen, uint64_t dt)
-{
-	struct sysmon_proc *p;
+struct scanned {
+	int pid, ppid, pgrp;
 	unsigned long long ticks;
-	char name[SYSMON_NAME];
-	int ppid, i;
 	long rss;
+	char name[SYSMON_NAME];
+};
 
-	if (out->nprocs == SYSMON_MAX_PROCS || read_proc(s, pid, name, &ppid, &ticks, &rss))
-		return;
-	if (!self && ppid != out->procs[0].pid)
-		return;
-	p = &out->procs[out->nprocs++];
-	memcpy(p->name, name, sizeof(p->name));
-	p->pid = pid;
-	p->self = self;
-	p->cpu = -1;
-	p->rss_mb = (uint32_t)(rss * s->page_kb / 1024);
-	for (i = 0; i < s->nkids && dt; i++)
-		if (s->kids[i].pid == pid && ticks >= s->kids[i].ticks)
-			p->cpu = (int)((ticks - s->kids[i].ticks) * 100000ULL / (s->clk_tck * dt));
-	if (*nseen < MAX_KIDS)
-		seen[(*nseen)++] = (struct proc_ticks){ pid, ticks };
+/* The CPU ticks of pid since the last sample: all of them for a process
+ * that was not there then (started meanwhile); -1 without a last sample */
+static long long ticks_since(const struct sysmon *s, int pid, unsigned long long ticks, uint64_t dt)
+{
+	int i;
+
+	if (!dt)
+		return -1;
+	for (i = 0; i < s->nkids; i++)
+		if (s->kids[i].pid == pid)
+			return ticks >= s->kids[i].ticks ? (long long)(ticks - s->kids[i].ticks) : 0;
+	return (long long)ticks;
 }
 
-/* bare_app itself and the processes it started (the games) */
+static int engine_index(struct sysmon *s, const char *name, size_t len)
+{
+	int i;
+
+	for (i = 0; i < s->nengines; i++)
+		if (strlen(s->engines[i]) == len && !strncmp(s->engines[i], name, len))
+			return i;
+	if (s->nengines == MAX_ENGINES || len >= ENGINE_NAME)
+		return -1;
+	memcpy(s->engines[s->nengines], name, len);
+	s->engines[s->nengines][len] = '\0';
+	return s->nengines++;
+}
+
+/*
+ * The GPU time of one process's DRM clients (its files on /dev/dri, their
+ * fdinfo: "drm-client-id", "drm-engine-fragment: 123 ns") into cur (a
+ * client once, however many files share it) and what each engine ran for
+ * them since the last sample into delta.
+ */
+static void proc_gpu(struct sysmon *s, int pid, struct gpu_client *cur, int *ncur,
+		     unsigned long long delta[MAX_ENGINES])
+{
+	char path[PATH_LEN], num[16], rel[64], link[64], info[FDINFO_LEN];
+	struct dirent *de;
+	DIR *d;
+
+	snprintf(num, sizeof(num), "%d", pid);
+	path_of(s, path, "/proc/%s%s", num, "/fd");
+	d = opendir(path);
+	if (!d)
+		return;
+	while ((de = readdir(d)) && *ncur < MAX_CLIENTS) {
+		struct gpu_client c = { 0 };
+		char *line, *save = NULL;
+		bool has_id = false, any = false;
+		ssize_t n;
+		int i, k;
+
+		if (de->d_name[0] < '0' || de->d_name[0] > '9')
+			continue;
+		snprintf(rel, sizeof(rel), "/fd/%.15s", de->d_name);
+		path_of(s, path, "/proc/%s%s", num, rel);
+		n = readlink(path, link, sizeof(link) - 1);
+		if (n < 9)
+			continue;
+		link[n] = '\0';
+		if (strncmp(link, "/dev/dri/", 9))
+			continue;
+		snprintf(rel, sizeof(rel), "/fdinfo/%.15s", de->d_name);
+		if (read_text(s, info, sizeof(info), "/proc/%s%s", num, rel) <= 0)
+			continue;
+		for (line = strtok_r(info, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+			char *colon = strchr(line, ':');
+
+			if (!colon)
+				continue;
+			if (!strncmp(line, "drm-client-id:", 14)) {
+				c.id = strtoull(colon + 1, NULL, 10);
+				has_id = true;
+			} else if (!strncmp(line, "drm-engine-", 11)) {
+				k = engine_index(s, line + 11, (size_t)(colon - line - 11));
+				if (k >= 0) {
+					c.ns[k] = strtoull(colon + 1, NULL, 10);
+					any = true;
+				}
+			}
+		}
+		if (!has_id || !any)
+			continue;
+		for (i = 0; i < *ncur && cur[i].id != c.id; i++)
+			;
+		if (i < *ncur)
+			continue;	/* the same client by another file */
+		cur[(*ncur)++] = c;
+		for (i = 0; i < s->nclients; i++)
+			if (s->clients[i].id == c.id)
+				for (k = 0; k < MAX_ENGINES; k++)
+					if (c.ns[k] > s->clients[i].ns[k])
+						delta[k] += c.ns[k] - s->clients[i].ns[k];
+	}
+	closedir(d);
+}
+
+/*
+ * bare_app itself, then each game it started: the process bare_app started
+ * and every process of its process group (game_proc.c puts a game in a group
+ * of its own: Wine's server and the .exe are there too, though not its
+ * children). A game's CPU is all its processes' added up, its name the
+ * busiest one's, its GPU the busiest engine over its DRM clients.
+ */
 static void sample_procs(struct sysmon *s, struct sysmon_info *out, uint64_t dt)
 {
+	static struct scanned scan[MAX_SCAN];
 	struct proc_ticks seen[MAX_KIDS];
+	struct gpu_client cur[MAX_CLIENTS];
 	char path[PATH_LEN];
 	struct dirent *de;
-	int nseen = 0;
+	int nscan = 0, nseen = 0, ncur = 0, self = (int)getpid(), i, k;
+	long long busiest_ticks[SYSMON_MAX_PROCS];
+	long best_rss[SYSMON_MAX_PROCS];
+	unsigned long long gpu_ns[SYSMON_MAX_PROCS][MAX_ENGINES];
 	DIR *d;
 
 	out->nprocs = 0;
-	add_proc(s, out, (int)getpid(), true, seen, &nseen, dt);
-	if (!out->nprocs)
-		return;
+	out->gpu_busy = -1;
+	memset(gpu_ns, 0, sizeof(gpu_ns));
 	path_of(s, path, "%s%s", "/proc", "");
 	d = opendir(path);
-	if (d) {
-		while ((de = readdir(d)) && out->nprocs < SYSMON_MAX_PROCS) {
-			int pid = atoi(de->d_name);
+	if (!d)
+		return;
+	while ((de = readdir(d)) && nscan < MAX_SCAN) {
+		struct scanned *p = &scan[nscan];
 
-			if (pid > 0 && pid != out->procs[0].pid)
-				add_proc(s, out, pid, false, seen, &nseen, dt);
+		p->pid = atoi(de->d_name);
+		if (p->pid > 0 &&
+		    !read_proc(s, p->pid, p->name, &p->ppid, &p->pgrp, &p->ticks, &p->rss))
+			nscan++;
+	}
+	closedir(d);
+
+	/* bare_app first */
+	for (i = 0; i < nscan && scan[i].pid != self; i++)
+		;
+	if (i == nscan)
+		return;
+	{
+		struct sysmon_proc *p = &out->procs[out->nprocs++];
+		long long t = ticks_since(s, self, scan[i].ticks, dt);
+
+		memcpy(p->name, scan[i].name, sizeof(p->name));
+		p->pid = self;
+		p->self = true;
+		p->cpu = t < 0 ? -1 : (int)(t * 100000LL / (s->clk_tck * (long long)dt));
+		p->rss_mb = (uint32_t)(scan[i].rss * s->page_kb / 1024);
+		p->nmembers = 1;
+		p->gpu = -1;
+		seen[nseen++] = (struct proc_ticks){ self, scan[i].ticks };
+	}
+	/* the games: bare_app's children, each with its group */
+	for (i = 0; i < nscan && out->nprocs < SYSMON_MAX_PROCS; i++) {
+		struct sysmon_proc *p;
+
+		if (scan[i].ppid != self)
+			continue;
+		p = &out->procs[out->nprocs];
+		memset(p, 0, sizeof(*p));
+		memcpy(p->name, scan[i].name, sizeof(p->name));
+		p->pid = scan[i].pgrp;
+		p->cpu = dt ? 0 : -1;
+		p->gpu = -1;
+		busiest_ticks[out->nprocs] = -1;
+		best_rss[out->nprocs] = -1;
+		out->nprocs++;
+	}
+	for (i = 0; i < nscan; i++) {
+		long long t;
+
+		for (k = 1; k < out->nprocs; k++)
+			if (scan[i].pgrp == out->procs[k].pid ||
+			    (scan[i].ppid == self && scan[i].pid == out->procs[k].pid))
+				break;
+		if (k == out->nprocs)
+			continue;
+		out->procs[k].nmembers++;
+		out->procs[k].rss_mb += (uint32_t)(scan[i].rss * s->page_kb / 1024);
+		t = ticks_since(s, scan[i].pid, scan[i].ticks, dt);
+		if (t >= 0)
+			out->procs[k].cpu += (int)(t * 100000LL / (s->clk_tck * (long long)dt));
+		/* the name: the busiest one, else (no loads yet) the biggest */
+		if (t > busiest_ticks[k] || (t < 0 && scan[i].rss > best_rss[k])) {
+			busiest_ticks[k] = t;
+			best_rss[k] = scan[i].rss;
+			memcpy(out->procs[k].name, scan[i].name, sizeof(out->procs[k].name));
 		}
-		closedir(d);
+		if (nseen < MAX_KIDS)
+			seen[nseen++] = (struct proc_ticks){ scan[i].pid, scan[i].ticks };
+		proc_gpu(s, scan[i].pid, cur, &ncur, gpu_ns[k]);
+	}
+	for (k = 1; k < out->nprocs && dt; k++) {
+		unsigned long long top = 0;
+		int e;
+
+		if (!s->nclients && ncur)
+			continue;	/* the first sample of the clients: no delta */
+		for (e = 0; e < MAX_ENGINES; e++)
+			top = gpu_ns[k][e] > top ? gpu_ns[k][e] : top;
+		if (!ncur)
+			continue;	/* no DRM client: no GPU */
+		out->procs[k].gpu = percent(top, dt * 1000000ULL);
+		out->gpu_busy = MAX(out->gpu_busy, out->procs[k].gpu);
 	}
 	memcpy(s->kids, seen, sizeof(seen[0]) * nseen);
 	s->nkids = nseen;
+	memcpy(s->clients, cur, sizeof(cur[0]) * ncur);
+	s->nclients = ncur;
 }
 
 void sysmon_sample(struct sysmon *s, uint64_t now, struct sysmon_info *out)

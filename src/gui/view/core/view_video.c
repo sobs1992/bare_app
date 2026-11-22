@@ -201,8 +201,17 @@ static void game_active(void)
 	static char last[GAME_KEY_SIZE];
 	char key[GAME_KEY_SIZE] = "";
 
+	static int gpu_top = -1;
+	int top;
+
 	if (vcore.video_game && (!vcore.video_minimized || minimized_runs))
 		game_key(vcore.game, key);
+	/* the GPU at its top clock: a game that wants it, in front and going on */
+	top = vcore.video_game && !vcore.video_minimized && !held_for_sleep && game_gpu_top(vcore.game);
+	if (top != gpu_top) {
+		gpu_top = top;
+		gui_action_post(ACT_GPU_TOP, top);
+	}
 	if (!strcmp(key, last))
 		return;
 	memcpy(last, key, sizeof(last));
@@ -352,6 +361,7 @@ void view_video_hold(bool hold)
 			return;
 		game_proc_pause(vcore.video_game);
 		held_for_sleep = true;
+		game_active();
 		LOGI(TAG, "%s held while the screen is off", vcore.game.def->id);
 		return;
 	}
@@ -363,6 +373,7 @@ void view_video_hold(bool hold)
 		frames_restart(false);	/* the time held is no hitch */
 		LOGI(TAG, "%s goes on", vcore.game.def->id);
 	}
+	game_active();
 #else
 	(void)hold;
 	(void)held_for_sleep;

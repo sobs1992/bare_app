@@ -236,6 +236,24 @@ static void choice_set(int which, int v)
 	ctx_unlock(CTX_SYSTEM);
 }
 
+/* "<gpu_freq> hold": the GPU's lowest clock up to its top while a game
+ * wants it (game_def.gpu_top); "release" lets the governor choose again */
+static void gpu_top(bool on)
+{
+	static int held = -1;
+	const char *argv[] = { choice_cmd[SYS_GPU], on ? "hold" : "release", NULL };
+	int status;
+
+	if (!choice_cmd[SYS_GPU] || held == on)
+		return;
+	held = on;
+	status = run_cmd(argv, NULL, 0);
+	if (status)
+		LOGW("system", "%s %s failed (status %d)", argv[0], argv[1], status);
+	else
+		LOGI("system", "GPU %s", on ? "held at its top clock" : "released");
+}
+
 static int system_init(const struct control_env *env)
 {
 	const char *pf_cmd[SYS_COUNT] = {
@@ -257,6 +275,7 @@ static int system_init(const struct control_env *env)
 		ch[i].now = choice_read(i);
 		LOGI("system", "%s %d, %d to choose from", sys_choices[i].what, ch[i].now, ch[i].n);
 	}
+	gpu_top(false);	/* a hold left by an earlier run (it was killed) goes */
 	/* this unit's name, else the platform's */
 	e = getenv("BARE_APP_UNIT");
 	if (!(e && *e) && env->pf->unit) {
@@ -306,6 +325,8 @@ static void system_action(const struct gui_action *a)
 		set_clock(a->str);
 	} else if (a->type == ACT_SET_GPU_FREQ) {
 		choice_set(SYS_GPU, a->arg);
+	} else if (a->type == ACT_GPU_TOP) {
+		gpu_top(a->arg != 0);
 	} else if (a->type == ACT_SET_CHARGE_LIMIT) {
 		choice_set(SYS_CHARGE, a->arg);
 	} else if (a->type == ACT_INPUT_DEVICES) {

@@ -85,6 +85,7 @@ struct sysmon_view {
 	struct row fps, clusters[SYSMON_MAX_CLUSTERS], gpu, ram, temps, battery;
 	struct row disks[SYSMON_MAX_DISKS], procs[SYSMON_MAX_PROCS];
 	lv_obj_t *mounts[SYSMON_MAX_DISKS];
+	lv_obj_t *game_lines[SYSMON_MAX_PROCS];	/* under a game's row: its title, its busiest process */
 	lv_obj_t *graph;	/* under the FPS row, NULL without it */
 	lv_obj_t *mini, *mini_text, *mini_graph;	/* SYSMON_FRAMES */
 	bool frames_only;	/* the mode shown */
@@ -291,8 +292,18 @@ static void build(struct sysmon_view *m, const struct sysmon_info *in)
 			lv_obj_set_style_text_color(m->mounts[i], UI_COLOR_DIM, 0);
 		}
 	}
-	for (i = 0; i < in->nprocs; i++)
-		row_new(m, &m->procs[i], in->procs[i].name, 1, false);
+	memset(m->game_lines, 0, sizeof(m->game_lines));
+	for (i = 0; i < in->nprocs; i++) {
+		row_new(m, &m->procs[i], in->procs[i].self ? in->procs[i].name : "Game", 1, false);
+		if (in->procs[i].self)
+			continue;
+		m->game_lines[i] = label_new(m->body, 0);
+		lv_obj_set_width(m->game_lines[i], LV_PCT(100));
+		lv_label_set_long_mode(m->game_lines[i], LV_LABEL_LONG_MODE_DOTS);
+		lv_obj_set_height(m->game_lines[i], lv_font_get_line_height(SYSMON_FONT));
+		lv_obj_set_style_pad_left(m->game_lines[i], TITLE_W + COL_GAP, 0);
+		lv_obj_set_style_text_color(m->game_lines[i], UI_COLOR_DIM, 0);
+	}
 	m->built = true;
 }
 
@@ -336,9 +347,17 @@ static void show_memory(struct sysmon_view *m, const struct sysmon_info *in)
 	int len;
 
 	if (m->layout.gpu) {
-		snprintf(buf, sizeof(buf), "%d / %d %s", in->gpu_mhz, in->gpu_max_mhz, "MHz");
+		/* busy as a game uses it (the bar), else only the clock */
+		if (in->gpu_busy >= 0) {
+			snprintf(buf, sizeof(buf), "%d%%  %d / %d %s", in->gpu_busy, in->gpu_mhz,
+				 in->gpu_max_mhz, "MHz");
+			set_bar(m->gpu.bar[0], in->gpu_busy, in->gpu_busy >= HOT_LOAD);
+		} else {
+			snprintf(buf, sizeof(buf), "%d / %d %s", in->gpu_mhz, in->gpu_max_mhz, "MHz");
+			set_bar(m->gpu.bar[0], in->gpu_mhz * 100 / in->gpu_max_mhz, false);
+		}
 		ui_set_text(m->gpu.value, buf);
-		set_bar(m->gpu.bar[0], in->gpu_mhz * 100 / in->gpu_max_mhz, false);
+		set_color(m->gpu.value, in->gpu_busy >= HOT_LOAD);
 	}
 	len = snprintf(buf, sizeof(buf), "%u / %u %s", in->mem_used_mb, in->mem_total_mb,
 		       "MB");
@@ -381,19 +400,23 @@ static void show_temps(struct sysmon_view *m, const struct sysmon_info *in)
 
 static void show_battery(struct sysmon_view *m, const struct sysmon_info *in)
 {
-	char buf[96], volts[16], watts[16];
-	int mw = in->bat_mw < 0 ? -in->bat_mw : in->bat_mw;
+	char buf[128], volts[16], watts[16];
+	int mw = in->bat_mw < 0 ? -in->bat_mw : in->bat_mw, len;
 
 	if (!m->layout.battery)
 		return;
 	fmt_fixed(volts, sizeof(volts), (in->bat_mv + 5) / 10, 2);
 	fmt_fixed(watts, sizeof(watts), (mw + 5) / 10, 2);
 	if (in->bat_capacity >= 0)
-		snprintf(buf, sizeof(buf), "%d%%  %s %s  %+d %s  %s %s", in->bat_capacity, volts,
-			 "V", in->bat_ma, "mA", watts, "W");
+		len = snprintf(buf, sizeof(buf), "%d%%  %s %s  %+d %s  %s %s", in->bat_capacity,
+			       volts, "V", in->bat_ma, "mA", watts, "W");
 	else
-		snprintf(buf, sizeof(buf), "%s %s  %+d %s  %s %s", volts, "V", in->bat_ma,
-			 "mA", watts, "W");
+		len = snprintf(buf, sizeof(buf), "%s %s  %+d %s  %s %s", volts, "V", in->bat_ma,
+			       "mA", watts, "W");
+	/* how long it lasts at this rate, or until full */
+	if (in->bat_left_min >= 0 && len < (int)sizeof(buf))
+		snprintf(buf + len, sizeof(buf) - len, "  %s%d:%02d", in->bat_ma < 0 ? "~" : "full ~",
+			 in->bat_left_min / 60, in->bat_left_min % 60);
 	ui_set_text(m->battery.value, buf);
 	set_bar(m->battery.bar[0], in->bat_capacity, in->bat_capacity >= 0 && in->bat_capacity < 15);
 }
@@ -747,19 +770,36 @@ static void on_tick(lv_timer_t *t)
 
 static void show_procs(struct sysmon_view *m, const struct sysmon_info *in)
 {
-	char buf[80], rss[32];
+	char buf[96], rss[32];
 	int i;
 
 	for (i = 0; i < in->nprocs; i++) {
 		const struct sysmon_proc *p = &in->procs[i];
+		int len;
 
 		fmt_mb(rss, sizeof(rss), p->rss_mb);
 		if (p->cpu >= 0)
-			snprintf(buf, sizeof(buf), "%d%%  %s", p->cpu, rss);
+			len = snprintf(buf, sizeof(buf), "%d%%  %s", p->cpu, rss);
 		else
-			snprintf(buf, sizeof(buf), "...  %s", rss);
+			len = snprintf(buf, sizeof(buf), "...  %s", rss);
+		if (p->gpu >= 0 && len < (int)sizeof(buf))
+			snprintf(buf + len, sizeof(buf) - len, "  GPU %d%%", p->gpu);
 		ui_set_text(m->procs[i].value, buf);
-		set_bar(m->procs[i].bar[0], p->cpu, p->cpu >= HOT_LOAD);
+		/* a game's CPU over all its threads: the bar is of one core, full past it */
+		set_bar(m->procs[i].bar[0], p->cpu, p->cpu >= HOT_LOAD * (p->self ? 1 : 2));
+		if (m->game_lines[i]) {
+			struct game_ref g = view_game();
+			char line[96];
+
+			if (g.def && p->nmembers > 1)
+				snprintf(line, sizeof(line), "%s (%s, %d processes)", game_title(g), p->name,
+					 p->nmembers);
+			else if (g.def)
+				snprintf(line, sizeof(line), "%s (%s)", game_title(g), p->name);
+			else
+				snprintf(line, sizeof(line), "%s", p->name);
+			ui_set_text(m->game_lines[i], line);
+		}
 	}
 }
 

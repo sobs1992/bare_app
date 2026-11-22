@@ -73,6 +73,16 @@ static void on_signal(int fd, short revents, void *ud)
 	mainloop_quit(ud);
 }
 
+#define LOG_CHECK_MS 30000	/* how often the log's size is looked at */
+#define LOG_MAX (4L << 20)	/* bytes: cut to its last LOG_KEEP past this */
+#define LOG_KEEP (512L << 10)
+
+static void on_log_check(void *ud)
+{
+	(void)ud;
+	log_cap(LOG_MAX, LOG_KEEP);
+}
+
 int main(int argc, char **argv)
 {
 	static const struct option opts[] = {
@@ -148,6 +158,7 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	mainloop_add_fd(ml, sfd, POLLIN, on_signal, ml);
+	mainloop_add_timer(ml, LOG_CHECK_MS, LOG_CHECK_MS, on_log_check, NULL);
 
 #ifdef CONFIG_SETTINGS_FILE
 	/* BARE_APP_CONFIG: another settings file (tests: pc-mem has none) */

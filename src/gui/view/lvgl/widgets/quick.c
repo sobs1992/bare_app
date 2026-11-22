@@ -7,6 +7,11 @@
  *   volume      a slider (CTX_AUDIO)
  *   output      auto, speaker, headphones: A or Left, Right (CTX_AUDIO)
  *   Wi-Fi       on or off, the network: A (CTX_WIFI)
+ *   monitor     the system monitor: off, everything, over a game only its
+ *               frames (CTX_SYSMON; as F5 held)
+ *   battery     its level; A opens its screen (a game in front is
+ *               minimised first)
+ *   power       A: the power menu (sleep, restart, turn off)
  *
  * A row the device has not got is hidden; Wi-Fi without its adapter (the
  * GO Ultra's is on USB) says it is not there. More settings are more rows
@@ -25,7 +30,7 @@
 #define STEP 5		/* percent per slider step */
 #define BRIGHT_MIN 5	/* the backlight never quite off */
 
-enum row_id { Q_BRIGHTNESS, Q_VOLUME, Q_OUTPUT, Q_WIFI, Q_COUNT };
+enum row_id { Q_BRIGHTNESS, Q_VOLUME, Q_OUTPUT, Q_WIFI, Q_SYSMON, Q_BATTERY, Q_POWER, Q_COUNT };
 
 struct qrow {
 	lv_obj_t *obj, *value, *slider;
@@ -38,6 +43,7 @@ struct quick {
 	int shown_brightness, shown_volume;	/* -2: nothing yet */
 	enum audio_output output;
 	bool wifi_on;
+	enum sysmon_mode sysmon;	/* shown now */
 };
 
 static lv_obj_t *quick_root;	/* shown */
@@ -51,6 +57,9 @@ static const struct {
 	[Q_VOLUME]     = { LV_SYMBOL_VOLUME_MAX, S_VOLUME, true },
 	[Q_OUTPUT]     = { LV_SYMBOL_AUDIO, S_OUTPUT, false },
 	[Q_WIFI]       = { LV_SYMBOL_WIFI, S_WIFI, false },
+	[Q_SYSMON]     = { LV_SYMBOL_BARS, S_SYSMON, false },
+	[Q_BATTERY]    = { LV_SYMBOL_CHARGE, S_BATT, false },
+	[Q_POWER]      = { LV_SYMBOL_POWER, S_POWER, false },
 };
 
 static int row_of(struct quick *q, lv_obj_t *obj)
@@ -75,6 +84,8 @@ static void hints(struct quick *q, int id)
 	if (id >= 0 && rows[id].slider)
 		footer_set(q->footer, LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, tr(S_CHANGE), "B", tr(S_CLOSE),
 			   NULL);
+	else if (id == Q_BATTERY || id == Q_POWER)
+		footer_set(q->footer, "B", tr(S_CLOSE), "A", tr(S_HOME_OPEN), NULL);
 	else
 		footer_set(q->footer, "B", tr(S_CLOSE), "A", tr(S_CHANGE), NULL);
 }
@@ -110,6 +121,36 @@ static void change(struct quick *q, int id, int dir)
 		if (view_ctx() && view_ctx()->wifi.available)
 			gui_action_post(ACT_WIFI_ENABLE, !q->wifi_on);
 		break;
+	case Q_SYSMON: {
+		/* the F5 order: off, everything, the frames (over a game) */
+		bool game = view_video_shown() != VIDEO_NONE;
+		enum sysmon_mode next;
+
+		if (dir < 0)
+			next = q->sysmon == SYSMON_HIDDEN ? (game ? SYSMON_FRAMES : SYSMON_FULL)
+			     : q->sysmon == SYSMON_FRAMES ? SYSMON_FULL : SYSMON_HIDDEN;
+		else
+			next = q->sysmon == SYSMON_HIDDEN ? SYSMON_FULL
+			     : q->sysmon == SYSMON_FULL && game ? SYSMON_FRAMES : SYSMON_HIDDEN;
+		gui_action_post(ACT_SYSMON, next);
+		break;
+	}
+	case Q_BATTERY:
+		if (dir)
+			return;
+		quick_show(false);
+		if (view_video_shown() == VIDEO_GAME) {
+			/* as the minimise button does, then the screen over home */
+			view_video_minimize();
+			gui_action_post(ACT_BACK, 0);
+		}
+		if (view_ctx() && ctx_screen(view_ctx()) != SCREEN_BATTERY)
+			gui_action_post(ACT_OPEN_SCREEN, SCREEN_BATTERY);
+		break;
+	case Q_POWER:
+		if (!dir)
+			view_power_menu();	/* it takes this menu's place */
+		break;
 	default:
 		break;
 	}
@@ -137,10 +178,13 @@ static void on_click(lv_event_t *e)
 static void on_focused(lv_event_t *e)
 {
 	struct quick *q = lv_event_get_user_data(e);
-	int id = row_of(q, lv_event_get_target_obj(e));
+	lv_obj_t *obj = lv_event_get_target_obj(e);
+	int id = row_of(q, obj);
 
-	if (id >= 0)
+	if (id >= 0) {
 		hints(q, id);
+		lv_obj_scroll_to_view(obj, LV_ANIM_ON);	/* more rows than the panel's height */
+	}
 }
 
 static lv_obj_t *label_new(lv_obj_t *parent, lv_color_t color)
@@ -329,6 +373,36 @@ static void update_wifi(struct quick *q, const struct gui_ctx *c)
 	ui_set_text(r->value, text);
 }
 
+/* Off, everything, the frames: as F5 held leaves it */
+static void update_sysmon(struct quick *q, const struct gui_ctx *c)
+{
+	struct qrow *r = &q->rows[Q_SYSMON];
+
+	lv_obj_set_hidden(r->obj, !c->sysmon.available);
+	q->sysmon = !c->sysmon.shown ? SYSMON_HIDDEN : c->sysmon.frames_only ? SYSMON_FRAMES : SYSMON_FULL;
+	ui_set_text(r->value, tr(q->sysmon == SYSMON_HIDDEN ? S_OFF
+				 : q->sysmon == SYSMON_FRAMES ? S_SYSMON_FRAMES : S_SYSMON_FULL));
+}
+
+/* The level, a bolt on the charger; A opens the battery's screen */
+static void update_battery(struct quick *q, const struct gui_ctx *c)
+{
+	struct qrow *r = &q->rows[Q_BATTERY];
+	char text[32];
+
+#ifndef CONFIG_SCREEN_BATTERY
+	lv_obj_set_hidden(r->obj, true);
+	return;
+#endif
+	lv_obj_set_hidden(r->obj, !c->power.available);
+	if (c->power.capacity >= 0)
+		snprintf(text, sizeof(text), "%s%d%%  " LV_SYMBOL_RIGHT,
+			 c->power.charging ? LV_SYMBOL_CHARGE " " : "", c->power.capacity);
+	else
+		snprintf(text, sizeof(text), LV_SYMBOL_RIGHT);
+	ui_set_text(r->value, text);
+}
+
 static void quick_update(void *self, const struct gui_ctx *c, uint32_t changed)
 {
 	struct quick *q = self;
@@ -350,6 +424,12 @@ static void quick_update(void *self, const struct gui_ctx *c, uint32_t changed)
 		update_audio(q, c);
 	if (changed & CTX_WIFI)
 		update_wifi(q, c);
+	if (changed & CTX_SYSMON)
+		update_sysmon(q, c);
+	if (changed & CTX_POWER)
+		update_battery(q, c);
+	if (changed == CTX_ALL)
+		ui_set_text(q->rows[Q_POWER].value, LV_SYMBOL_RIGHT);
 	/* the focused row went away (or none yet): the first one there is */
 	f = lv_group_get_focused(q->group);
 	if (!f || lv_obj_is_hidden(f)) {
@@ -377,7 +457,7 @@ static void quick_deinit(void *self)
 
 static const struct widget_ops quick_widget = {
 	.name = "quick",
-	.deps = CTX_DISPLAY | CTX_AUDIO | CTX_WIFI,
+	.deps = CTX_DISPLAY | CTX_AUDIO | CTX_WIFI | CTX_SYSMON | CTX_POWER,
 	.init = quick_init,
 	.update = quick_update,
 	.deinit = quick_deinit,
