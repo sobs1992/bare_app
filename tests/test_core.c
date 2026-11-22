@@ -3353,13 +3353,11 @@ static void fcard_progress(const struct files_progress *p, void *ud)
 
 static struct files_job *fcard_job(enum files_op op, const char *dir, const char *name, const char *src)
 {
-	struct files_job *j = files_job_new(op, src ? 1 : 0, op == FILES_SAVE ? "text\n" : NULL, 5);
+	struct files_job *j = files_job_new(op, &src, src ? 1 : 0, op == FILES_SAVE ? "text\n" : NULL, 5);
 
 	if (j) {
 		snprintf(j->dir, sizeof(j->dir), "%s", dir);
 		snprintf(j->name, sizeof(j->name), "%s", name ? name : "");
-		if (src)
-			snprintf(j->src[0], sizeof(j->src[0]), "%s", src);
 	}
 	return j;
 }
@@ -3490,6 +3488,183 @@ static void test_files_card(void)
 	snprintf(p, sizeof(p), "chmod -R u+w %s; rm -rf %s", root, root);
 	r = system(p);
 	(void)r;
+}
+
+/* ---- the size of directories (FILES_SIZE) ---- */
+
+static void fsize_file(const char *dir, const char *name, size_t bytes)
+{
+	char p[PATH_MAX];
+	FILE *f;
+
+	snprintf(p, sizeof(p), "%s/%s", dir, name);
+	f = fopen(p, "w");
+	if (!f) {
+		CHECK(!"fopen");
+		return;
+	}
+	for (size_t i = 0; i < bytes; i++)
+		fputc('x', f);
+	fclose(f);
+}
+
+/* files_run() of a FILES_SIZE job of the sources under root; cancel set
+ * before it starts when asked */
+static struct files_progress fsize_run(const char *root, const char *const *src, int n, bool cancel)
+{
+	char **paths = calloc((size_t)n, sizeof(*paths));
+	struct files_job *j = NULL;
+	volatile bool stop = cancel;
+
+	memset(&fcard_last, 0, sizeof(fcard_last));
+	for (int i = 0; paths && i < n; i++)
+		if (asprintf(&paths[i], "%s/%s", root, src[i]) < 0)
+			paths[i] = NULL;
+	if (paths)
+		j = files_job_new(FILES_SIZE, (const char *const *)paths, n, NULL, 0);
+	for (int i = 0; paths && i < n; i++)
+		free(paths[i]);
+	free(paths);
+	if (!j) {
+		CHECK(!"job");
+		return fcard_last;
+	}
+	CHECK(!files_job_on_card(j));		/* it writes nothing */
+	files_run(j, fcard_progress, NULL, &stop);
+	free(j);
+	return fcard_last;
+}
+
+/* A job's sources at their own length: all there, the same after a copy
+ * of the block, the text after them */
+static void test_files_job(void)
+{
+	const char *src[] = { "/a", "/games/a long name/with spaces", "", "/x/y/z" };
+	struct files_job *j = files_job_new(FILES_COPY, src, 4, "hello", 5), *c;
+	struct files_job *none = files_job_new(FILES_SAVE, NULL, 0, "t", 1);
+
+	CHECK(j && j->n == 4);
+	for (int i = 0; j && i < 4; i++)
+		CHECK(!strcmp(files_job_src(j, i), src[i]));
+	CHECK(j && j->text && !strcmp(j->text, "hello") && j->len == 5);
+	CHECK(j && j->size < sizeof(*j) + 4 * sizeof(size_t) + 64);	/* not PATH_MAX each */
+	c = j ? files_job_dup(j) : NULL;
+	free(j);			/* the copy stands alone */
+	for (int i = 0; c && i < 4; i++)
+		CHECK(!strcmp(files_job_src(c, i), src[i]));
+	CHECK(c && !strcmp(c->text, "hello"));
+	CHECK(none && none->n == 0 && !strcmp(none->text, "t"));
+	free(c);
+	free(none);
+}
+
+/* What a directory's size is (files.h): file sizes summed, hard links once,
+ * links below not followed, a source link followed, unreadable counted */
+static void test_files_size(void)
+{
+	char root[] = "/tmp/bare_app_size_XXXXXX", p[600], q[600];
+	struct files_progress r;
+
+	if (!mkdtemp(root)) {
+		CHECK(!"mkdtemp");
+		return;
+	}
+	/* root/t: a(100) b(20) sub/c(3000) sub/deep/d(7) sub/hard(=c) sub/ln->c,
+	 * empty/; root/o: e(5) hard2(=c); root/tl -> t; root/dangling -> nowhere */
+	snprintf(p, sizeof(p), "%s/t", root);
+	mkdir(p, 0755);
+	fsize_file(p, "a", 100);
+	fsize_file(p, "b", 20);
+	snprintf(p, sizeof(p), "%s/t/empty", root);
+	mkdir(p, 0755);
+	snprintf(p, sizeof(p), "%s/t/sub", root);
+	mkdir(p, 0755);
+	fsize_file(p, "c", 3000);
+	snprintf(p, sizeof(p), "%s/t/sub/deep", root);
+	mkdir(p, 0755);
+	fsize_file(p, "d", 7);
+	snprintf(p, sizeof(p), "%s/t/sub/c", root);
+	snprintf(q, sizeof(q), "%s/t/sub/hard", root);
+	CHECK(link(p, q) == 0);
+	snprintf(q, sizeof(q), "%s/t/sub/ln", root);
+	CHECK(symlink("c", q) == 0);		/* 1 byte of its own */
+	snprintf(p, sizeof(p), "%s/o", root);
+	mkdir(p, 0755);
+	fsize_file(p, "e", 5);
+	snprintf(p, sizeof(p), "%s/t/sub/c", root);
+	snprintf(q, sizeof(q), "%s/o/hard2", root);
+	CHECK(link(p, q) == 0);
+	snprintf(q, sizeof(q), "%s/tl", root);
+	CHECK(symlink("t", q) == 0);
+	snprintf(q, sizeof(q), "%s/dangling", root);
+	CHECK(symlink("nowhere-at-all", q) == 0);	/* 14 bytes */
+
+	/* one directory: c once though linked twice, ln as itself */
+	r = fsize_run(root, (const char *const[]){ "t" }, 1, false);
+	CHECK(r.state == FILES_DONE && r.op == FILES_SIZE);
+	CHECK(r.bytes_done == 100 + 20 + 3000 + 7 + 1);
+	CHECK(r.files_done == 5);		/* a b c d ln */
+	CHECK(r.dirs == 4);			/* t empty sub deep */
+	CHECK(r.unreadable == 0);
+	CHECK(r.disk_bytes > 0);	/* (small files may take no block of their own) */
+	CHECK(r.bytes_total == 0 && r.files_total == 0);	/* not known */
+	/* a link given is followed: the same as its directory */
+	r = fsize_run(root, (const char *const[]){ "tl" }, 1, false);
+	CHECK(r.state == FILES_DONE && r.bytes_done == 3128 && r.files_done == 5 && r.dirs == 4);
+	/* a link that leads nowhere: itself */
+	r = fsize_run(root, (const char *const[]){ "dangling" }, 1, false);
+	CHECK(r.state == FILES_DONE && r.bytes_done == 14 && r.files_done == 1 && r.dirs == 0);
+	/* an empty directory, a file alone */
+	r = fsize_run(root, (const char *const[]){ "t/empty" }, 1, false);
+	CHECK(r.state == FILES_DONE && r.bytes_done == 0 && r.files_done == 0 && r.dirs == 1);
+	r = fsize_run(root, (const char *const[]){ "t/a" }, 1, false);
+	CHECK(r.state == FILES_DONE && r.bytes_done == 100 && r.files_done == 1 && r.dirs == 0);
+	/* marked ones together: a hard link shared by two of them once */
+	r = fsize_run(root, (const char *const[]){ "t", "o" }, 2, false);
+	CHECK(r.state == FILES_DONE && r.bytes_done == 3128 + 5 && r.files_done == 6 && r.dirs == 5);
+	/* ...and the same with o first: who is counted does not matter */
+	r = fsize_run(root, (const char *const[]){ "o", "t" }, 2, false);
+	CHECK(r.state == FILES_DONE && r.bytes_done == 3128 + 5 && r.files_done == 6 && r.dirs == 5);
+	/* a hard link counted once per job, not once forever */
+	r = fsize_run(root, (const char *const[]){ "o" }, 1, false);
+	CHECK(r.state == FILES_DONE && r.bytes_done == 3005 && r.files_done == 2);
+	/* not there: failed, its name */
+	r = fsize_run(root, (const char *const[]){ "gone" }, 1, false);
+	CHECK(r.state == FILES_FAILED && r.err == ENOENT && !strcmp(r.failed, "gone"));
+	/* cancelled */
+	r = fsize_run(root, (const char *const[]){ "t" }, 1, true);
+	CHECK(r.state == FILES_CANCELLED);
+	/* a directory not allowed: counted, its entries not, said so (root
+	 * reads it anyway) */
+	snprintf(p, sizeof(p), "%s/t/sub/deep", root);
+	chmod(p, 0);
+	r = fsize_run(root, (const char *const[]){ "t" }, 1, false);
+	CHECK(r.state == FILES_DONE && r.dirs == 4);
+	if (geteuid() != 0)
+		CHECK(r.unreadable == 1 && r.bytes_done == 3121 && r.files_done == 4);
+	chmod(p, 0755);
+
+	/* every one of many sources (a directory's every entry marked): no cap */
+	{
+		enum { MANY = 3000 };
+		const char **names = calloc(MANY, sizeof(*names));
+		char (*buf)[24] = calloc(MANY, sizeof(*buf));
+
+		snprintf(p, sizeof(p), "%s/many", root);
+		mkdir(p, 0755);
+		for (int i = 0; names && buf && i < MANY; i++) {
+			snprintf(buf[i], sizeof(buf[i]), "f%04d", i);
+			fsize_file(p, buf[i], 1);
+			snprintf(buf[i], sizeof(buf[i]), "many/f%04d", i);
+			names[i] = buf[i];
+		}
+		r = fsize_run(root, names, MANY, false);
+		CHECK(r.state == FILES_DONE && r.bytes_done == MANY && r.files_done == MANY && r.dirs == 0);
+		free(names);
+		free(buf);
+	}
+	snprintf(p, sizeof(p), "rm -rf '%s'", root);
+	CHECK(system(p) == 0);
 }
 #endif
 
@@ -4110,6 +4285,8 @@ int main(void)
 #endif
 #ifdef CONFIG_SCREEN_FILES
 	test_files_card();
+	test_files_job();
+	test_files_size();
 #endif
 #ifdef CONFIG_SCREEN_BATTERY
 	test_battlog();

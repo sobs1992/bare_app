@@ -33,10 +33,10 @@ static const char *op_name(enum files_op op)
 	static const char *const names[] = {
 		[FILES_COPY] = "copy", [FILES_MOVE] = "move", [FILES_DELETE] = "delete",
 		[FILES_MKDIR] = "mkdir", [FILES_MKFILE] = "mkfile", [FILES_RENAME] = "rename",
-		[FILES_SAVE] = "save",
+		[FILES_SAVE] = "save", [FILES_SIZE] = "size",
 	};
 
-	return op <= FILES_SAVE ? names[op] : "?";
+	return op <= FILES_SIZE ? names[op] : "?";
 }
 
 /* the job's thread */

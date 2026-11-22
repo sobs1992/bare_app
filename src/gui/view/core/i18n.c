@@ -366,6 +366,13 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_FILES_SAVING]    = { "Saving" RU("Сохранение") },
 	[S_FILES_CANCELLED] = { "Cancelled" RU("Отменено") },
 	[S_FILES_SAVED]     = { "Saved" RU("Сохранено") },
+	[S_FILES_SIZE]      = { "Size" RU("Размер") },
+	[S_FILES_SIZING]    = { "Counting the size" RU("Подсчёт размера") },
+	[S_FILES_SIZE_BYTES_FMT] = { "Size: %s (%s bytes)" RU("Размер: %s (%s байт)") },
+	[S_FILES_SIZE_DISK_FMT] = { "On the disk: %s" RU("На диске: %s") },
+	[S_FILES_SIZE_COUNT_FMT] = { "Files: %d, folders: %d" RU("Файлов: %d, папок: %d") },
+	[S_FILES_SIZE_UNREADABLE_FMT] = { "Not read: %d (no access): it is bigger than that"
+					 RU("Не прочитано: %d (нет доступа): на деле больше") },
 	[S_FILES_FAILED_FMT] = { "%s: %s" },
 	[S_FILES_ERR_ROFS]  = { "read-only file system" RU("файловая система только для чтения") },
 	[S_FILES_ERR_NOSPC] = { "no space left" RU("нет места") },

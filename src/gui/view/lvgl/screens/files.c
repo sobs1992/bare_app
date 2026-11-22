@@ -6,13 +6,15 @@
  *   A         into a directory, a file into the editor
  *   B         the directory above (at / the screen closes)
  *   X         the menu: edit, copy or move to the other panel, rename,
- *             delete, new folder or file, mark all...
+ *             delete, size, new folder or file, mark all...
  *   Y         marks the entry (copy, move, delete take the marked ones)
  *
  * Reading (directories, a text) is done here, it is quick; what changes a
  * file system is a job for control (ACT_FILES, services/files.h), which
  * runs it in a thread of its own: its progress comes in CTX_FILES and a
- * box shows it, B cancels it. The games card is mounted read-only: a job
+ * box shows it, B cancels it. Counting the size of directories is such a
+ * job too (it may take long, it writes nothing): its sums come in a box,
+ * a directory counted alone shows its size in its row from then on. The games card is mounted read-only: a job
  * that writes there asks first (once while the screen is open) and the
  * card is writable only while it runs (files_job_on_card()); a file of the
  * card is edited as any other. Names are typed on the on-screen keyboard
@@ -44,7 +46,6 @@
 
 #define EDIT_MAX (128 * 1024)	/* bytes of text the editor takes */
 #define MAX_ROWS 40
-#define JOB_MAX 1024		/* entries a job takes at most (PATH_MAX each) */
 #define WATCH_MS 2000		/* the panels' directories looked at */
 #define MENU_MAX 14
 #define COLOR_MARK lv_color_hex(0xffd23f)
@@ -58,10 +59,12 @@ enum mode {
 	M_BUSY,		/* a job runs */
 	M_EDITOR,
 	M_EDITOR_ASK,	/* close: save the changes? */
+	M_INFO,		/* a box to read (the size counted): A or B closes it */
 };
 
 enum menu_item {
-	MI_VIEW, MI_EDIT, MI_COPY, MI_MOVE, MI_RENAME, MI_DELETE, MI_NEW_DIR, MI_NEW_FILE, MI_SAME_DIR,
+	MI_VIEW, MI_EDIT, MI_COPY, MI_MOVE, MI_RENAME, MI_DELETE, MI_SIZE, MI_NEW_DIR, MI_NEW_FILE,
+	MI_SAME_DIR,
 	MI_MARK_ALL, MI_UNMARK, MI_EXIT,
 };
 
@@ -109,6 +112,14 @@ struct files {
 	bool waiting;		/* posted, its end not seen yet */
 	unsigned job_seen;	/* ctx files.job seen last */
 	char select_after[FILES_NAME_MAX];	/* the cursor to this name after it */
+	/* the size counted: of what (a name, "3 items"), the directory whose
+	 * rows show it ("" more than one, or a file) */
+	char size_what[FILES_NAME_MAX + 16];
+	char size_path[PATH_MAX];
+	/* the job that ran last (its sources and where it wrote: the sizes
+	 * counted there are stale after it); NULL none, or not kept */
+	struct files_job *last;
+	bool last_lost;		/* ...a job ran that could not be kept */
 	/* the editor */
 	lv_obj_t *ed, *ed_ta;
 	char ed_path[PATH_MAX];
@@ -237,7 +248,8 @@ static void path_fit(char *buf, size_t size, const char *path, int chars)
 static void draw_info(struct files *f, struct panel *p)
 {
 	const struct file_entry *e = entry_of(p, p->cur);
-	char buf[96], sz[16], when[24];
+	char buf[96 + PATH_MAX], sz[16], when[24], path[PATH_MAX], target[PATH_MAX] = "?";
+	ssize_t n;
 
 	if (p->err) {
 		ui_set_text(p->info, err_text(p->err));
@@ -257,12 +269,16 @@ static void draw_info(struct files *f, struct panel *p)
 		}
 		return;
 	}
+	/* a link: where it leads (the fonts have no arrow) */
+	if (e->link && files_join(path, sizeof(path), p->dir, e->name) &&
+	    (n = readlink(path, target, sizeof(target) - 1)) >= 0)
+		target[n] = '\0';
 	strftime(when, sizeof(when), "%Y-%m-%d %H:%M", localtime(&e->mtime));
-	if (e->dir)
+	if (e->dir && !e->sized)
 		snprintf(sz, sizeof(sz), "%s", "DIR");
 	else
-		human_size(sz, sizeof(sz), e->size);
-	snprintf(buf, sizeof(buf), "%s    %s%s", sz, when, e->link ? "    \xe2\x86\x92" : "");
+		human_size(sz, sizeof(sz), e->dir ? e->tree_size : e->size);
+	snprintf(buf, sizeof(buf), "%s    %s%s%s", sz, when, e->link ? "    -> " : "", e->link ? target : "");
 	(void)f;
 	ui_set_text(p->info, buf);
 }
@@ -303,8 +319,8 @@ static void draw_panel(struct files *f, int which)
 			continue;
 		ui_set_text(p->icons[r], !e ? LV_SYMBOL_UP : e->dir ? LV_SYMBOL_DIRECTORY : LV_SYMBOL_FILE);
 		snprintf(name, sizeof(name), "%s", e ? e->name : "..");
-		if (e && !e->dir)
-			human_size(sz, sizeof(sz), e->size);
+		if (e && (!e->dir || e->sized))
+			human_size(sz, sizeof(sz), e->dir ? e->tree_size : e->size);
 		/* the cursor's name runs when it does not fit, the others end in dots */
 		if (lv_label_get_long_mode(p->names[r]) !=
 		    (here ? LV_LABEL_LONG_MODE_SCROLL_CIRCULAR : LV_LABEL_LONG_MODE_DOTS))
@@ -335,7 +351,10 @@ static void draw(struct files *f)
 	draw_panel(f, 1);
 }
 
-/* The directory read again; the cursor on name if it is there, else where it was */
+/* The directory read again; the cursor on name if it is there, else where
+ * it was. The sizes counted stay with the directories still there (the
+ * entries before are this directory's: enter() drops another's first; a
+ * job drops the ones it changed, stale_sizes()) */
 static void load(struct panel *p, const char *name)
 {
 	struct file_entry *e = NULL;
@@ -344,6 +363,13 @@ static void load(struct panel *p, const char *name)
 	if (stat(p->dir, &p->seen) < 0)
 		memset(&p->seen, 0, sizeof(p->seen));
 	n = files_list(p->dir, &e);
+	for (int i = 0; i < p->n; i++)
+		for (int k = 0; p->e[i].sized && k < n; k++)
+			if (e[k].dir && !strcmp(e[k].name, p->e[i].name)) {
+				e[k].sized = true;
+				e[k].tree_size = p->e[i].tree_size;
+				break;
+			}
 
 	free(p->e);
 	free(p->marked);
@@ -414,6 +440,9 @@ static void enter(struct panel *p, const char *dir, const char *select)
 	snprintf(to, sizeof(to), "%s", dir);	/* dir may be the other panel's */
 	memcpy(p->dir, to, sizeof(p->dir));
 	p->cur = p->top = 0;
+	free(p->e);	/* another directory's: nothing of it carried */
+	p->e = NULL;
+	p->n = 0;
 	load(p, select);
 }
 
@@ -513,6 +542,9 @@ static void hints(struct files *f)
 		footer_set(f->footer, "B", tr(S_BACK), "X", tr(S_EDITOR_DISCARD), "A", tr(S_EDITOR_SAVE),
 			   NULL);
 		break;
+	case M_INFO:
+		footer_set(f->footer, "A", tr(S_OK), NULL);
+		break;
 	}
 }
 
@@ -527,10 +559,24 @@ static void set_mode(struct files *f, enum mode m)
 
 /* ---- the on-screen keyboard (a name, the editor) -------------------------- */
 
+/* The cursor of a text shown, steady. It is drawn only in the focused state
+ * (the theme), which the screen sets itself (nothing here is focused by a
+ * group); the theme blinks it in that state: steady there too, and the
+ * blink's phase reset (a cursor set where it is starts it again) */
+static void cursor_show(lv_obj_t *ta)
+{
+	lv_obj_set_style_anim_duration(ta, 0, LV_PART_CURSOR);
+	lv_obj_set_style_anim_duration(ta, 0, LV_PART_CURSOR | LV_STATE_FOCUSED);
+	lv_obj_add_state(ta, LV_STATE_FOCUSED);
+	lv_textarea_set_cursor_pos(ta, lv_textarea_get_cursor_pos(ta));
+}
+
 static void on_kb_event(lv_event_t *e);
 
-/* The keyboard for ta (NULL: hidden); its hint above it for the editor (a
- * name's box has the hint inside) */
+/* The keyboard for ta, or hidden from it (ta keeps its cursor: the keyboard
+ * takes the focused state away from the text it leaves, and gives it to the
+ * one it gets, cursor_show() then again for the steady cursor); its hint above it
+ * for the editor (a name's box has the hint inside) */
 static void kb_show(struct files *f, lv_obj_t *ta, bool show)
 {
 	if (show && !f->kb) {
@@ -559,9 +605,14 @@ static void kb_show(struct files *f, lv_obj_t *ta, bool show)
 	if (f->kb) {
 		lv_keyboard_set_textarea(f->kb, show ? ta : NULL);
 		lv_obj_set_hidden(f->kb, !show);
+		if (ta)
+			cursor_show(ta);
 		lv_obj_set_hidden(f->kb_hint, !show || f->mode == M_NAME || f->name_box);
-		if (show)
+		if (show) {
 			lv_obj_move_foreground(f->kb);
+			/* on "q" each time: not on the hide key it was left on */
+			lv_buttonmatrix_set_selected_button(f->kb, 1);
+		}
 	}
 }
 
@@ -628,6 +679,9 @@ static void post(struct files *f, struct files_job *j, const char *select_after)
 		j->card_rw = true;
 	}
 	f->waiting = true;
+	free(f->last);
+	f->last = files_job_dup(j);
+	f->last_lost = !f->last;
 	gui_action_post_data(ACT_FILES, 0, j);
 	set_mode(f, M_BUSY);
 	busy_show(f);
@@ -640,15 +694,24 @@ static void draw_busy(struct files *f, const struct files_progress *p)
 		[FILES_COPY] = S_FILES_COPYING, [FILES_MOVE] = S_FILES_MOVING,
 		[FILES_DELETE] = S_FILES_DELETING, [FILES_MKDIR] = S_FILES_WORKING,
 		[FILES_MKFILE] = S_FILES_WORKING, [FILES_RENAME] = S_FILES_WORKING,
-		[FILES_SAVE] = S_FILES_SAVING,
+		[FILES_SAVE] = S_FILES_SAVING, [FILES_SIZE] = S_FILES_SIZING,
 	};
-	char buf[64], a[16], b[16];
+	char buf[96], a[16], b[16];
 	int pct;
 
 	if (!f->busy)
 		return;
 	ui_set_text(f->busy_title, tr(titles[p->op]));
 	ui_set_text(f->busy_name, p->current);
+	/* counting: how far it got, the end is not known */
+	lv_obj_set_hidden(f->busy_bar, p->op == FILES_SIZE);
+	if (p->op == FILES_SIZE) {
+		human_size(a, sizeof(a), p->bytes_done);
+		snprintf(buf, sizeof(buf), tr(S_FILES_SIZE_COUNT_FMT), p->files_done, p->dirs);
+		snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), "    %s", a);
+		ui_set_text(f->busy_count, buf);
+		return;
+	}
 	if (p->bytes_total)
 		pct = (int)(p->bytes_done * 100 / p->bytes_total);
 	else
@@ -664,6 +727,90 @@ static void draw_busy(struct files *f, const struct files_progress *p)
 }
 
 static void editor_close(struct files *f);
+static void size_done(struct files *f, const struct files_progress *p);
+
+/* path with its directory's links resolved (the entry itself may be gone,
+ * or be a link: kept as it is), else path */
+static void resolved(char *out, size_t size, const char *path)
+{
+	char dir[PATH_MAX], real[PATH_MAX];
+
+	files_parent(dir, sizeof(dir), path);
+	if (!realpath(dir, real) || !files_join(out, size, real, files_base(path)))
+		snprintf(out, size, "%s", path);
+}
+
+/* Written to or taken from by the job: a counted directory that is one of
+ * them, inside one or holds one has changed */
+static bool touches(const char *w, const char *dir_path, const char *dir_real)
+{
+	char wr[PATH_MAX];
+
+	resolved(wr, sizeof(wr), w);
+	return files_inside(w, dir_path) || files_inside(dir_path, w) ||
+	       files_inside(wr, dir_real) || files_inside(dir_real, wr);
+}
+
+/* Whether the last job may have changed what is in the directory at path:
+ * each place it wrote or took from (copied or moved: the target, of the
+ * same name in its directory, replaced or not; moved, deleted, renamed:
+ * the source; renamed, made: the new name; saved: the file) */
+static bool job_touched(const struct files_job *j, const char *path)
+{
+	char real[PATH_MAX], w[PATH_MAX], dir[PATH_MAX];
+
+	if (!realpath(path, real))	/* gone, or a link that leads nowhere */
+		snprintf(real, sizeof(real), "%s", path);
+	switch (j->op) {
+	case FILES_COPY:
+	case FILES_MOVE:
+		for (int s = 0; s < j->n; s++) {
+			if (!files_join(w, sizeof(w), j->dir, files_base(files_job_src(j, s))) ||
+			    touches(w, path, real))
+				return true;
+			if (j->op == FILES_MOVE && touches(files_job_src(j, s), path, real))
+				return true;
+		}
+		return false;
+	case FILES_DELETE:
+		for (int s = 0; s < j->n; s++)
+			if (touches(files_job_src(j, s), path, real))
+				return true;
+		return false;
+	case FILES_MKDIR:
+	case FILES_MKFILE:
+		return !files_join(w, sizeof(w), j->dir, j->name) || touches(w, path, real);
+	case FILES_RENAME:
+		if (j->n < 1)
+			return false;
+		files_parent(dir, sizeof(dir), files_job_src(j, 0));
+		return touches(files_job_src(j, 0), path, real) ||
+		       !files_join(w, sizeof(w), dir, j->name) || touches(w, path, real);
+	case FILES_SAVE:
+		return touches(j->dir, path, real);
+	case FILES_SIZE:
+		return false;
+	}
+	return true;
+}
+
+/* The sizes counted that the last job may have changed are not known any
+ * more (job_touched()). A job not kept: none is known */
+static void stale_sizes(struct files *f)
+{
+	for (int k = 0; k < 2; k++) {
+		struct panel *p = &f->p[k];
+
+		for (int i = 0; i < p->n; i++) {
+			char path[PATH_MAX];
+
+			if (p->e[i].sized &&
+			    (f->last_lost || !f->last || !files_join(path, sizeof(path), p->dir, p->e[i].name) ||
+			     job_touched(f->last, path)))
+				p->e[i].sized = false;
+		}
+	}
+}
 
 /* The job is over: the panels again, what it says */
 static void job_end(struct files *f, const struct files_progress *p)
@@ -673,6 +820,11 @@ static void job_end(struct files *f, const struct files_progress *p)
 	f->waiting = false;
 	f->ed_saving = false;
 	busy_hide(f);
+	if (p->op == FILES_SIZE) {	/* nothing changed: the panels stay */
+		size_done(f, p);
+		return;
+	}
+	stale_sizes(f);	/* whatever its end: it may have changed some */
 	if (p->state == FILES_FAILED)
 		toast_err(p->failed[0] ? p->failed : "?", p->err);
 	else if (p->state == FILES_CANCELLED)
@@ -703,35 +855,60 @@ static void job_end(struct files *f, const struct files_progress *p)
 
 /* ---- the selection ---------------------------------------------------------- */
 
-/* The marked entries, else the one under the cursor (not ".."): how many */
-static int targets(const struct panel *p, int *out, int max)
+/* The marked entries, all of them, else the one under the cursor (not
+ * ".."): how many; their indexes into out unless it is NULL */
+static int targets(const struct panel *p, int *out)
 {
 	int n = 0;
 
 	if (p->nmarked) {
-		for (int i = 0; i < p->n && n < max; i++)
-			if (p->marked[i])
-				out[n++] = i;
+		for (int i = 0; i < p->n; i++)
+			if (p->marked[i]) {
+				if (out)
+					out[n] = i;
+				n++;
+			}
 		return n;
 	}
-	if (entry_of(p, p->cur) && max > 0)
-		out[n++] = index_of_row(p, p->cur);
+	if (entry_of(p, p->cur)) {
+		if (out)
+			out[n] = index_of_row(p, p->cur);
+		n++;
+	}
 	return n;
 }
 
+/* A job of the targets, every one (NULL none, or out of memory: a toast) */
 static struct files_job *job_of(struct files *f, enum files_op op)
 {
 	struct panel *p = &f->p[f->active];
-	int idx[JOB_MAX], n = targets(p, idx, JOB_MAX);
-	struct files_job *j;
+	int n = targets(p, NULL), *idx = NULL, made = 0, err = ENOMEM;
+	char **src = NULL;
+	struct files_job *j = NULL;
 
 	if (!n)
 		return NULL;
-	j = files_job_new(op, n, NULL, 0);
-	if (!j)
-		return NULL;
-	for (int i = 0; i < n; i++)
-		files_join(j->src[i], sizeof(j->src[i]), p->dir, p->e[idx[i]].name);
+	idx = malloc((size_t)n * sizeof(*idx));
+	src = calloc((size_t)n, sizeof(*src));
+	if (idx && src && targets(p, idx) == n)
+		for (made = 0; made < n; made++) {
+			char path[PATH_MAX];
+
+			if (!files_join(path, sizeof(path), p->dir, p->e[idx[made]].name)) {
+				err = ENAMETOOLONG;
+				break;
+			}
+			if (!(src[made] = strdup(path)))
+				break;
+		}
+	if (made == n)
+		j = files_job_new(op, (const char *const *)src, n, NULL, 0);
+	if (!j)	/* never fewer than marked */
+		toast_err(idx && src && made < n ? p->e[idx[made]].name : tr(S_FILES), err);
+	for (int i = 0; src && i < n; i++)
+		free(src[i]);
+	free(src);
+	free(idx);
 	return j;
 }
 
@@ -788,6 +965,95 @@ static void ask_answer(struct files *f, bool yes)
 	set_mode(f, f->ask_back);
 }
 
+/* ---- the size of directories -------------------------------------------- */
+
+/* n with its thousands apart: 1 234 567 */
+static void grouped(char *buf, size_t size, uint64_t n)
+{
+	char digits[24];
+	int len = snprintf(digits, sizeof(digits), "%llu", (unsigned long long)n);
+	size_t o = 0;
+
+	for (int i = 0; i < len && o + 2 < size; i++) {
+		if (i && (len - i) % 3 == 0)
+			buf[o++] = ' ';
+		buf[o++] = digits[i];
+	}
+	buf[o] = '\0';
+}
+
+/* The marked entries, else the directory under the cursor: counted */
+static void size_count(struct files *f)
+{
+	struct panel *p = &f->p[f->active];
+	struct files_job *j = job_of(f, FILES_SIZE);
+
+	if (!j)
+		return;
+	f->size_path[0] = '\0';
+	if (j->n == 1) {
+		int idx;
+
+		snprintf(f->size_what, sizeof(f->size_what), "%s", files_base(files_job_src(j, 0)));
+		if (targets(p, &idx) == 1 && p->e[idx].dir)
+			snprintf(f->size_path, sizeof(f->size_path), "%s", files_job_src(j, 0));
+	} else {
+		snprintf(f->size_what, sizeof(f->size_what), tr(S_FILES_ITEMS_FMT), j->n);
+	}
+	post(f, j, NULL);
+}
+
+/* The sums in a box; a directory counted alone keeps its size in its row */
+static void size_done(struct files *f, const struct files_progress *p)
+{
+	char line[160], a[16], b[32], dir[PATH_MAX];
+	lv_obj_t *l;
+
+	if (p->state != FILES_DONE) {
+		if (p->state == FILES_FAILED)
+			toast_err(p->failed[0] ? p->failed : "?", p->err);
+		else
+			ui_toast(tr(S_FILES_CANCELLED));
+		set_mode(f, M_PANELS);
+		return;
+	}
+	/* in the rows of both panels when they show its directory */
+	files_parent(dir, sizeof(dir), f->size_path);
+	for (int k = 0; f->size_path[0] && k < 2; k++) {
+		struct panel *pn = &f->p[k];
+
+		for (int i = 0; !strcmp(pn->dir, dir) && i < pn->n; i++)
+			if (pn->e[i].dir && !strcmp(pn->e[i].name, files_base(f->size_path))) {
+				pn->e[i].sized = true;
+				pn->e[i].tree_size = p->bytes_done;
+			}
+	}
+	ask_hide(f);
+	f->ask = dialog_box(f, LV_MIN(lv_display_get_horizontal_resolution(NULL) - 2 * ui_margin(),
+				      LV_MAX(lv_display_get_horizontal_resolution(NULL) * 3 / 5, ui_px(360))));
+	l = text(f->ask, UI_FONT_MID, lv_color_white());
+	lv_obj_set_width(l, LV_PCT(100));
+	one_line(l);
+	lv_label_set_text(l, f->size_what);
+	human_size(a, sizeof(a), p->bytes_done);
+	grouped(b, sizeof(b), p->bytes_done);
+	snprintf(line, sizeof(line), tr(S_FILES_SIZE_BYTES_FMT), a, b);
+	lv_label_set_text(text(f->ask, UI_FONT_SMALL, lv_color_white()), line);
+	human_size(a, sizeof(a), p->disk_bytes);
+	snprintf(line, sizeof(line), tr(S_FILES_SIZE_DISK_FMT), a);
+	lv_label_set_text(text(f->ask, UI_FONT_SMALL, UI_COLOR_DIM), line);
+	snprintf(line, sizeof(line), tr(S_FILES_SIZE_COUNT_FMT), p->files_done, p->dirs);
+	lv_label_set_text(text(f->ask, UI_FONT_SMALL, UI_COLOR_DIM), line);
+	if (p->unreadable) {
+		l = text(f->ask, UI_FONT_SMALL, COLOR_MARK);
+		lv_obj_set_width(l, LV_PCT(100));
+		lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
+		snprintf(line, sizeof(line), tr(S_FILES_SIZE_UNREADABLE_FMT), p->unreadable);
+		lv_label_set_text(l, line);
+	}
+	set_mode(f, M_INFO);
+}
+
 /* ---- the menu ------------------------------------------------------------- */
 
 static void menu_hide(struct files *f)
@@ -832,8 +1098,7 @@ static void menu_show(struct files *f)
 {
 	struct panel *p = &f->p[f->active], *o = &f->p[!f->active];
 	const struct file_entry *e = entry_of(p, p->cur);
-	int dummy[1];
-	bool some = targets(p, dummy, 1) > 0;
+	bool some = targets(p, NULL) > 0;
 
 	menu_hide(f);
 	/* wide enough for its longest item on a small screen too */
@@ -866,6 +1131,9 @@ static void menu_show(struct files *f)
 		menu_add(f, MI_RENAME, S_FILES_RENAME);
 	if (some)
 		menu_add(f, MI_DELETE, S_FILES_DELETE);
+	/* a file's size is in its row already, a directory's is counted */
+	if (p->nmarked || (e && e->dir))
+		menu_add(f, MI_SIZE, S_FILES_SIZE);
 	menu_add(f, MI_NEW_DIR, S_FILES_NEW_DIR);
 	menu_add(f, MI_NEW_FILE, S_FILES_NEW_FILE);
 	menu_add(f, MI_SAME_DIR, S_FILES_SAME_DIR);
@@ -912,11 +1180,11 @@ static void copy_or_move(struct files *f, enum files_op op)
 		return;
 	snprintf(j->dir, sizeof(j->dir), "%s", o->dir);
 	for (int i = 0; i < j->n; i++)
-		if (files_join(there, sizeof(there), o->dir, files_base(j->src[i])) && lstat(there, &st) == 0) {
+		if (files_join(there, sizeof(there), o->dir, files_base(files_job_src(j, i))) && lstat(there, &st) == 0) {
 			char q[FILES_NAME_MAX + 96];
 
 			j->overwrite = true;
-			snprintf(q, sizeof(q), tr(S_FILES_REPLACE_ASK_FMT), files_base(j->src[i]));
+			snprintf(q, sizeof(q), tr(S_FILES_REPLACE_ASK_FMT), files_base(files_job_src(j, i)));
 			ask(f, q, j, M_PANELS);
 			return;
 		}
@@ -954,11 +1222,14 @@ static void menu_choose(struct files *f)
 		if (!j)
 			break;
 		if (j->n == 1)
-			snprintf(what, sizeof(what), "%s", files_base(j->src[0]));
+			snprintf(what, sizeof(what), "%s", files_base(files_job_src(j, 0)));
 		else
 			snprintf(what, sizeof(what), tr(S_FILES_ITEMS_FMT), j->n);
 		snprintf(q, sizeof(q), tr(S_FILES_DELETE_ASK_FMT), what);
 		ask(f, q, j, M_PANELS);
+		break;
+	case MI_SIZE:
+		size_count(f);
 		break;
 	case MI_NEW_DIR:
 		name_ask(f, FILES_MKDIR, "");
@@ -1015,8 +1286,7 @@ static void name_ask(struct files *f, enum files_op op, const char *start)
 	lv_obj_set_style_text_font(f->name_ta, UI_FONT_MID, 0);
 	lv_obj_set_width(f->name_ta, LV_PCT(100));
 	lv_textarea_set_text(f->name_ta, start);
-	lv_obj_add_state(f->name_ta, LV_STATE_FOCUSED);	/* shows the cursor */
-	lv_obj_set_style_anim_duration(f->name_ta, 0, LV_PART_CURSOR);	/* steady */
+	cursor_show(f->name_ta);
 	l = text(f->name_box, UI_FONT_SMALL, UI_COLOR_DIM);
 	lv_label_set_text(l, tr(S_FILES_KB_HINT));
 	kb_show(f, f->name_ta, true);
@@ -1041,13 +1311,17 @@ static void name_done(struct files *f)
 		set_mode(f, M_PANELS);
 		return;
 	}
-	j = files_job_new(f->name_op, f->name_op == FILES_RENAME ? 1 : 0, NULL, 0);
+	{
+		char old[PATH_MAX];
+		const char *src[] = { old };
+		bool rename = f->name_op == FILES_RENAME && e && files_join(old, sizeof(old), p->dir, e->name);
+
+		j = files_job_new(f->name_op, src, rename ? 1 : 0, NULL, 0);
+	}
 	if (!j)
 		return;
 	snprintf(j->name, sizeof(j->name), "%s", name);
 	snprintf(j->dir, sizeof(j->dir), "%s", p->dir);
-	if (f->name_op == FILES_RENAME && e)
-		files_join(j->src[0], sizeof(j->src[0]), p->dir, e->name);
 	snprintf(keep, sizeof(keep), "%s", name);
 	name_hide(f);
 	post(f, j, keep);
@@ -1109,8 +1383,7 @@ static void editor_open(struct files *f, const char *path)
 	lv_textarea_set_text(f->ed_ta, txt);
 	free(txt);
 	lv_textarea_set_cursor_pos(f->ed_ta, 0);
-	lv_obj_add_state(f->ed_ta, LV_STATE_FOCUSED);	/* shows the cursor */
-	lv_obj_set_style_anim_duration(f->ed_ta, 0, LV_PART_CURSOR);	/* steady */
+	cursor_show(f->ed_ta);
 	lv_obj_add_event_cb(f->ed_ta, on_ta_changed, LV_EVENT_VALUE_CHANGED, f);
 	editor_layout(f);
 	editor_title(f);
@@ -1150,7 +1423,7 @@ static void editor_save(struct files *f, bool close_after)
 		toast_err(files_base(f->ed_path), EROFS);
 		return;
 	}
-	j = files_job_new(FILES_SAVE, 0, t, strlen(t));
+	j = files_job_new(FILES_SAVE, NULL, 0, t, strlen(t));
 	if (!j)
 		return;
 	snprintf(j->dir, sizeof(j->dir), "%s", f->ed_path);
@@ -1488,6 +1761,12 @@ static void on_input(const struct gp_event *ev, void *ud)
 		else
 			set_mode(f, M_EDITOR);
 		break;
+	case M_INFO:
+		if (!ev->repeat && (b == GP_A || b == GP_B)) {
+			ask_hide(f);
+			set_mode(f, M_PANELS);
+		}
+		break;
 	}
 }
 
@@ -1659,6 +1938,7 @@ static void files_deinit(void *self)
 		free(f->p[i].marked);
 	}
 	free(f->pending);
+	free(f->last);
 	free(f);
 }
 

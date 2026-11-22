@@ -241,6 +241,52 @@ lv_obj_t *footer_create(lv_obj_t *screen)
 	return box;
 }
 
+/* The hints never wider than the screen (some screens have many, a
+ * language long words): the gaps between them narrow first, then the
+ * longest texts are cut to one width and end in dots. Children: badge,
+ * text, badge, text... */
+static void footer_fit(lv_obj_t *footer)
+{
+	int32_t avail = screen_w() - 2 * ui_edge(), excess, lo = 0, hi = 0, total = 0;
+	uint32_t n = lv_obj_get_child_count(footer);
+
+	lv_obj_update_layout(footer);
+	if (lv_obj_get_width(footer) <= avail)
+		return;
+	lv_obj_set_style_pad_column(footer, ui_px(4), 0);
+	for (uint32_t i = 2; i < n; i += 2)
+		lv_obj_set_style_margin_left(lv_obj_get_child(footer, (int32_t)i), ui_px(6), 0);
+	lv_obj_update_layout(footer);
+	excess = lv_obj_get_width(footer) - avail;
+	if (excess <= 0)
+		return;
+	/* the widest width w all texts may keep: sum of min(width, w) fits */
+	for (uint32_t i = 1; i < n; i += 2) {
+		int32_t w = lv_obj_get_width(lv_obj_get_child(footer, (int32_t)i));
+
+		total += w;
+		hi = LV_MAX(hi, w);
+	}
+	while (lo < hi) {
+		int32_t mid = (lo + hi + 1) / 2, sum = 0;
+
+		for (uint32_t i = 1; i < n; i += 2)
+			sum += LV_MIN(lv_obj_get_width(lv_obj_get_child(footer, (int32_t)i)), mid);
+		if (sum <= total - excess)
+			lo = mid;
+		else
+			hi = mid - 1;
+	}
+	for (uint32_t i = 1; i < n; i += 2) {
+		lv_obj_t *label = lv_obj_get_child(footer, (int32_t)i);
+
+		if (lv_obj_get_width(label) <= lo)
+			continue;
+		lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
+		lv_obj_set_size(label, lo, lv_font_get_line_height(UI_FONT_SMALL));
+	}
+}
+
 void footer_set(lv_obj_t *footer, ...)
 {
 	int32_t badge_h = ui_px(22);
@@ -249,6 +295,7 @@ void footer_set(lv_obj_t *footer, ...)
 	bool first = true;
 
 	lv_obj_clean(footer);
+	lv_obj_set_style_pad_column(footer, ui_px(8), 0);	/* footer_fit() may have narrowed it */
 	va_start(ap, footer);
 	while ((button = va_arg(ap, const char *))) {
 		const char *text = va_arg(ap, const char *);
@@ -276,4 +323,5 @@ void footer_set(lv_obj_t *footer, ...)
 		first = false;
 	}
 	va_end(ap);
+	footer_fit(footer);
 }

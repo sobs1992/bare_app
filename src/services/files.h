@@ -4,7 +4,8 @@
  * Reading is quick and done where it is needed (the view lists a
  * directory, opens a text). Everything that changes a file system is a
  * job (struct files_job: copy, move, delete, a new directory or file, a new
- * name, a text saved): the view posts it as ACT_FILES, control's ctl_files
+ * name, a text saved), and so is what may take long without writing (the
+ * size of a directory): the view posts it as ACT_FILES, control's ctl_files
  * runs it in a thread of its own with files_run() and puts its progress
  * into the context (CTX_FILES).
  */
@@ -24,6 +25,8 @@ struct file_entry {
 	bool dir;		/* a directory, or a link to one */
 	bool link;		/* a symbolic link */
 	uint64_t size;
+	bool sized;		/* a directory whose size was counted (FILES_SIZE): */
+	uint64_t tree_size;	/* ...what is in it, apparent bytes */
 	time_t mtime;
 	mode_t mode;
 };
@@ -53,6 +56,7 @@ enum files_op {
 	FILES_MKFILE,	/* dir/name, empty */
 	FILES_RENAME,	/* src[0] to name, in its directory */
 	FILES_SAVE,	/* text into the file dir (written beside it, then renamed over it) */
+	FILES_SIZE,	/* src[] counted, nothing written: what is in them (below) */
 };
 
 /* A job: one malloc() block (the sources and the text inside it) */
@@ -65,12 +69,19 @@ struct files_job {
 	char name[FILES_NAME_MAX];
 	char *text;		/* SAVE: inside the block */
 	size_t len;
-	int n;			/* sources */
-	char src[][PATH_MAX];
+	int n;			/* sources: files_job_src() */
+	size_t src_off[];	/* each one's place after the offsets (as long as it is) */
 };
 
-/* A job with room for n sources and a text of len bytes (copied, NUL ended) */
-struct files_job *files_job_new(enum files_op op, int n, const char *text, size_t len);
+/* A job of the n paths src (copied, as many as there are: a directory's
+ * every entry) and a text of len bytes (copied, NUL ended) */
+struct files_job *files_job_new(enum files_op op, const char *const *src, int n, const char *text,
+				size_t len);
+/* Its source i, 0 <= i < n */
+static inline const char *files_job_src(const struct files_job *j, int i)
+{
+	return (const char *)(j->src_off + j->n) + j->src_off[i];
+}
 /* A copy of it (one block) */
 struct files_job *files_job_dup(const struct files_job *j);
 
@@ -105,11 +116,24 @@ enum files_state {
 	FILES_CANCELLED,
 };
 
+/*
+ * FILES_SIZE counts as a file manager's "properties": bytes_done is the sum
+ * of the sizes of the files (and links: their own size) in the sources,
+ * the directories' own not; disk_bytes the space all of it takes (blocks,
+ * the directories' too); files_done the files, dirs the directories (a
+ * source among them). A source that is a link is followed, links below it
+ * are not; what is mounted inside a source is not counted (du -x); a file
+ * with more hard links is counted once. unreadable: entries that could not
+ * be read (a directory not allowed), the sums are then short of what is
+ * there. The totals are not known (0).
+ */
 struct files_progress {
 	enum files_state state;
 	enum files_op op;
 	uint64_t bytes_done, bytes_total;
 	int files_done, files_total;
+	uint64_t disk_bytes;	/* SIZE */
+	int dirs, unreadable;	/* SIZE */
 	int err;		/* errno of the failure */
 	char current[64];	/* the name worked on, cut */
 	char failed[64];	/* ...the one that failed */

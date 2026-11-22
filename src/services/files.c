@@ -5,6 +5,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <ftw.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -140,11 +141,15 @@ int files_read_text(const char *path, size_t max, char **text, size_t *len)
 	*len = 0;
 	if (fd < 0)
 		return -errno;
-	if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode)) {
-		int err = S_ISDIR(st.st_mode) ? EISDIR : errno ? errno : EINVAL;
+	if (fstat(fd, &st) < 0) {
+		int err = errno;
 
 		close(fd);
 		return -err;
+	}
+	if (!S_ISREG(st.st_mode)) {
+		close(fd);
+		return S_ISDIR(st.st_mode) ? -EISDIR : -EINVAL;
 	}
 	if ((uint64_t)st.st_size > max) {
 		close(fd);
@@ -190,18 +195,31 @@ int files_read_text(const char *path, size_t max, char **text, size_t *len)
 
 /* ---- jobs ----------------------------------------------------------------- */
 
-struct files_job *files_job_new(enum files_op op, int n, const char *text, size_t len)
+struct files_job *files_job_new(enum files_op op, const char *const *src, int n, const char *text,
+				size_t len)
 {
-	size_t size = sizeof(struct files_job) + (size_t)n * PATH_MAX + (text ? len + 1 : 0);
-	struct files_job *j = calloc(1, size);
+	size_t size = sizeof(struct files_job) + (size_t)n * sizeof(size_t) + (text ? len + 1 : 0);
+	struct files_job *j;
+	char *at;
 
+	for (int i = 0; i < n; i++)
+		size += strlen(src[i]) + 1;
+	j = calloc(1, size);
 	if (!j)
 		return NULL;
 	j->size = size;
 	j->op = op;
 	j->n = n;
+	at = (char *)(j->src_off + n);
+	for (int i = 0; i < n; i++) {
+		size_t l = strlen(src[i]) + 1;
+
+		j->src_off[i] = (size_t)(at - (char *)(j->src_off + n));
+		memcpy(at, src[i], l);
+		at += l;
+	}
 	if (text) {
-		j->text = (char *)(j->src + n);
+		j->text = at;
 		memcpy(j->text, text, len);
 		j->text[len] = '\0';
 		j->len = len;
@@ -363,7 +381,7 @@ static int job_dirs(const struct files_job *j, char out[][PATH_MAX], int max)
 	/* sources that go (MOVE, DELETE) or are renamed */
 	if (j->op == FILES_MOVE || j->op == FILES_DELETE || j->op == FILES_RENAME)
 		for (int i = 0; i < j->n; i++)
-			if (entry_dir(j->src[i], false, d))
+			if (entry_dir(files_job_src(j, i), false, d))
 				add_once(out, &n, max, d);
 	return n;
 }
@@ -650,10 +668,10 @@ static int copy_or_move(struct run *r, bool move)
 	int err = 0;
 
 	for (int i = 0; i < r->j->n && !err; i++)
-		count(r, r->j->src[i], false);
+		count(r, files_job_src(r->j, i), false);
 	report(r, true);
 	for (int i = 0; i < r->j->n && !err; i++) {
-		const char *src = r->j->src[i];
+		const char *src = files_job_src(r->j, i);
 		char dst[PATH_MAX];
 		struct stat st;
 
@@ -738,6 +756,121 @@ static int save(struct run *r)
 	return 0;
 }
 
+/* ---- the size of what is in directories (FILES_SIZE) ------------------------ */
+
+/* The files with more hard links already counted: (dev, ino), open addressing */
+struct seen {
+	struct seen_key {
+		dev_t dev;
+		ino_t ino;
+	} *k;
+	size_t cap, n;		/* cap a power of 2; an empty slot has ino 0 */
+};
+
+static size_t seen_slot(const struct seen *s, dev_t dev, ino_t ino)
+{
+	size_t h = ((size_t)ino * 0x9e3779b97f4a7c15ull) ^ (size_t)dev;
+
+	for (h &= s->cap - 1;; h = (h + 1) & (s->cap - 1))
+		if (!s->k[h].ino || (s->k[h].ino == ino && s->k[h].dev == dev))
+			return h;
+}
+
+/* true when (dev, ino) was there; else it is from now on (out of memory:
+ * counted again rather than not at all) */
+static bool seen_add(struct seen *s, dev_t dev, ino_t ino)
+{
+	size_t h;
+
+	if (!ino)	/* not a slot key; no file system gives it */
+		return false;
+	if (2 * (s->n + 1) > s->cap) {
+		struct seen bigger = { .cap = s->cap ? 2 * s->cap : 256 };
+
+		bigger.k = calloc(bigger.cap, sizeof(*bigger.k));
+		if (!bigger.k)
+			return false;
+		for (size_t i = 0; i < s->cap; i++)
+			if (s->k[i].ino)
+				bigger.k[seen_slot(&bigger, s->k[i].dev, s->k[i].ino)] = s->k[i];
+		bigger.n = s->n;
+		free(s->k);
+		*s = bigger;
+	}
+	h = seen_slot(s, dev, ino);
+	if (s->k[h].ino)
+		return true;
+	s->k[h] = (struct seen_key){ dev, ino };
+	s->n++;
+	return false;
+}
+
+/* nftw() has no user pointer: the walk of this thread */
+static __thread struct size_walk {
+	struct run *r;
+	struct seen links;
+} *walk;
+
+static int size_entry(const char *path, const struct stat *st, int type, struct FTW *ftw)
+{
+	struct run *r = walk->r;
+
+	(void)ftw;
+	if (cancelled(r))
+		return 1;
+	if (now_ms() - r->last_ms >= FILES_PROGRESS_MS)
+		working_on(r, path);
+	switch (type) {
+	case FTW_NS:		/* not even its kind */
+		r->p.unreadable++;
+		return 0;
+	case FTW_DNR:		/* there, its entries not */
+		r->p.unreadable++;
+		/* fall through */
+	case FTW_D:
+		r->p.dirs++;
+		r->p.disk_bytes += (uint64_t)st->st_blocks * 512;
+		return 0;
+	default:		/* a file, a link, a device... */
+		if (st->st_nlink > 1 && seen_add(&walk->links, st->st_dev, st->st_ino))
+			return 0;
+		r->p.files_done++;
+		r->p.bytes_done += (uint64_t)st->st_size;
+		r->p.disk_bytes += (uint64_t)st->st_blocks * 512;
+		return 0;
+	}
+}
+
+static int size_of(struct run *r)
+{
+	struct size_walk w = { .r = r };
+	int err = 0;
+
+	walk = &w;
+	for (int i = 0; i < r->j->n && !err; i++) {
+		const char *src = files_job_src(r->j, i);
+		char real[PATH_MAX];
+		struct stat st;
+		int rc;
+
+		if (lstat(src, &st) < 0) {
+			err = fail(r, errno, src);
+			break;
+		}
+		/* a link given is followed (one that leads nowhere is counted) */
+		if (S_ISLNK(st.st_mode) && realpath(src, real))
+			src = real;
+		rc = nftw(src, size_entry, 16, FTW_PHYS | FTW_MOUNT);
+		if (rc > 0)
+			err = -ECANCELED;
+		else if (rc < 0)
+			err = fail(r, errno ? errno : EIO, files_job_src(r->j, i));
+	}
+	walk = NULL;
+	free(w.links.k);
+	return err;
+}
+
 static int run_job(struct run *r)
 {
 	const struct files_job *j = r->j;
@@ -752,10 +885,10 @@ static int run_job(struct run *r)
 		return copy_or_move(r, true);
 	case FILES_DELETE:
 		for (int i = 0; i < j->n; i++)
-			count(r, j->src[i], true);
+			count(r, files_job_src(j, i), true);
 		report(r, true);
 		for (int i = 0; i < j->n && !err; i++)
-			err = delete_tree(r, j->src[i]);
+			err = delete_tree(r, files_job_src(j, i));
 		return err;
 	case FILES_MKDIR:
 	case FILES_MKFILE:
@@ -776,22 +909,24 @@ static int run_job(struct run *r)
 
 		if (j->n < 1 || !name_ok(j->name))
 			return fail(r, EINVAL, j->name);
-		files_parent(dir, sizeof(dir), j->src[0]);
+		files_parent(dir, sizeof(dir), files_job_src(j, 0));
 		if (!files_join(path, sizeof(path), dir, j->name))
 			return fail(r, ENAMETOOLONG, j->name);
-		working_on(r, j->src[0]);
+		working_on(r, files_job_src(j, 0));
 		/* not over another file; the same one under other letters on a
 		 * file system without case (FAT, exFAT) is fine */
 		if (lstat(path, &st) == 0) {
 			struct stat old;
 
-			if (lstat(j->src[0], &old) < 0 || old.st_ino != st.st_ino || old.st_dev != st.st_dev)
+			if (lstat(files_job_src(j, 0), &old) < 0 || old.st_ino != st.st_ino || old.st_dev != st.st_dev)
 				return fail(r, EEXIST, path);
 		}
-		return rename(j->src[0], path) < 0 ? fail(r, errno, j->src[0]) : 0;
+		return rename(files_job_src(j, 0), path) < 0 ? fail(r, errno, files_job_src(j, 0)) : 0;
 	}
 	case FILES_SAVE:
 		return save(r);
+	case FILES_SIZE:
+		return size_of(r);
 	}
 	return fail(r, EINVAL, "");
 }

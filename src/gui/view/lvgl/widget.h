@@ -65,7 +65,8 @@ void console_focus_box(lv_obj_t *o);
 lv_obj_t *console_row(lv_obj_t *parent);
 /* A button as printed on the device: arrows, "A", "L1", "Select", "F1"; GP_NONE a dash */
 const char *ui_button_name(enum gp_button b);
-/* Button, text pairs up to a NULL: a letter ("A") or symbols (arrows) */
+/* Button, text pairs up to a NULL: a letter ("A") or symbols (arrows). Too
+ * many for the screen's width: closer together, the longest texts cut */
 void footer_set(lv_obj_t *footer, ...);
 /* The screen's background: a dark vertical gradient */
 void screen_console_style(lv_obj_t *screen);
