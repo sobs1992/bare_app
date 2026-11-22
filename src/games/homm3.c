@@ -127,6 +127,13 @@ static enum str_id homm3_hint(const struct platform *pf)
 	return opt_is(pf, "homm3.keys", "ogu") ? S_HOMM3_HINT_OGU : S_HOMM3_HINT;
 }
 
+/* L2 and R2 the volume on the GO Advance; the GO Ultra has volume keys, and
+ * its L2 and R2 are the game's (VCMI 0018: wait, cast a spell) */
+static bool homm3_trigger_volume(const struct platform *pf)
+{
+	return !opt_is(pf, "homm3.keys", "ogu");
+}
+
 /* F5, as in every game (F1 is the game's options) */
 static enum gp_button homm3_minimize(const struct platform *pf)
 {
@@ -135,12 +142,13 @@ static enum gp_button homm3_minimize(const struct platform *pf)
 }
 
 /* What its buttons do: VCMI's bare_app platform (package vcmi, patches 0001,
- * 0016, 0017): the row of F keys alike on both boards (F1 the game's
- * options, as in every game), the right stick scrolls as the D-pad */
+ * 0016, 0017, 0018): the row of F keys alike on both boards (F1 the game's
+ * options, as in every game), the right stick scrolls as the D-pad, whose
+ * Up and Down choose a list's row; on the GO Ultra L2 waits, R2 casts */
 static const char *homm3_label(int entry, int c, const struct platform *pf)
 {
 	static const enum str_id common[GAME_CONTROLS] = {
-		[GP_UP] = S_CTL_SCROLL, [GP_DOWN] = S_CTL_SCROLL, [GP_LEFT] = S_CTL_SCROLL,
+		[GP_UP] = S_H3_SCROLL_ROWS, [GP_DOWN] = S_H3_SCROLL_ROWS, [GP_LEFT] = S_CTL_SCROLL,
 		[GP_RIGHT] = S_CTL_SCROLL, [GP_A] = S_CTL_LCLICK, [GP_Y] = S_H3_RCLICK,
 		[GP_B] = S_H3_CANCEL, [GP_X] = S_H3_HERO_OK, [GP_R1] = S_H3_NEXT_HERO,
 		[GP_L1] = S_CTL_MAGNIFY, [GP_SELECT] = S_H3_CANCEL, [GP_START] = S_H3_OPTIONS,
@@ -156,6 +164,10 @@ static const char *homm3_label(int entry, int c, const struct platform *pf)
 		return NULL;
 	if (c >= GP_F1 && c <= GP_F6)
 		s = f_row[c - GP_F1];
+	else if (c == GP_L2 && opt_is(pf, "homm3.keys", "ogu"))
+		s = S_H3_WAIT;		/* the GO Ultra's are the game's (VCMI 0018) */
+	else if (c == GP_R2 && opt_is(pf, "homm3.keys", "ogu"))
+		s = S_H3_SPELL;
 	else
 		s = common[c];
 	/* 0 is a string too: only the ones set above */
@@ -184,5 +196,6 @@ const struct game_def game_homm3 = {
 	.start = homm3_start,
 	.hint_for = homm3_hint,
 	.minimize_for = homm3_minimize,
+	.trigger_volume_for = homm3_trigger_volume,
 	.label = homm3_label,
 };

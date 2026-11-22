@@ -26,6 +26,7 @@ struct game_spawn {
 	int width, height;		/* frame size: the video layer */
 	bool keyboard;			/* takes a keyboard's keys as they are (GAME_MSG_KEY) */
 	bool mouse;			/* takes a mouse (GAME_MSG_MOUSE_*) */
+	int stop_wait_ms;		/* how long game_proc_stop() waits after SIGTERM, 0: 1 s */
 };
 
 /* NULL with errno set */

@@ -88,6 +88,8 @@ struct game_def {
 	/* Optional, by platform: another hint, another minimise button (F5) */
 	enum str_id (*hint_for)(const struct platform *pf);
 	enum gp_button (*minimize_for)(const struct platform *pf);
+	/* trigger_volume on that device, if it differs from one to another */
+	bool (*trigger_volume_for)(const struct platform *pf);
 	/*
 	 * Optional: what control c (enum gp_button, GAME_STICK_LEFT or
 	 * GAME_STICK_RIGHT) does in the entry's game, in the current
@@ -129,7 +131,7 @@ int game_entries(const struct game_def *g, bool rescan);
 /* Its title and hint in the current language, whether L2 and R2 are the volume */
 const char *game_title(struct game_ref g);
 const char *game_hint(struct game_ref g, const struct platform *pf);
-bool game_trigger_volume(struct game_ref g);
+bool game_trigger_volume(struct game_ref g, const struct platform *pf);
 /* What control c (game_def.label()) does in the game; NULL if not known */
 const char *game_control_label(struct game_ref g, int c, const struct platform *pf);
 /* A control by its name in the games' ini files ("a", "l1", "up", "stick",

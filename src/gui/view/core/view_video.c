@@ -80,10 +80,20 @@ static void frames_log(uint64_t now)
 	     s.p99_us / 100 % 10, s.worst_us / 1000, s.worst_us / 100 % 10, s.hitches);
 }
 
+/*
+ * A frame on the screen. The gap since the last one is a hitch, unless it
+ * is a pause: a game that does not say when its picture stays the same
+ * (view_video_paced()) sends nothing over a still picture, and a gap over
+ * FRAMETIMES_IDLE_US is such a pause, as in frametimes_summarize(). The
+ * time minimised or asleep is no gap at all (frames_restart()).
+ */
 static void frame_shown(void)
 {
 	uint64_t now = now_us();
 	uint32_t d = vcore.frame_stats.last_us ? (uint32_t)MIN(now - vcore.frame_stats.last_us, UINT32_MAX) : 0;
+
+	if (d > FRAMETIMES_IDLE_US && !view_video_paced())
+		d = 0;
 
 	frametimes_add(&vcore.frame_times, now);
 	vcore.frame_stats.last_us = now;
@@ -96,11 +106,27 @@ static void frame_shown(void)
 		frames_log(now);
 }
 
-static void frames_end_log(const char *what)
+static void frames_end_log(const char *what, const char *title)
 {
-	LOGI(TAG, "%s: %u frames shown, %u over 50 ms, %u over 100 ms, worst %u ms", what,
-	     vcore.video_frames, vcore.frame_stats.over50, vcore.frame_stats.over100,
+	LOGI(TAG, "%s (%s): %u frames shown, %u over 50 ms, %u over 100 ms, worst %u ms", what,
+	     title ? title : "", vcore.video_frames, vcore.frame_stats.over50, vcore.frame_stats.over100,
 	     vcore.frame_stats.worst_us / 1000);
+}
+
+/*
+ * Not all black: a few hundred pixels over the frame, any of them above
+ * the darkest greys. Games that draw black frames while they load (Serious
+ * Sam: half a minute) still look as if they load.
+ */
+static bool frame_lit(const struct hal_fb *fb)
+{
+	int x, y;
+
+	for (y = fb->height / 36; y < fb->height; y += fb->height / 18 ? fb->height / 18 : 1)
+		for (x = fb->width / 64; x < fb->width; x += fb->width / 32 ? fb->width / 32 : 1)
+			if (((const uint32_t *)((const uint8_t *)fb->pixels + (size_t)y * fb->stride))[x] & 0xe0e0e0)
+				return true;
+	return false;
 }
 
 /* Copy a whole frame of a source into the video layer and show it */
@@ -118,6 +144,8 @@ static void video_show(struct hal_layer *l, const struct hal_fb *src)
 	hal_layer_damage(l, &all);
 	hal_layer_submit(l);
 	vcore.video_frames++;
+	if (!vcore.video_lit)
+		vcore.video_lit = frame_lit(src);
 	frame_shown();
 }
 
@@ -189,7 +217,7 @@ static void on_game(int fd, short revents, void *ud)
 	status = game_proc_stop(vcore.video_game);
 	vcore.video_game = NULL;
 	vcore.video_minimized = false;
-	frames_end_log(vcore.game.def->id);
+	frames_end_log(vcore.game.def->id, game_title(vcore.game));
 	vcore.game = (struct game_ref){ 0 };
 	game_active();
 	if (l)
@@ -269,7 +297,7 @@ static void video_stop(struct hal_layer *l)
 		game_proc_stop(vcore.video_game);
 		vcore.video_game = NULL;
 		vcore.video_minimized = false;
-		frames_end_log(vcore.game.def->id);
+		frames_end_log(vcore.game.def->id, game_title(vcore.game));
 		vcore.game = (struct game_ref){ 0 };
 		game_active();
 	}
@@ -375,9 +403,22 @@ unsigned view_video_frames(void)
 	return vcore.video_frames;
 }
 
+bool view_video_lit(void)
+{
+	return vcore.video_lit;
+}
+
 unsigned view_video_frame_times(uint64_t *out, unsigned max)
 {
 	return frametimes_last(&vcore.frame_times, out, max);
+}
+
+void view_video_woken(void)
+{
+#ifdef HAVE_VIDEO_SOURCES
+	if (vcore.video_src != VIDEO_NONE)
+		frames_restart(false);
+#endif
 }
 
 bool view_video_paced(void)
@@ -431,6 +472,7 @@ int view_video_set(enum video_source src)
 #endif
 	vcore.video_src = VIDEO_NONE;
 	vcore.video_frames = 0;
+	vcore.video_lit = false;
 #ifdef HAVE_VIDEO_SOURCES
 	frames_restart(true);
 #endif

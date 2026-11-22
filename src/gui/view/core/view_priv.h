@@ -65,6 +65,7 @@ struct view_state {
 	struct game_ref game, game_sel;	/* in the layer; to start next */
 	bool video_minimized;		/* video_game is stopped in the background */
 	unsigned video_frames;
+	bool video_lit;			/* a frame of video_frames was not all black */
 	struct frametimes frame_times;	/* of video_frames, since it was set or came back */
 	struct {			/* hitches since the source was set */
 		uint64_t last_us;	/* the last frame, 0: none yet */
@@ -101,6 +102,8 @@ bool view_game_in_front(void);
 bool view_hid_game_in_front(bool mouse);
 void view_game_quit(void);
 void view_game_unminimize(void);
+/* Back from sleep: the time asleep is no hitch of the frames shown */
+void view_video_woken(void);
 /* The stream follows the setting (CTX_SETTINGS changed); stopped at the end */
 void view_stream_follow(void);
 void view_stream_end(void);

@@ -163,8 +163,10 @@ const char *game_control_label(struct game_ref g, int c, const struct platform *
 	return l && *l ? l : NULL;
 }
 
-bool game_trigger_volume(struct game_ref g)
+bool game_trigger_volume(struct game_ref g, const struct platform *pf)
 {
+	if (g.def && g.def->trigger_volume_for)
+		return g.def->trigger_volume_for(pf);
 	return g.def && info(g).trigger_volume;
 }
 

@@ -132,6 +132,8 @@ void view_video_frame_limit(int fps);
 
 /* Frames shown since the source was set (a game that is still loading: 0) */
 unsigned view_video_frames(void);
+/* One of them was not all black (the game no longer just loads) */
+bool view_video_lit(void);
 
 /* The stream (CONFIG_STREAM): runs or not, who watches and its RTSP port;
  * false, 0 and 0 without it. Any thread. */

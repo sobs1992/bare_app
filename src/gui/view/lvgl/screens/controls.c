@@ -200,7 +200,7 @@ static uint32_t buttons_listed(struct game_ref g)
 		present &= ~pf->quit_combo;
 	if (minimize >= 0 && minimize < GP_COUNT)
 		present &= ~GP_BIT(minimize);
-	if (game_trigger_volume(g))
+	if (game_trigger_volume(g, pf))
 		present &= ~(GP_BIT(GP_L2) | GP_BIT(GP_R2));
 	return present;
 }

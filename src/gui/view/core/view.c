@@ -126,6 +126,7 @@ static void on_notify(int fd, short revents, void *ud)
 		} else if (n.kind == NOTIFY_RESUMED) {
 			vcore.asleep = false;
 			vcore.power_quiet_until = now_ms() + POWER_QUIET_MS;
+			view_video_woken();
 			view_screen_on();	/* also if the device could not sleep */
 		} else if (vcore.be->on_notify) {
 			vcore.be->on_notify(&n);

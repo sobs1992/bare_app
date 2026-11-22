@@ -33,7 +33,8 @@
 #define GAME_FULL_WIDTH 0
 #define GAME_FULL_HEIGHT 0
 #endif
-#define STOP_WAIT_MS 1000
+#define STOP_WAIT_MS 1000	/* unless game_spawn.stop_wait_ms says otherwise */
+#define STOP_WAIT_MAX_MS 10000
 
 extern char **environ;
 
@@ -54,6 +55,7 @@ struct game_proc {
 	uint32_t held;		/* GP_BIT()s sent as pressed */
 	uint32_t axes;		/* bits of the axes sent off centre */
 	bool takes_keys, takes_mouse;	/* a keyboard's keys as they are, a mouse */
+	int stop_wait_ms;	/* after SIGTERM, before SIGKILL */
 	uint8_t keys[32];	/* key codes below 256 sent as pressed */
 	uint8_t mouse;		/* mouse buttons sent as pressed */
 };
@@ -179,6 +181,7 @@ struct game_proc *game_proc_start(const struct game_spawn *s)
 		return NULL;
 	g->takes_keys = s->keyboard;
 	g->takes_mouse = s->mouse;
+	g->stop_wait_ms = s->stop_wait_ms > 0 ? MIN(s->stop_wait_ms, STOP_WAIT_MAX_MS) : STOP_WAIT_MS;
 	g->sock = -1;
 	g->shm = MAP_FAILED;
 	g->shm_size = game_shm_size(&hdr);
@@ -455,7 +458,7 @@ int game_proc_stop(struct game_proc *g)
 		kill(-g->pid, SIGTERM);
 	if (g->paused)
 		kill(-g->pid, SIGCONT);	/* a stopped process gets SIGTERM only then */
-	if (wait_for(g->pid, &status, STOP_WAIT_MS) == 0) {
+	if (wait_for(g->pid, &status, g->stop_wait_ms) == 0) {
 		LOGW(TAG, "the game does not stop, killing it");
 		kill(-g->pid, SIGKILL);
 		waitpid(g->pid, &status, 0);

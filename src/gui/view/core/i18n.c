@@ -50,11 +50,11 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_LANGUAGE]        = { "Language" RU("Язык") },
 	[S_LANG_NAME]       = { "English" RU("Русский") },
 	[S_DOOM]            = { "Doom" },
-	[S_DOOM_HINT]       = { "R1  fire    A  use    B  run    L2/R2  weapon    Y  map\n"
-				"F1  menu    F2  quick load    F3  quick save    F5  minimise\n"
+	[S_DOOM_HINT]       = { "L stick  walk (all the way: run)    R1  fire    A  use    B  run (D-pad)    L2/R2  weapon    Y  map\n"
+				"F1  menu    F2  quick load    F3  quick save (A on a slot: named for you)    F5  minimise\n"
 				"F5 (hold)  system monitor    F6 (hold)  quit"
-				RU("R1  огонь    A  открыть    B  бег    L2/R2  оружие    Y  карта\n"
-				   "F1  меню    F2  загрузка    F3  сохранение    F5  свернуть\n"
+				RU("Л. стик  ходьба (до упора — бег)    R1  огонь    A  открыть    B  бег (крестовиной)    L2/R2  оружие    Y  карта\n"
+				   "F1  меню    F2  загрузка    F3  сохранение (A на слоте — имя само)    F5  свернуть\n"
 				   "F5 (держать)  монитор системы    F6 (держать)  выйти") },
 	[S_DOOM_NO_WAD_FMT] = { "No Doom IWAD file:\n%s\nB  back"
 				RU("Нет IWAD-файла Doom:\n%s\nB  назад") },
@@ -67,11 +67,13 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				   "F1  меню    F2  Ctrl    F3  Shift    F4  конец хода    L2 R2  громкость\n"
 				   "F5  свернуть    F6 (держать)  выйти\n"
 				   "F5 (держать)  монитор системы") },
-	[S_HOMM3_HINT_OGU]  = { "A  click    Y  right click    B  cancel    X  accept    L1  zoom\n"
-				"F1  options    F2  Ctrl (one off)    F3  Shift (split)    F4  end turn\n"
+	[S_HOMM3_HINT_OGU]  = { "A  click    Y  right click    B  cancel    X  accept    L1  zoom    R1  next hero\n"
+				"L2  wait, next town    R2  spells    D-pad  in lists: the row    F1  options (save, load)\n"
+				"F2  Ctrl (one off)    F3  Shift (split)    F4  end turn\n"
 				"F5  minimise    F6 (hold)  quit    F5 (hold)  system monitor"
-				RU("A  клик    Y  правый клик    B  отмена    X  да    L1  лупа\n"
-				   "F1  меню    F2  Ctrl (одного)    F3  Shift (поровну)    F4  конец хода\n"
+				RU("A  клик    Y  правый клик    B  отмена    X  да    L1  лупа    R1  след. герой\n"
+				   "L2  ждать, след. город    R2  заклинания    крестовина  в списках — строка    F1  меню (запись, загрузка)\n"
+				   "F2  Ctrl (одного)    F3  Shift (поровну)    F4  конец хода\n"
 				   "F5  свернуть    F6 (держать)  выйти    F5 (держать)  монитор системы") },
 	[S_HALFLIFE]        = { "Half-Life" },
 	[S_HALFLIFE_HINT]   = { "R1  fire    A  use    B  jump    X  duck    L1  reload    L2/R2  weapon\n"
@@ -80,6 +82,12 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				RU("R1  огонь    A  действие    B  прыжок    X  присесть    L1  перезарядка    L2/R2  оружие\n"
 				   "F1  меню    F2  загрузка    F3  быстрое сохранение    F5  свернуть    F6 (держать)  выйти\n"
 				   "F5 (держать)  монитор системы") },
+	[S_HALFLIFE_HINT_OGU] = { "R1  fire    L1  secondary fire    A  use    B  jump    X  duck    Y  flashlight    L2/R2  weapon\n"
+				"D-pad  up reload, down last weapon, left walk slowly, right spray\n"
+				"F1  menu (again: back to the game)    F2  quick load    F3  quick save    F4  pause    F5  minimise    F6 (hold)  quit"
+				RU("R1  огонь    L1  второй режим огня    A  действие    B  прыжок    X  присесть    Y  фонарик    L2/R2  оружие\n"
+				   "крестовина  вверх перезарядка, вниз прошлое оружие, влево шагом, вправо граффити\n"
+				   "F1  меню (ещё раз — в игру)    F2  загрузка    F3  сохранение    F4  пауза    F5  свернуть    F6 (держать)  выйти") },
 	[S_WINE_HINT]       = { "Stick  mouse    A  left click    B  Esc    Y  right click\n"
 				"F5  minimise    F6 (hold)  quit\n"
 				"F5 (hold)  system monitor"
@@ -270,7 +278,7 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_CTL_PAD]         = { "gamepad" RU("геймпад") },
 	[S_DOOM_FIRE]       = { "fire" RU("огонь") },
 	[S_DOOM_USE]        = { "use, choose" RU("открыть, выбор") },
-	[S_DOOM_RUN]        = { "run, back" RU("бег, назад") },
+	[S_DOOM_RUN]        = { "run (D-pad), back" RU("бег (крестовиной), назад") },
 	[S_DOOM_WEAPON]     = { "next weapon" RU("следующее оружие") },
 	[S_DOOM_STRAFE_L]   = { "step left" RU("шаг влево") },
 	[S_DOOM_STRAFE_R]   = { "step right" RU("шаг вправо") },
@@ -290,6 +298,9 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_H3_CANCEL]       = { "cancel (Esc)" RU("отмена (Esc)") },
 	[S_H3_OPTIONS]      = { "options" RU("настройки") },
 	[S_H3_END_TURN]     = { "end turn, auto battle" RU("конец хода, автобой") },
+	[S_H3_WAIT]         = { "wait (battle), next town" RU("ждать (бой), след. город") },
+	[S_H3_SPELL]        = { "cast a spell" RU("колдовать") },
+	[S_H3_SCROLL_ROWS]  = { "map scrolling; in lists: the row" RU("прокрутка карты; в списках — строка") },
 	[S_H3_NEXT_HERO]    = { "next hero, defend" RU("следующий герой, защита") },
 	[S_H3_OK]           = { "OK, accept" RU("OK, принять") },
 	[S_HL_MOVE]         = { "walk" RU("ходьба") },
@@ -406,7 +417,7 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_FPS_NONE]        = { "no limit" RU("без предела") },
 	[S_FILES_CARD_ASK]  = { "The games card is read only. Allow writing to it? (while this screen is open)"
 				RU("Карта с играми открыта только для чтения. Разрешить запись на неё? (пока открыт этот экран)") },
-	[S_DOOM_MOVE]       = { "walk, step aside" RU("ходьба, шаг в сторону") },
+	[S_DOOM_MOVE]       = { "walk, step aside (all the way: run)" RU("ходьба, шаг в сторону (до упора — бег)") },
 	[S_TASKS]           = { "Task manager" RU("Диспетчер задач") },
 	[S_TASKS_THREADS]   = { "Threads" RU("Потоки") },
 	[S_TASKS_PROCS]     = { "Processes" RU("Процессы") },

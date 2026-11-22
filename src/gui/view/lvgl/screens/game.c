@@ -2,7 +2,7 @@
  * The screen of every game (games/game.h), the one view_game_selected()
  * names when it opens: the game draws into the video layer under
  * a transparent screen and gets the gamepad. "Loading..." stays until its
- * first frame, then a hint shows the controls if the setting says so
+ * first frame that is not all black, then a hint shows the controls if the setting says so
  * (ctx settings.game_hint, off by default). Games that do not need the
  * triggers leave them for the volume (L2 down, R2 up). F5 (Heroes III
  * with the GO Ultra's keys: F1) minimises the game: it stops in the
@@ -216,7 +216,7 @@ static void on_wait(lv_timer_t *t)
 {
 	struct game_screen *g = lv_timer_get_user_data(t);
 
-	if (!view_video_frames())
+	if (!view_video_lit())	/* black frames: still loading (Serious Sam) */
 		return;
 	stop_waiting(g);
 	show_hint(g);
@@ -261,7 +261,7 @@ static void on_input(const struct gp_event *ev, void *ud)
 		}
 		return;
 	}
-	if (ev->type == GP_EV_BUTTON && game_trigger_volume(g->game) &&
+	if (ev->type == GP_EV_BUTTON && game_trigger_volume(g->game, view_platform()) &&
 	    (ev->code == GP_L2 || ev->code == GP_R2)) {
 		if (ev->pressed)
 			gui_action_post(ACT_VOLUME_STEP, ev->code == GP_R2 ? VIEW_VOLUME_STEP
@@ -332,7 +332,7 @@ static void *game_init(lv_obj_t *parent, lv_obj_t **root)
 		g->fps_default = game_fps_limit(g->game);
 		g->fps_limit = ctx_fps_limit(view_ctx(), g->key, g->fps_default);
 		view_video_frame_limit(g->fps_limit);
-		if (view_video_frames()) {
+		if (view_video_lit()) {
 			show_hint(g);
 			return g;
 		}

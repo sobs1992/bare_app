@@ -42,6 +42,7 @@ struct native_game {
 	bool gyro_on;			/* "gyro = <counts a degree>", "on", "off" */
 	float gyro_counts;
 	int fps_limit;			/* "fps_limit": frames a second, 0 none */
+	int stop_wait_ms;		/* "stop_wait": ms to end after SIGTERM, 0 the default */
 	/* SDL_BAREAPP_*: keys, gamepad, scale, filter, fps */
 	char keys[STR], gamepad[STR], scale[16], filter[16], fps[8];
 	char env[MAX_ENV][STR];		/* "NAME=value" of [env] */
@@ -108,6 +109,8 @@ static bool ini_value(const char *section, const char *key, const char *value, v
 		COPY(g->filter, value);
 	else if (!strcasecmp(key, "fps"))
 		COPY(g->fps, value);
+	else if (!strcasecmp(key, "stop_wait"))
+		g->stop_wait_ms = atoi(value);
 	else if (!strcasecmp(key, "fps_limit"))
 		g->fps_limit = game_fps_limit_parse(value, g->id);
 	else
@@ -400,7 +403,8 @@ static struct game_proc *native_start(int i, const struct game_env *ge)
 
 	struct game_spawn s = { .path = exe, .argv = argv, .env = env.v, .dir = cwd,
 				.width = ge->width, .height = ge->height,
-				.mouse = true };	/* SDL's bareapp driver */
+				.mouse = true,	/* SDL's bareapp driver */
+				.stop_wait_ms = g->stop_wait_ms };
 
 	LOGI(TAG, "%s: %s, data %s, sound %s", g->name, exe, data, alsa[0] ? alsa : "off");
 	return game_proc_start(&s);

@@ -34,6 +34,7 @@
 #include "i_system.h"
 #include "i_timer.h"
 #include "m_controls.h"
+#include "p_saveg.h"
 
 #include "core/input.h"
 #include "games/game_ipc_client.h"
@@ -49,6 +50,8 @@
 /* m_menu.c */
 extern int messageToPrint;
 extern boolean messageNeedsInput;
+extern int saveStringEnter, saveSlot, saveCharIndex;
+extern char savegamestrings[10][SAVESTRINGSIZE];
 
 static struct game_link app;	/* bare_app */
 static int dst_x, dst_y, dst_w, dst_h;
@@ -235,6 +238,40 @@ static void sticks(void)
 	}
 }
 
+/*
+ * The save menu asks for a name, typed, and saves only with one: a gamepad
+ * has no letters. An empty slot chosen gets one at once, the level and the
+ * time ("E1M1 05:17"), so A (Enter) saves it; B (Backspace) still takes it
+ * back letter by letter for a USB keyboard's own. A slot that has a name
+ * keeps it. Once for each slot chosen: an emptied name stays empty.
+ */
+static void name_save(void)
+{
+	static bool named;
+	char *name;
+	time_t now;
+	struct tm tm;
+
+	if (!saveStringEnter) {
+		named = false;
+		return;
+	}
+	if (named)
+		return;
+	named = true;
+	name = savegamestrings[saveSlot];
+	if (name[0])
+		return;
+	now = time(NULL);
+	localtime_r(&now, &tm);
+	if (gamemode == commercial)
+		snprintf(name, SAVESTRINGSIZE, "MAP%02d %02d:%02d", gamemap, tm.tm_hour, tm.tm_min);
+	else
+		snprintf(name, SAVESTRINGSIZE, "E%dM%d %02d:%02d", gameepisode, gamemap,
+			 tm.tm_hour, tm.tm_min);
+	saveCharIndex = strlen(name);
+}
+
 static void pump(void)
 {
 	struct game_msg m;
@@ -263,6 +300,7 @@ static void pump(void)
 	if (n < 0)
 		I_Quit();	/* bare_app is gone */
 	sticks();
+	name_save();
 	if (mouse_changed) {
 		/* Doom's mouse buttons are its bits 0..2: fire, strafe, forward */
 		event_t ev = { .type = ev_mouse, .data1 = mouse_buttons, .data2 = mouse_dx };

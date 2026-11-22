@@ -110,6 +110,8 @@ static struct {
 	char env[1024];			/* NAME=value, space separated */
 	char writable[512];		/* entries the game writes to, see make_tree() */
 	char profile[PATH_MAX];		/* files for the user's profile, see fill_profile() */
+	char profile_restore[256];	/* names of those put back when cut short, see restore_short() */
+	int esc_delay_ms;		/* the gamepad's Esc held back that long after the start */
 	char reg[MAX_REG][512];		/* KEY\NAME=DATA, see set_registry() */
 	unsigned reg_count;
 	enum stick_use lstick, rstick, dpad;
@@ -394,6 +396,8 @@ static int read_ini(const char *path)
 			snprintf(cfg.writable, sizeof(cfg.writable), "%s", value);
 		} else if (!strcmp(key, "profile")) {
 			snprintf(cfg.profile, sizeof(cfg.profile), "%s", value);
+		} else if (!strcmp(key, "profile_restore")) {
+			snprintf(cfg.profile_restore, sizeof(cfg.profile_restore), "%s", value);
 		} else if (!strcmp(key, "locale")) {
 			snprintf(cfg.locale, sizeof(cfg.locale), "%s", value);
 		} else if (!strcmp(key, "reg")) {
@@ -412,6 +416,8 @@ static int read_ini(const char *path)
 				msg("%s:%d: rows %s?", path, lineno, value);
 			if (n < 4)
 				cfg.rows_w = cfg.rows_h = 0;
+		} else if (!strcmp(key, "esc_delay")) {
+			cfg.esc_delay_ms = (int)(strtof(value, NULL) * 1000);
 		} else if (!strcmp(key, "mouse")) {
 			cfg.relative = !strcmp(value, "relative");
 		} else if (!strcmp(key, "cursor")) {
@@ -766,10 +772,35 @@ static int make_tree(void)
 	return 0;
 }
 
+/*
+ * "profile_restore = NAME...": a profile file of one of these names (blank
+ * or comma separated) whose copy in the Windows profile has shrunk under
+ * RESTORE_SHARE of it: the game wrote its own defaults over the device's
+ * settings (Tales of Monkey Island after a crash: a 756-byte prefs.prop
+ * against 986, a window instead of the full screen). The game rewrites the
+ * file on every start, the player's own changes in it keep its size: those
+ * stay.
+ */
+#define RESTORE_SHARE 0.85
+static bool restore_short(const char *src, off_t src_size, off_t dst_size)
+{
+	const char *name = strrchr(src, '/') ? strrchr(src, '/') + 1 : src;
+	size_t n = strlen(name);
+
+	for (const char *p = cfg.profile_restore; (p = strstr(p, name)); p += n) {
+		bool start = p == cfg.profile_restore || p[-1] == ' ' || p[-1] == ',';
+		bool end = !p[n] || p[n] == ' ' || p[n] == ',';
+
+		if (start && end)
+			return dst_size < (off_t)(src_size * RESTORE_SHARE);
+	}
+	return false;
+}
+
 /* SRC's files in DST where DST has none of that name, see fill_profile() */
 static void copy_missing(const char *src, const char *dst)
 {
-	struct stat st;
+	struct stat st, dst_st;
 	struct dirent *e;
 	DIR *d;
 
@@ -778,7 +809,21 @@ static void copy_missing(const char *src, const char *dst)
 		return;
 	}
 	if (!S_ISDIR(st.st_mode)) {
-		if (lstat(dst, &st) == 0 || errno != ENOENT)
+		if (lstat(dst, &dst_st) == 0 && S_ISREG(dst_st.st_mode) &&
+		    restore_short(src, st.st_size, dst_st.st_size)) {
+			char tmp[PATH_MAX];
+
+			msg("%s cut short (%lld bytes): the device's settings again", dst,
+			    (long long)dst_st.st_size);
+			snprintf(tmp, sizeof(tmp), "%s.restore", dst);
+			unlink(tmp);
+			if (copy_tree(src, tmp) < 0 || rename(tmp, dst) < 0) {
+				msg("%s: %s", dst, strerror(errno));
+				unlink(tmp);
+			}
+			return;
+		}
+		if (lstat(dst, &dst_st) == 0 || errno != ENOENT)
 			return;	/* the game's own, as the player left it */
 		msg("copying %s to %s", src, dst);
 		if (copy_tree(src, dst) < 0) {
@@ -2012,6 +2057,31 @@ static void do_action(const struct action *a, bool pressed)
 	}
 }
 
+static struct timespec started;	/* main() began */
+
+/*
+ * "esc_delay = S": a button that sends Esc does nothing for S seconds
+ * after the start. Games where Esc in the main menu quits at once (Fallout,
+ * Shade) closed when the player skipped their videos by pressing B twice;
+ * A skips them as well.
+ */
+static bool esc_held_back(const struct action *a)
+{
+	struct timespec now;
+	int i;
+
+	if (cfg.esc_delay_ms <= 0 || a->kind != ACT_KEYS)
+		return false;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	if ((now.tv_sec - started.tv_sec) * 1000 + (now.tv_nsec - started.tv_nsec) / 1000000 >=
+	    cfg.esc_delay_ms)
+		return false;
+	for (i = 0; i < a->count; i++)
+		if (a->vk[i] == 0x1b)	/* VK_ESCAPE */
+			return true;
+	return false;
+}
+
 static void on_button(enum gp_button b, bool pressed, bool stick)
 {
 	if ((unsigned)b >= GP_COUNT)
@@ -2038,6 +2108,10 @@ static void on_button(enum gp_button b, bool pressed, bool stick)
 	if (pressed) {
 		if (held[b].kind != ACT_NONE)
 			return;
+		if (esc_held_back(&cfg.button[b])) {
+			msg("Esc held back (esc_delay)");
+			return;
+		}
 		held[b] = cfg.button[b];
 		do_action(&held[b], true);
 	} else {
@@ -2868,6 +2942,7 @@ int main(int argc, char **argv)
 	sigset_t mask;
 
 	setvbuf(stderr, NULL, _IOLBF, 0);
+	clock_gettime(CLOCK_MONOTONIC, &started);
 	trace = getenv("BARE_APP_WINE_TRACE") != NULL;
 	if (argc != 2) {
 		fprintf(stderr, "usage: bare_app_wine <game directory>\n");

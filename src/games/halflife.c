@@ -502,6 +502,14 @@ static const char *halflife_label(int entry, int c, const struct platform *pf)
 	return shown;
 }
 
+/* The GO Ultra's preset (odroid_go_ultra_2): L1 the secondary fire */
+static enum str_id halflife_hint(const struct platform *pf)
+{
+	const char *preset = platform_opt(pf, "halflife.gamepad");
+
+	return preset && !strcmp(preset, "odroid_go_ultra_2") ? S_HALFLIFE_HINT_OGU : S_HALFLIFE_HINT;
+}
+
 const struct game_def game_halflife = {
 	.id = "halflife",
 	.title = S_HALFLIFE,
@@ -517,4 +525,5 @@ const struct game_def game_halflife = {
 	.watch = halflife_game,
 	.start = halflife_start,
 	.label = halflife_label,
+	.hint_for = halflife_hint,
 };
