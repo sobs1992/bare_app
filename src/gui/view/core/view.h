@@ -41,6 +41,11 @@ struct view_backend_ops {
 	void (*on_notify)(const struct gui_notify *n);
 	/* draw what changed; returns ms until the next call is due, -1 none */
 	int (*process)(void);
+	/* The quick menu (a tap of the quit combo): over everything, also over
+	 * a game; while it is shown the buttons go to it as UI keys (on_key),
+	 * B lets it go. It may go by itself (another screen). NULL: none. */
+	void (*quick_show)(bool show);
+	bool (*quick_shown)(void);
 	void (*deinit)(void);
 };
 

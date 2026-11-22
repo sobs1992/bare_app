@@ -16,14 +16,19 @@
  *   Games     the controls hint when a game starts (CTX_SETTINGS); the
  *             motion sensor, plugged in or not (CTX_INPUT): opens its
  *             screen (CONFIG_INPUT_IMU)
+ *   Battery   its level (CTX_POWER), the charge limit (CTX_SYSTEM, if there
+ *             is a choice)
  *   System    language (CTX_SETTINGS), date and time (set if the platform
  *             can: CTX_SYSTEM), hibernation (CTX_SETTINGS, if the platform
  *             has it), the GPU's top clock (CTX_SYSTEM, if there is a
- *             choice), device, platform (CTX_SYSTEM), battery (CTX_POWER),
- *             the charge limit (CTX_SYSTEM, if there is a choice)
+ *             choice), device, platform (CTX_SYSTEM)
+ *   Tests     the input test (opens its screen), the stress test (a game:
+ *             starts it; a game minimised is closed first if the player
+ *             says so)
  *
  * Only the chosen category's rows exist; it is kept while the application
- * runs, so the screen rebuilt in another language shows the same one.
+ * runs, so the screen rebuilt in another language shows the same one. The
+ * categories scroll if there are more than the column holds.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -32,6 +37,7 @@
 #include <time.h>
 
 #include "../widget.h"
+#include "games/game.h"
 #include "gui/action.h"
 
 #define STEP 5		/* percent per slider step */
@@ -40,7 +46,7 @@
 
 enum row_id {
 	R_BRIGHTNESS, R_VOLUME, R_OUTPUT, R_WIFI, R_IP, R_STREAM, R_GAME_HINT, R_MOTION, R_LANG, R_CLOCK,
-	R_HIBERNATE, R_GPU, R_DEVICE, R_PLATFORM, R_BATTERY, R_CHARGE, R_COUNT
+	R_HIBERNATE, R_GPU, R_DEVICE, R_PLATFORM, R_BATTERY, R_CHARGE, R_INPUT_TEST, R_BENCH, R_COUNT
 };
 
 enum row_kind {
@@ -71,7 +77,8 @@ struct category {
 
 struct settings {
 	lv_obj_t *panel, *footer;
-	lv_obj_t *cats[6];
+	lv_obj_t *side;			/* the categories */
+	lv_obj_t *cats[8];
 	lv_group_t *group;
 	int cat;			/* in the panel */
 	int32_t row_h;
@@ -235,6 +242,41 @@ static void on_clock(lv_timer_t *t)
 		show_clock(s);
 }
 
+/* ---- the stress test ---------------------------------------------------- */
+
+#ifdef CONFIG_GAME_BENCH
+static void bench_open(void *unused)
+{
+	(void)unused;
+	view_game_select((struct game_ref){ &game_bench, 0 });
+	gui_action_post(ACT_OPEN_SCREEN, SCREEN_GAME);
+}
+
+static void bench_close_and_open(void *unused)
+{
+	view_video_set(VIDEO_NONE);	/* ends the minimised game */
+	bench_open(unused);
+}
+
+/* A game in the video layer: another one is closed first if the player
+ * says so (as home asks); the test itself comes back */
+static void bench_start(struct settings *s)
+{
+	struct game_ref bench = { &game_bench, 0 }, running = view_game();
+	char text[256];
+
+	if (view_video_minimized() == VIDEO_NONE || !running.def || game_ref_eq(running, bench)) {
+		if (view_video_minimized() != VIDEO_NONE && !running.def)
+			view_video_set(VIDEO_NONE);	/* not a game: nothing to keep */
+		bench_open(NULL);
+		return;
+	}
+	snprintf(text, sizeof(text), tr(S_GAME_MINIMIZED_FMT), game_title(running), tr(S_BENCH));
+	ui_confirm(lv_obj_get_screen(s->panel), text, tr(S_CLOSE_AND_START), bench_close_and_open,
+		   NULL);
+}
+#endif
+
 /* ---- rows --------------------------------------------------------------- */
 
 /* A or Left, Right (dir 0: A) on a row */
@@ -298,6 +340,15 @@ static void row_change(struct row *r, int dir)
 		kept_row = R_MOTION;
 		gui_action_post(ACT_OPEN_SCREEN, SCREEN_MOTION);
 		break;
+	case R_INPUT_TEST:
+		kept_row = R_INPUT_TEST;
+		gui_action_post(ACT_OPEN_SCREEN, SCREEN_INPUT_TEST);
+		break;
+#ifdef CONFIG_GAME_BENCH
+	case R_BENCH:
+		bench_start(s);
+		break;
+#endif
 	default:
 		break;
 	}
@@ -323,8 +374,17 @@ static void row_hints(struct row *r)
 static void on_row_focused(lv_event_t *e)
 {
 	struct row *r = lv_event_get_user_data(e);
+	struct settings *s = r->s;
+	uint32_t n = lv_obj_get_child_count(s->panel);
 
-	lv_obj_scroll_to_view(r->obj, LV_ANIM_ON);
+	/* the first and the last one to focus: also the rows shown only
+	 * (device, platform) before and after them */
+	if (!row_next(s, r->obj, 1) && n)
+		lv_obj_scroll_to_view(lv_obj_get_child(s->panel, (int32_t)n - 1), LV_ANIM_ON);
+	else if (!row_next(s, r->obj, -1))
+		lv_obj_scroll_to_y(s->panel, 0, LV_ANIM_ON);
+	else
+		lv_obj_scroll_to_view(r->obj, LV_ANIM_ON);	/* one: a second one stops the first */
 	row_hints(r);
 }
 
@@ -525,10 +585,32 @@ static void build_system(struct settings *s)
 		row_new(s, R_GPU, ROW_CHOICE, S_GPU_TOP);
 	row_new(s, R_DEVICE, ROW_INFO, S_DEVICE);
 	row_new(s, R_PLATFORM, ROW_INFO, S_PLATFORM);
-	row_new(s, R_BATTERY, ROW_INFO, S_BATTERY);
+}
+
+#ifdef CONFIG_POWER
+static void build_battery(struct settings *s)
+{
+	const struct gui_ctx *c = view_ctx();
+
+	row_new(s, R_BATTERY, ROW_INFO, S_BATT_LEVEL);
 	if (c && c->system.charge.n > 1)
 		row_new(s, R_CHARGE, ROW_CHOICE, S_CHARGE_LIMIT);
 }
+#endif
+
+#if defined(CONFIG_SCREEN_INPUT_TEST) || defined(CONFIG_GAME_BENCH)
+static void build_tests(struct settings *s)
+{
+#ifdef CONFIG_SCREEN_INPUT_TEST
+	row_new(s, R_INPUT_TEST, ROW_LINK, S_INPUT_TEST);
+	ui_set_text(s->rows[R_INPUT_TEST].value, LV_SYMBOL_RIGHT);
+#endif
+#ifdef CONFIG_GAME_BENCH
+	row_new(s, R_BENCH, ROW_LINK, S_BENCH);
+	ui_set_text(s->rows[R_BENCH].value, LV_SYMBOL_RIGHT);
+#endif
+}
+#endif
 
 static const struct category categories[] = {
 	{ LV_SYMBOL_EYE_OPEN, S_SET_SCREEN, build_screen },
@@ -541,7 +623,13 @@ static const struct category categories[] = {
 #ifdef CONFIG_GAMES
 	{ LV_SYMBOL_PLAY, S_SET_GAMES, build_games },
 #endif
+#ifdef CONFIG_POWER
+	{ LV_SYMBOL_CHARGE, S_BATTERY, build_battery },
+#endif
 	{ LV_SYMBOL_LIST, S_SET_SYSTEM, build_system },
+#if defined(CONFIG_SCREEN_INPUT_TEST) || defined(CONFIG_GAME_BENCH)
+	{ LV_SYMBOL_KEYBOARD, S_SET_TESTS, build_tests },
+#endif
 };
 
 #define N_CATS ((int)(sizeof(categories) / sizeof(categories[0])))
@@ -570,6 +658,7 @@ static void show_cat(struct settings *s, int i)
 
 static void cat_focused(struct settings *s, int i)
 {
+	lv_obj_scroll_to_view(s->cats[i], LV_ANIM_ON);
 	if (i != s->cat)
 		show_cat(s, i);
 	if (row_next(s, NULL, 1))
@@ -713,7 +802,8 @@ static void *settings_init(lv_obj_t *parent, lv_obj_t **root)
 
 	ui_body_area(&body);
 	side = column(scr, body.x1, body.y1, side_w, lv_area_get_height(&body));
-	lv_obj_set_scrollable(side, false);
+	lv_obj_set_scroll_dir(side, LV_DIR_VER);	/* more categories than it holds */
+	s->side = side;
 	line(scr, body.x1 + side_w + u / 2, body.y1, 1, lv_area_get_height(&body));
 	s->panel = column(scr, body.x1 + side_w + u, body.y1, lv_area_get_width(&body) - side_w - u,
 			  lv_area_get_height(&body));
@@ -839,9 +929,6 @@ static void update_charge(struct settings *s, const struct gui_ctx *c)
 
 static void update_system(struct settings *s, const struct gui_ctx *c)
 {
-	char text[64];
-	bool battery = c->power.available && c->power.present && c->power.capacity >= 0;
-
 	if (s->rows[R_LANG].obj)
 		ui_set_text(s->rows[R_LANG].value, tr(S_LANG_NAME));
 	if (s->rows[R_HIBERNATE].obj) {
@@ -850,19 +937,27 @@ static void update_system(struct settings *s, const struct gui_ctx *c)
 	}
 	if (s->rows[R_GPU].obj)
 		update_gpu(s, c);
-	if (s->rows[R_CHARGE].obj)
-		update_charge(s, c);
 	lv_obj_set_hidden(s->rows[R_DEVICE].obj, !c->system.model[0]);
 	ui_set_text(s->rows[R_DEVICE].value, c->system.model);
 	ui_set_text(s->rows[R_PLATFORM].value, c->system.platform);
+}
+
+/* The level (none without a battery), the charge limit */
+static void update_battery(struct settings *s, const struct gui_ctx *c)
+{
+	char text[64];
+	bool battery = c->power.available && c->power.present && c->power.capacity >= 0;
+
+	if (s->rows[R_CHARGE].obj)
+		update_charge(s, c);
 	lv_obj_set_hidden(s->rows[R_BATTERY].obj, !battery);
-	if (battery) {
-		if (c->power.charging)
-			snprintf(text, sizeof(text), "%d%%, %s", c->power.capacity, tr(S_CHARGING));
-		else
-			snprintf(text, sizeof(text), "%d%%", c->power.capacity);
-		ui_set_text(s->rows[R_BATTERY].value, text);
-	}
+	if (!battery)
+		return;
+	if (c->power.charging)
+		snprintf(text, sizeof(text), "%d%%, %s", c->power.capacity, tr(S_CHARGING));
+	else
+		snprintf(text, sizeof(text), "%d%%", c->power.capacity);
+	ui_set_text(s->rows[R_BATTERY].value, text);
 }
 
 #ifdef CONFIG_STREAM
@@ -926,8 +1021,10 @@ static void settings_update(void *self, const struct gui_ctx *c, uint32_t change
 		update_audio(s, c);
 	if ((changed & CTX_WIFI) && s->rows[R_WIFI].obj)
 		update_wifi(s, c);
-	if ((changed & (CTX_SYSTEM | CTX_POWER | CTX_SETTINGS)) && s->rows[R_PLATFORM].obj)
+	if ((changed & (CTX_SYSTEM | CTX_SETTINGS)) && s->rows[R_PLATFORM].obj)
 		update_system(s, c);
+	if ((changed & (CTX_SYSTEM | CTX_POWER)) && s->rows[R_BATTERY].obj)
+		update_battery(s, c);
 	if ((changed & CTX_SETTINGS) && s->rows[R_GAME_HINT].obj)
 		update_games(s, c);
 #ifdef CONFIG_INPUT_IMU

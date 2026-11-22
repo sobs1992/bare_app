@@ -139,7 +139,7 @@ static void battery_corner(struct game_screen *g, int capacity)
 	}
 	if (!g->battery_corner) {
 		/* the status bar's icon where the status bar has it (its right
-		 * end at the margin, in the middle of the header), on a dark
+		 * end at ui_edge(), in the middle of the header), on a dark
 		 * backing around it, apart from the game */
 		int32_t pad = ui_px(5);
 
@@ -153,7 +153,7 @@ static void battery_corner(struct game_screen *g, int capacity)
 		lv_obj_set_style_pad_all(g->battery_corner, pad, 0);
 		battery_icon_create(g->battery_corner);
 		lv_obj_update_layout(g->battery_corner);
-		lv_obj_align(g->battery_corner, LV_ALIGN_TOP_RIGHT, pad - ui_margin(),
+		lv_obj_align(g->battery_corner, LV_ALIGN_TOP_RIGHT, pad - ui_edge(),
 			     (ui_header_h() - lv_obj_get_height(g->battery_corner)) / 2);
 	}
 	battery_icon_set(lv_obj_get_child(g->battery_corner, 0), capacity, false);

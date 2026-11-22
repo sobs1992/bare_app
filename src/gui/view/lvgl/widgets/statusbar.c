@@ -135,7 +135,7 @@ static void *statusbar_init(lv_obj_t *parent, lv_obj_t **root)
 	lv_obj_remove_style_all(bar);
 	/* the header rows of the grid, on the screen's background */
 	lv_obj_set_size(bar, LV_PCT(100), ui_header_h());
-	lv_obj_set_style_pad_hor(bar, ui_margin(), 0);
+	lv_obj_set_style_pad_hor(bar, ui_edge(), 0);
 	lv_obj_set_scrollable(bar, false);
 
 	s->title = lv_label_create(bar);

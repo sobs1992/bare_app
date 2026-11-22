@@ -36,7 +36,6 @@
 #include "games/game.h"
 #include "gui/action.h"
 
-#define DIALOG_W 20		/* cells */
 #define MENU_MAX 64
 #define WATCH_MS 2000		/* how often the games' directories are looked at */
 
@@ -62,9 +61,6 @@ struct entry {
 };
 
 static const struct entry entries[] = {
-#ifdef CONFIG_SCREEN_INPUT_TEST
-	{ LV_SYMBOL_KEYBOARD, S_INPUT_TEST, ACT_OPEN_SCREEN, SCREEN_INPUT_TEST, VIDEO_NONE, false, { 0 } },
-#endif
 #ifdef CONFIG_SCREEN_USB_DISK
 	{ LV_SYMBOL_USB, S_USB_DISK, ACT_OPEN_SCREEN, SCREEN_USB_DISK, VIDEO_NONE, true, { 0 } },
 #endif
@@ -75,17 +71,14 @@ static const struct entry entries[] = {
 	{ LV_SYMBOL_BARS, S_TASKS, ACT_OPEN_SCREEN, SCREEN_TASKS, VIDEO_NONE, false, { 0 } },
 #endif
 #ifdef CONFIG_SCREEN_BATTERY
-	{ LV_SYMBOL_BATTERY_3, S_BATT, ACT_OPEN_SCREEN, SCREEN_BATTERY, VIDEO_NONE, false, { 0 } },
+	/* not a battery: a level that is not the battery's would mislead */
+	{ LV_SYMBOL_CHARGE, S_BATT, ACT_OPEN_SCREEN, SCREEN_BATTERY, VIDEO_NONE, false, { 0 } },
 #endif
 #ifdef CONFIG_SCREEN_SETTINGS
 	{ LV_SYMBOL_SETTINGS, S_SETTINGS, ACT_OPEN_SCREEN, SCREEN_SETTINGS, VIDEO_NONE, false, { 0 } },
 #endif
 #ifdef CONFIG_SCREEN_LAYERS
 	{ LV_SYMBOL_IMAGE, S_LAYERS, ACT_OPEN_SCREEN, SCREEN_LAYERS, VIDEO_TEST_PATTERN, false, { 0 } },
-#endif
-#ifdef CONFIG_GAME_BENCH
-	/* a game of its own, not in the games' rows */
-	{ LV_SYMBOL_CHARGE, S_BENCH, ACT_OPEN_SCREEN, SCREEN_GAME, VIDEO_GAME, false, { &game_bench, 0 } },
 #endif
 };
 
@@ -191,112 +184,36 @@ static void start(const struct entry *en)
 
 /* ---- "close the minimised game?" ---------------------------------------- */
 
-/* Over the menu, with its own focus group */
-struct dialog {
-	lv_obj_t *backdrop;
-	lv_group_t *group, *menu_group;
-	const struct entry *picked;
-};
-
-/* The entry of the game in the layer */
+/* The entry of the game in the layer; one of its own for a game home does
+ * not show (the stress test, started in the settings) */
 static const struct entry *running_entry(void)
 {
+	static struct entry other = { LV_SYMBOL_PLAY, 0, ACT_OPEN_SCREEN, SCREEN_GAME, VIDEO_GAME,
+				      false, { 0 } };
 	struct game_ref g = view_game();
 	size_t i;
 
-	for (i = 0; g.def && i < n_menu; i++)
+	if (!g.def)
+		return NULL;
+	for (i = 0; i < n_menu; i++)
 		if (game_ref_eq(menu[i].game, g))
 			return &menu[i];
-	return NULL;
+	other.game = g;
+	return &other;
 }
 
-static void dialog_close(struct dialog *d)
+static void close_and_start(void *picked)
 {
-	port_input_set_group(d->menu_group);
-	/* from an event of its own button: deleted after the event */
-	lv_obj_delete_async(d->backdrop);	/* on_dialog_delete frees the rest */
-}
-
-static void on_dialog_delete(lv_event_t *e)
-{
-	struct dialog *d = lv_event_get_user_data(e);
-
-	/* also when the menu is rebuilt under it: its new group is set by then */
-	lv_group_delete(d->group);
-	free(d);
-}
-
-static void on_cancel(lv_event_t *e)
-{
-	dialog_close(lv_event_get_user_data(e));
-}
-
-static void on_close_and_start(lv_event_t *e)
-{
-	struct dialog *d = lv_event_get_user_data(e);
-	const struct entry *en = d->picked;
-
-	dialog_close(d);
 	view_video_set(VIDEO_NONE);	/* ends the minimised game */
-	start(en);
-}
-
-static lv_obj_t *dialog_button(lv_obj_t *parent, const char *text, lv_event_cb_t cb,
-			       struct dialog *d)
-{
-	lv_obj_t *btn = lv_button_create(parent), *label;
-
-	lv_obj_set_size(btn, LV_PCT(100), 2 * ui_cell());
-	ui_focus_style(btn);
-	lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, d);
-	lv_obj_add_event_cb(btn, on_cancel, LV_EVENT_CANCEL, d);	/* B */
-	label = lv_label_create(btn);
-	lv_obj_set_style_text_font(label, UI_FONT_MID, 0);
-	lv_label_set_text(label, text);
-	lv_obj_center(label);
-	return btn;
+	start(picked);
 }
 
 static void ask_close(lv_obj_t *scr, const struct entry *picked, const struct entry *running)
 {
-	struct dialog *d = calloc(1, sizeof(*d));
-	lv_obj_t *box, *label;
+	char text[256];
 
-	if (!d)
-		return;
-	d->picked = picked;
-	d->menu_group = lv_group_get_default();
-	d->group = lv_group_create();
-	lv_group_set_wrap(d->group, true);
-	lv_group_set_default(d->group);	/* the buttons join it */
-
-	d->backdrop = lv_obj_create(scr);
-	lv_obj_remove_style_all(d->backdrop);
-	lv_obj_set_floating(d->backdrop, true);
-	lv_obj_set_size(d->backdrop, LV_PCT(100), LV_PCT(100));
-	lv_obj_set_style_bg_color(d->backdrop, lv_color_black(), 0);
-	lv_obj_set_style_bg_opa(d->backdrop, LV_OPA_60, 0);
-	lv_obj_add_event_cb(d->backdrop, on_dialog_delete, LV_EVENT_DELETE, d);
-
-	box = lv_obj_create(d->backdrop);
-	lv_obj_set_size(box, LV_MIN(DIALOG_W * ui_cell(), lv_obj_get_width(scr) - 2 * ui_margin()),
-			LV_SIZE_CONTENT);
-	lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_style_pad_all(box, ui_cell(), 0);
-	lv_obj_set_style_pad_row(box, ui_cell() / 2, 0);
-	lv_obj_set_scrollable(box, false);
-	lv_obj_center(box);
-	label = lv_label_create(box);
-	lv_obj_set_width(label, LV_PCT(100));
-	lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
-	lv_label_set_text_fmt(label, tr(S_GAME_MINIMIZED_FMT), entry_text(running),
-			      entry_text(picked));
-	dialog_button(box, tr(S_CANCEL), on_cancel, d);
-	dialog_button(box, tr(S_CLOSE_AND_START), on_close_and_start, d);
-
-	lv_group_set_default(d->menu_group);
-	port_input_set_group(d->group);
-	lv_obj_add_state(lv_group_get_focused(d->group), LV_STATE_FOCUS_KEY);
+	snprintf(text, sizeof(text), tr(S_GAME_MINIMIZED_FMT), entry_text(running), entry_text(picked));
+	ui_confirm(scr, text, tr(S_CLOSE_AND_START), close_and_start, (void *)picked);
 }
 
 static void on_click(lv_event_t *e)
@@ -693,7 +610,7 @@ static void *screen_init(lv_obj_t **root, bool library)
 		bool minimized = view_video_minimized() != VIDEO_NONE && running_entry() == &menu[i];
 		lv_obj_t *o;
 
-		if (i < n_games) {	/* a game; the stress test is a game but a round button */
+		if (i < n_games) {	/* a game */
 			if (!library && shown++ >= HOME_GAMES)
 				continue;
 			o = tile_new(home->row, &menu[i], minimized);

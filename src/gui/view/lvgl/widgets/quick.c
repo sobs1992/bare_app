@@ -1,0 +1,397 @@
+/*
+ * The quick menu: a tap of the quit combo (F6) shows it over everything,
+ * also over a game (view_input.c gives it the buttons while it is shown,
+ * the game gets none). A panel at the right with a dimmed rest:
+ *
+ *   brightness  a slider (CTX_DISPLAY)
+ *   volume      a slider (CTX_AUDIO)
+ *   output      auto, speaker, headphones: A or Left, Right (CTX_AUDIO)
+ *   Wi-Fi       on or off, the network: A (CTX_WIFI)
+ *
+ * A row the device has not got is hidden; Wi-Fi without its adapter (the
+ * GO Ultra's is on USB) says it is not there. More settings are more rows
+ * (enum row_id, rows[]). Up and Down go along the rows (its own focus
+ * group, round), Left and Right change, A changes a choice; B or F6 again
+ * close it. It goes by itself when the screen changes (screens.c): what
+ * had the keys before gets them back.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+
+#include "../widget.h"
+#include "gui/action.h"
+
+#define PANEL_CELLS 16	/* the panel's width */
+#define STEP 5		/* percent per slider step */
+#define BRIGHT_MIN 5	/* the backlight never quite off */
+
+enum row_id { Q_BRIGHTNESS, Q_VOLUME, Q_OUTPUT, Q_WIFI, Q_COUNT };
+
+struct qrow {
+	lv_obj_t *obj, *value, *slider;
+};
+
+struct quick {
+	lv_obj_t *root, *footer;
+	lv_group_t *group, *prev_group;
+	struct qrow rows[Q_COUNT];
+	int shown_brightness, shown_volume;	/* -2: nothing yet */
+	enum audio_output output;
+	bool wifi_on;
+};
+
+static lv_obj_t *quick_root;	/* shown */
+
+static const struct {
+	const char *symbol;
+	enum str_id name;
+	bool slider;
+} rows[Q_COUNT] = {
+	[Q_BRIGHTNESS] = { LV_SYMBOL_EYE_OPEN, S_BRIGHTNESS, true },
+	[Q_VOLUME]     = { LV_SYMBOL_VOLUME_MAX, S_VOLUME, true },
+	[Q_OUTPUT]     = { LV_SYMBOL_AUDIO, S_OUTPUT, false },
+	[Q_WIFI]       = { LV_SYMBOL_WIFI, S_WIFI, false },
+};
+
+static int row_of(struct quick *q, lv_obj_t *obj)
+{
+	for (int i = 0; i < Q_COUNT; i++)
+		if (q->rows[i].obj == obj)
+			return i;
+	return -1;
+}
+
+static void show_percent(struct qrow *r, int percent)
+{
+	char text[8];
+
+	lv_slider_set_value(r->slider, (percent + STEP / 2) / STEP, LV_ANIM_OFF);
+	snprintf(text, sizeof(text), "%d%%", percent);
+	ui_set_text(r->value, text);
+}
+
+static void hints(struct quick *q, int id)
+{
+	if (id >= 0 && rows[id].slider)
+		footer_set(q->footer, LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, tr(S_CHANGE), "B", tr(S_CLOSE),
+			   NULL);
+	else
+		footer_set(q->footer, "B", tr(S_CLOSE), "A", tr(S_CHANGE), NULL);
+}
+
+/* A (dir 0), Left (-1), Right (+1) on a row */
+static void change(struct quick *q, int id, int dir)
+{
+	struct qrow *r = &q->rows[id];
+	int v;
+
+	switch (id) {
+	case Q_BRIGHTNESS:
+	case Q_VOLUME:
+		if (!dir || lv_obj_is_hidden(r->slider))
+			return;
+		v = (int)lv_slider_get_value(r->slider) + dir;
+		if (v < lv_slider_get_min_value(r->slider) || v > lv_slider_get_max_value(r->slider))
+			return;
+		show_percent(r, v * STEP);	/* at once; the context follows */
+		if (id == Q_BRIGHTNESS) {
+			q->shown_brightness = v * STEP;
+			gui_action_post(ACT_SET_BRIGHTNESS, v * STEP);
+		} else {
+			q->shown_volume = v * STEP;
+			gui_action_post(ACT_SET_VOLUME, v * STEP);
+		}
+		break;
+	case Q_OUTPUT:
+		gui_action_post(ACT_SET_AUDIO_OUT,
+				(q->output + (dir < 0 ? AUDIO_OUT_COUNT - 1 : 1)) % AUDIO_OUT_COUNT);
+		break;
+	case Q_WIFI:
+		if (view_ctx() && view_ctx()->wifi.available)
+			gui_action_post(ACT_WIFI_ENABLE, !q->wifi_on);
+		break;
+	default:
+		break;
+	}
+}
+
+static void on_key(lv_event_t *e)
+{
+	struct quick *q = lv_event_get_user_data(e);
+	uint32_t key = lv_event_get_key(e);
+	int id = row_of(q, lv_event_get_target_obj(e));
+
+	if (id >= 0 && (key == LV_KEY_LEFT || key == LV_KEY_RIGHT))
+		change(q, id, key == LV_KEY_RIGHT ? 1 : -1);
+}
+
+static void on_click(lv_event_t *e)
+{
+	struct quick *q = lv_event_get_user_data(e);
+	int id = row_of(q, lv_event_get_target_obj(e));
+
+	if (id >= 0)
+		change(q, id, 0);
+}
+
+static void on_focused(lv_event_t *e)
+{
+	struct quick *q = lv_event_get_user_data(e);
+	int id = row_of(q, lv_event_get_target_obj(e));
+
+	if (id >= 0)
+		hints(q, id);
+}
+
+static lv_obj_t *label_new(lv_obj_t *parent, lv_color_t color)
+{
+	lv_obj_t *l = lv_label_create(parent);
+
+	lv_obj_set_style_text_font(l, UI_FONT_MID, 0);
+	lv_obj_set_style_text_color(l, color, 0);
+	lv_label_set_text(l, "");
+	return l;
+}
+
+/* The symbol and the name on the left, the value on the right, a slider under them */
+static void row_new(struct quick *q, lv_obj_t *parent, int id)
+{
+	struct qrow *r = &q->rows[id];
+	lv_obj_t *o = lv_obj_create(parent), *label;
+
+	r->obj = o;
+	lv_obj_remove_style_all(o);
+	lv_obj_set_size(o, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_style_min_height(o, 2 * ui_cell(), 0);
+	lv_obj_set_style_pad_hor(o, ui_cell() / 2, 0);
+	lv_obj_set_style_pad_ver(o, ui_px(8), 0);
+	lv_obj_set_style_pad_row(o, ui_px(10), 0);
+	lv_obj_set_style_pad_column(o, ui_px(8), 0);
+	lv_obj_set_style_border_side(o, LV_BORDER_SIDE_BOTTOM, 0);
+	lv_obj_set_style_border_width(o, 1, 0);
+	lv_obj_set_style_border_color(o, UI_COLOR_LINE, 0);
+	lv_obj_set_flex_flow(o, LV_FLEX_FLOW_ROW_WRAP);
+	lv_obj_set_flex_align(o, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_scrollable(o, false);
+	console_focus_box(o);
+
+	label = label_new(o, lv_color_white());
+	lv_label_set_text_fmt(label, "%s  %s", rows[id].symbol, tr(rows[id].name));
+	r->value = label_new(o, rows[id].slider ? UI_COLOR_DIM : UI_COLOR_ACCENT);
+	lv_obj_set_style_max_width(r->value, LV_PCT(100), 0);
+	lv_label_set_long_mode(r->value, LV_LABEL_LONG_MODE_DOTS);
+	lv_obj_set_height(r->value, lv_font_get_line_height(UI_FONT_MID));	/* one line */
+
+	if (rows[id].slider) {
+		lv_obj_t *sl = lv_slider_create(o);
+
+		lv_group_remove_obj(sl);	/* the row moves it */
+		lv_obj_set_clickable(sl, false);
+		/* the knob reaches past the track's ends: drawn that much shorter */
+		lv_obj_set_size(sl, LV_PCT(100), ui_px(6));
+		lv_obj_set_style_transform_width(sl, -(ui_px(6) / 2 + ui_px(6)), 0);
+		lv_obj_set_style_margin_bottom(sl, ui_px(6), 0);
+		lv_obj_set_style_bg_color(sl, lv_color_lighten(UI_COLOR_LINE, LV_OPA_20), LV_PART_MAIN);
+		lv_obj_set_style_bg_color(sl, UI_COLOR_ACCENT, LV_PART_INDICATOR);
+		lv_obj_set_style_bg_color(sl, lv_color_white(), LV_PART_KNOB);
+		lv_obj_set_style_pad_all(sl, ui_px(6), LV_PART_KNOB);
+		lv_obj_set_style_shadow_width(sl, 0, LV_PART_KNOB);
+		lv_slider_set_range(sl, id == Q_BRIGHTNESS ? BRIGHT_MIN / STEP : 0, 100 / STEP);
+		r->slider = sl;
+	}
+	lv_group_add_obj(q->group, o);
+	lv_obj_add_event_cb(o, on_key, LV_EVENT_KEY, q);
+	lv_obj_add_event_cb(o, on_click, LV_EVENT_CLICKED, q);
+	lv_obj_add_event_cb(o, on_focused, LV_EVENT_FOCUSED, q);
+}
+
+/*
+ * On lv_layer_top: the screen dimmed, the panel PANEL_CELLS wide at the
+ * right edge, the screen's height: the title in the header's rows, the
+ * rows, the hints at the bottom in the footer's.
+ */
+static void *quick_init(lv_obj_t *parent, lv_obj_t **root)
+{
+	struct quick *q = calloc(1, sizeof(*q));
+	int32_t w = lv_display_get_horizontal_resolution(lv_display_get_default());
+	int32_t pw = LV_MIN(PANEL_CELLS * ui_cell(), w - 2 * ui_margin());
+	lv_obj_t *back, *panel, *title, *list;
+
+	if (!q)
+		return NULL;
+	q->shown_brightness = q->shown_volume = -2;
+	q->output = -1;
+	q->prev_group = port_input_group();
+	q->group = lv_group_create();
+	lv_group_set_wrap(q->group, true);
+
+	back = lv_obj_create(parent);
+	lv_obj_remove_style_all(back);
+	lv_obj_set_size(back, LV_PCT(100), LV_PCT(100));
+	lv_obj_set_style_bg_color(back, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(back, LV_OPA_50, 0);
+	lv_obj_set_scrollable(back, false);
+
+	panel = lv_obj_create(back);
+	lv_obj_remove_style_all(panel);
+	lv_obj_set_size(panel, pw, LV_PCT(100));
+	lv_obj_align(panel, LV_ALIGN_RIGHT_MID, 0, 0);
+	lv_obj_set_style_bg_color(panel, UI_COLOR_BG, 0);
+	lv_obj_set_style_bg_grad_color(panel, UI_COLOR_BG2, 0);
+	lv_obj_set_style_bg_grad_dir(panel, LV_GRAD_DIR_VER, 0);
+	lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
+	lv_obj_set_style_border_side(panel, LV_BORDER_SIDE_LEFT, 0);
+	lv_obj_set_style_border_width(panel, 1, 0);
+	lv_obj_set_style_border_color(panel, UI_COLOR_LINE, 0);
+	lv_obj_set_style_text_color(panel, lv_color_white(), 0);
+	lv_obj_set_scrollable(panel, false);
+
+	title = lv_label_create(panel);
+	lv_obj_set_style_text_font(title, UI_FONT_MID, 0);
+	lv_label_set_text_fmt(title, LV_SYMBOL_SETTINGS "  %s", tr(S_QUICK));
+	lv_obj_align(title, LV_ALIGN_TOP_LEFT, ui_cell() / 2 + ui_px(8),
+		     (ui_header_h() - lv_font_get_line_height(UI_FONT_MID)) / 2);
+
+	list = lv_obj_create(panel);
+	lv_obj_remove_style_all(list);
+	lv_obj_set_pos(list, ui_px(8), ui_header_h());
+	lv_obj_set_size(list, pw - 2 * ui_px(8),
+			lv_display_get_vertical_resolution(lv_display_get_default()) - ui_header_h() -
+			footer_height());
+	lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_OFF);
+	lv_obj_set_scroll_dir(list, LV_DIR_VER);
+	for (int i = 0; i < Q_COUNT; i++)
+		row_new(q, list, i);
+
+	q->footer = lv_obj_create(panel);
+	lv_obj_remove_style_all(q->footer);
+	lv_obj_set_size(q->footer, LV_SIZE_CONTENT, footer_height());
+	lv_obj_set_flex_flow(q->footer, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(q->footer, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(q->footer, ui_px(8), 0);
+	lv_obj_align(q->footer, LV_ALIGN_BOTTOM_RIGHT, -ui_edge(), 0);
+
+	port_input_set_group(q->group);
+	*root = back;
+	return q;
+}
+
+static void update_audio(struct quick *q, const struct gui_ctx *c)
+{
+	static const enum str_id names[AUDIO_OUT_COUNT] = {
+		S_OUT_AUTO, S_OUT_SPEAKER, S_OUT_HEADPHONES,
+	};
+	struct qrow *vol = &q->rows[Q_VOLUME], *out = &q->rows[Q_OUTPUT];
+	bool has = c->audio.available && c->audio.volume >= 0;
+	char text[64];
+
+	lv_obj_set_hidden(vol->obj, !has);
+	if (has && c->audio.volume != q->shown_volume) {
+		q->shown_volume = c->audio.volume;
+		show_percent(vol, c->audio.volume);
+	}
+	lv_obj_set_hidden(out->obj, !has || !c->audio.can_route);
+	q->output = c->audio.output;
+	/* "Auto" says where the sound goes now */
+	if (c->audio.output == AUDIO_OUT_AUTO)
+		snprintf(text, sizeof(text), tr(S_OUT_AUTO_NOW_FMT),
+			 tr(c->audio.headphones ? S_NOW_HEADPHONES : S_NOW_SPEAKER));
+	else if (c->audio.output >= 0 && c->audio.output < AUDIO_OUT_COUNT)
+		snprintf(text, sizeof(text), "%s", tr(names[c->audio.output]));
+	else
+		text[0] = '\0';
+	ui_set_text(out->value, text);
+}
+
+/* On or off; on: the network it is in, or that it is not in one. Not
+ * there (the GO Ultra's USB adapter taken out): said so, A does nothing */
+static void update_wifi(struct quick *q, const struct gui_ctx *c)
+{
+	struct qrow *r = &q->rows[Q_WIFI];
+	const char *text;
+
+#ifndef CONFIG_WIFI
+	lv_obj_set_hidden(r->obj, true);
+#endif
+	q->wifi_on = c->wifi.enabled && c->wifi.link != WIFI_OFF;
+	lv_obj_set_style_text_color(r->value, c->wifi.available ? UI_COLOR_ACCENT : UI_COLOR_DIM, 0);
+	if (!c->wifi.available)
+		text = tr(S_WIFI_UNAVAILABLE);
+	else if (!q->wifi_on)
+		text = tr(S_WIFI_OFF);
+	else if (c->wifi.link == WIFI_CONNECTED)
+		text = c->wifi.ssid;
+	else if (c->wifi.link == WIFI_CONNECTING)
+		text = "...";
+	else
+		text = tr(S_WIFI_DISCONNECTED);
+	ui_set_text(r->value, text);
+}
+
+static void quick_update(void *self, const struct gui_ctx *c, uint32_t changed)
+{
+	struct quick *q = self;
+	struct qrow *bright = &q->rows[Q_BRIGHTNESS];
+	lv_obj_t *f;
+
+	if (!c)
+		return;
+	if (changed & CTX_DISPLAY) {
+		bool has = c->display.has_backlight && c->display.brightness >= 0;
+
+		lv_obj_set_hidden(bright->obj, !has);
+		if (has && c->display.brightness != q->shown_brightness) {
+			q->shown_brightness = c->display.brightness;
+			show_percent(bright, c->display.brightness);
+		}
+	}
+	if (changed & CTX_AUDIO)
+		update_audio(q, c);
+	if (changed & CTX_WIFI)
+		update_wifi(q, c);
+	/* the focused row went away (or none yet): the first one there is */
+	f = lv_group_get_focused(q->group);
+	if (!f || lv_obj_is_hidden(f)) {
+		lv_group_focus_next(q->group);
+		f = lv_group_get_focused(q->group);
+		if (f && lv_obj_is_hidden(f))
+			f = NULL;
+	}
+	if (f)
+		lv_obj_add_state(f, LV_STATE_FOCUS_KEY);
+	hints(q, f ? row_of(q, f) : -1);
+}
+
+static void quick_deinit(void *self)
+{
+	struct quick *q = self;
+
+	/* LVGL deletes the rows after this: none may take the focus then */
+	lv_group_remove_all_objs(q->group);
+	lv_group_delete(q->group);
+	port_input_set_group(q->prev_group);
+	quick_root = NULL;	/* one at a time */
+	free(q);
+}
+
+static const struct widget_ops quick_widget = {
+	.name = "quick",
+	.deps = CTX_DISPLAY | CTX_AUDIO | CTX_WIFI,
+	.init = quick_init,
+	.update = quick_update,
+	.deinit = quick_deinit,
+};
+
+void quick_show(bool show)
+{
+	if (show && !quick_root)
+		quick_root = widget_create(&quick_widget, lv_layer_top());
+	else if (!show && quick_root)
+		lv_obj_delete(quick_root);	/* quick_deinit() clears it */
+}
+
+bool quick_shown(void)
+{
+	return quick_root != NULL;
+}

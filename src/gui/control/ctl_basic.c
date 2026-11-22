@@ -76,7 +76,9 @@ static void nav_action(const struct gui_action *a)
 			changed = CTX_NAV;
 		}
 	} else if (c->nav.depth > 1) {
-		c->nav.depth--;
+		/* out of a game (ended, minimised, its error read): home,
+		 * wherever it was started from */
+		c->nav.depth = c->nav.stack[c->nav.depth - 1] == SCREEN_GAME ? 1 : c->nav.depth - 1;
 		changed = CTX_NAV;
 	}
 	if (changed)
@@ -236,6 +238,7 @@ static int system_init(const struct control_env *env)
 	struct sys_choice ch[SYS_COUNT] = { 0 };
 	struct gui_ctx *c;
 	const char *e;
+	char unit[16] = "";
 	int i;
 
 	clock_cmd = env->pf->clock;
@@ -248,8 +251,16 @@ static int system_init(const struct control_env *env)
 		ch[i].now = choice_read(i);
 		LOGI("system", "%s %d, %d to choose from", sys_choices[i].what, ch[i].now, ch[i].n);
 	}
+	/* this unit's name, else the platform's */
+	e = getenv("BARE_APP_UNIT");
+	if (!(e && *e) && env->pf->unit) {
+		const char *argv[] = { env->pf->unit, "label", NULL };
+
+		if (run_cmd(argv, unit, sizeof(unit)) == 0 && unit[0])
+			e = unit;
+	}
 	c = ctx_lock();
-	snprintf(c->system.platform, sizeof(c->system.platform), "%s", env->pf->name);
+	snprintf(c->system.platform, sizeof(c->system.platform), "%s", e && *e ? e : env->pf->name);
 	/* "" when unknown: wording is the view's business */
 	snprintf(c->system.model, sizeof(c->system.model), "%s", platform_model());
 	c->system.can_hibernate = env->pf->hibernate != NULL;

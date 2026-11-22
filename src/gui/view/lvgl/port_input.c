@@ -99,6 +99,11 @@ void port_input_set_group(lv_group_t *g)
 	lv_indev_set_group(pi.indev, g);
 }
 
+lv_group_t *port_input_group(void)
+{
+	return pi.indev ? lv_indev_get_group(pi.indev) : NULL;
+}
+
 void port_input_set_2d(lv_group_t *g)
 {
 	pi.nav2d = g;

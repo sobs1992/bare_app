@@ -475,4 +475,6 @@ const struct view_backend_ops view_backend_lvgl = {
 	.on_notify = backend_notify,
 	.process = backend_process,
 	.deinit = backend_deinit,
+	.quick_show = quick_show,
+	.quick_shown = quick_shown,
 };

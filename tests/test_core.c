@@ -2601,6 +2601,39 @@ static void test_nav(void)
 	ctl_nav.on_action(&a);
 	CHECK(ctx_snapshot(&snap) == CTX_NAV);
 	CHECK(ctx_screen(&snap) == SCREEN_HOME && snap.nav.depth == 1);
+
+	/* out of a game: home, from wherever it was started */
+	{
+		static const enum screen_id from[][3] = {
+			{ SCREEN_GAME },				/* home */
+			{ SCREEN_LIBRARY, SCREEN_GAME },		/* the library */
+			{ SCREEN_SETTINGS, SCREEN_GAME },		/* the stress test */
+			{ SCREEN_TASKS, SCREEN_OPTIONS, SCREEN_GAME },	/* brought back */
+		};
+
+		for (size_t i = 0; i < sizeof(from) / sizeof(from[0]); i++) {
+			for (int k = 0; k < 3 && from[i][k] != SCREEN_HOME; k++) {
+				a = (struct gui_action){ .type = ACT_OPEN_SCREEN, .arg = from[i][k] };
+				ctl_nav.on_action(&a);
+			}
+			ctx_snapshot(&snap);
+			CHECK(ctx_screen(&snap) == SCREEN_GAME);
+			a = (struct gui_action){ .type = ACT_BACK, .arg = 0 };
+			ctl_nav.on_action(&a);
+			CHECK(ctx_snapshot(&snap) == CTX_NAV);
+			CHECK(ctx_screen(&snap) == SCREEN_HOME && snap.nav.depth == 1);
+		}
+	}
+
+	/* any other screen: one back */
+	a = (struct gui_action){ .type = ACT_OPEN_SCREEN, .arg = SCREEN_SETTINGS };
+	ctl_nav.on_action(&a);
+	a = (struct gui_action){ .type = ACT_OPEN_SCREEN, .arg = SCREEN_WIFI };
+	ctl_nav.on_action(&a);
+	a = (struct gui_action){ .type = ACT_BACK, .arg = 0 };
+	ctl_nav.on_action(&a);
+	ctx_snapshot(&snap);
+	CHECK(ctx_screen(&snap) == SCREEN_SETTINGS && snap.nav.depth == 2);
 	ctx_deinit();
 }
 

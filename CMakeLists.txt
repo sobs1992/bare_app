@@ -177,6 +177,8 @@ if(CONFIG_VIEW_LVGL)
 		src/gui/view/lvgl/widgets/statusbar.c
 		src/gui/view/lvgl/widgets/battery.c
 		src/gui/view/lvgl/widgets/console.c
+		src/gui/view/lvgl/widgets/dialog.c
+		src/gui/view/lvgl/widgets/quick.c
 		src/gui/view/lvgl/screens/home.c
 	)
 	if(CONFIG_UI_FONT_CYRILLIC)

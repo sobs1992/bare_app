@@ -37,7 +37,8 @@ const lv_font_t *ui_font(enum ui_text size);
 #define UI_ROWS 16
 int32_t ui_cell(void);		/* side of a cell, pixels */
 int32_t ui_px(int32_t px);	/* a size of the 480x320 layout (cell 20) on this screen */
-int32_t ui_margin(void);	/* left and right of everything */
+int32_t ui_margin(void);	/* left and right of the body */
+int32_t ui_edge(void);		/* left and right of the header and the footer: near the edges */
 int32_t ui_header_h(void);
 int32_t footer_height(void);
 void ui_body_area(lv_area_t *a);	/* between them, half a cell off each */
@@ -59,6 +60,7 @@ int port_input_init(void);
 void port_input_deinit(void);
 bool port_input_key(enum ui_key key, bool pressed, bool repeat);
 void port_input_set_group(lv_group_t *g);
+lv_group_t *port_input_group(void);	/* the one getting the keys now */
 /* The objects of g move the focus themselves: they get LV_KEY_UP/DOWN as
  * LV_EVENT_KEY instead of the focus going to the previous/next (NULL: none) */
 void port_input_set_2d(lv_group_t *g);

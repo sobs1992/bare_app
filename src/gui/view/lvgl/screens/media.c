@@ -10,9 +10,9 @@
  * every TICK_MS.
  *
  * The buttons go to the player (ports/media/bare_app_media.c says what
- * they do) but B, which goes back, and the triggers, the volume. Over a
- * video that plays or a picture the bars go away after HIDE_MS without a
- * button; any button brings them back.
+ * they do) but B, which goes back. Over a video that plays or a picture
+ * the bars go away after HIDE_MS without a button; any button brings them
+ * back.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,7 +52,7 @@ static lv_obj_t *band(lv_obj_t *parent, int32_t h)
 	lv_obj_set_size(b, LV_PCT(100), h);
 	lv_obj_set_style_bg_opa(b, LV_OPA_60, 0);
 	lv_obj_set_style_bg_color(b, lv_color_black(), 0);
-	lv_obj_set_style_pad_hor(b, ui_margin(), 0);
+	lv_obj_set_style_pad_hor(b, ui_edge(), 0);
 	lv_obj_set_scrollable(b, false);
 	return b;
 }
@@ -209,11 +209,6 @@ static void on_input(const struct gp_event *ev, void *ud)
 	if (ev->code == GP_B) {
 		if (ev->pressed && !ev->repeat)
 			gui_action_post(ACT_BACK, 0);
-		return;
-	}
-	if (ev->code == GP_L2 || ev->code == GP_R2) {
-		if (ev->pressed)
-			gui_action_post(ACT_VOLUME_STEP, ev->code == GP_R2 ? VIEW_VOLUME_STEP : -VIEW_VOLUME_STEP);
 		return;
 	}
 	if (ev->code == GP_F5)

@@ -1,9 +1,10 @@
 /*
  * The view core's gamepad (view_priv.h): what every event goes through
  * before a screen or the toolkit sees it. The power key (sleep, holding
- * it turns off), the quit combo (held: quits, over a game ends the game),
- * F5 held for the system monitor, the volume keys; then the screen that
- * grabbed the gamepad, or UI keys for the backend.
+ * it turns off), the quit combo (a tap: the quick menu; held: quits, over
+ * a game ends the game), F5 held for the system monitor, the volume keys;
+ * then the quick menu while it is shown, the screen that grabbed the
+ * gamepad, or UI keys for the backend.
  */
 #include "view_priv.h"
 
@@ -17,6 +18,7 @@
 
 #define TAG "view"
 #define HOLD_MS 2000		/* the quit combo and the power key act once held this long */
+#define QUIT_TAP_MS 500		/* the quit combo let go sooner: a tap (the quick menu) */
 #define POWER_SHORT_MS 500	/* a longer press of the power key starts turning off */
 #define SCREEN_OFF_MS 10000	/* asleep with the screen off this long: real sleep */
 #define SYSMON_HOLD_MS 600	/* F5 held this long shows or hides the system monitor */
@@ -80,10 +82,27 @@ void view_notify_backend(enum notify_kind kind, int value)
 }
 
 
+static void quick_toggle(void);
+static bool in_quick(void);
+
 static void on_quit_hold(void *ud)
 {
 	(void)ud;
 	vcore.quit_hold = NULL;
+	if (!vcore.quit_long) {
+		/* no tap: from now on it warns, then acts; a device's menu
+		 * is not left by it (the application is all there is on it,
+		 * the power key turns it off) */
+		vcore.quit_long = true;
+		if (vcore.pf->poweroff && !vcore.quit_game)
+			return;
+		vcore.quit_hold = mainloop_add_timer(vcore.ml, HOLD_MS - QUIT_TAP_MS, 0, on_quit_hold,
+						     NULL);
+		view_notify_backend(vcore.quit_game ? NOTIFY_GAME_QUIT_HOLD : NOTIFY_QUIT_HOLD,
+				    HOLD_MS - QUIT_TAP_MS);
+		return;
+	}
+	vcore.quit_down = false;
 	if (vcore.quit_game) {
 		view_notify_backend(NOTIFY_GAME_QUIT_HOLD, 0);
 		view_game_quit();
@@ -93,25 +112,28 @@ static void on_quit_hold(void *ud)
 	gui_action_post(ACT_QUIT, 0);
 }
 
-/* Quitting takes holding the combo: the backend warns meanwhile. Over a
- * running game the combo ends the game, not the application. A device
- * (a platform that powers off) is not left by it: the application is all
- * there is on it, and the power key turns it off. */
+/* A tap of the quit combo (let go within QUIT_TAP_MS) shows or hides the
+ * quick menu. Held on, the backend warns, and at HOLD_MS it quits; over a
+ * running game it ends the game, not the application. */
 static void quit_combo_changed(void)
 {
 	uint32_t combo = vcore.pf->quit_combo;
 	bool held = (input_buttons() & combo) == combo;
 
-	if (held && !vcore.quit_hold && vcore.pf->poweroff && !view_game_in_front())
-		return;
-	if (held && !vcore.quit_hold && !vcore.quit_sent) {
+	if (held && !vcore.quit_down && !vcore.quit_sent) {
+		vcore.quit_down = true;
+		vcore.quit_long = false;
 		vcore.quit_game = view_game_in_front();
-		vcore.quit_hold = mainloop_add_timer(vcore.ml, HOLD_MS, 0, on_quit_hold, NULL);
-		view_notify_backend(vcore.quit_game ? NOTIFY_GAME_QUIT_HOLD : NOTIFY_QUIT_HOLD, HOLD_MS);
-	} else if (!held && vcore.quit_hold) {
-		mainloop_timer_cancel(vcore.ml, vcore.quit_hold);
+		vcore.quit_hold = mainloop_add_timer(vcore.ml, QUIT_TAP_MS, 0, on_quit_hold, NULL);
+	} else if (!held && vcore.quit_down) {
+		vcore.quit_down = false;
+		if (vcore.quit_hold)
+			mainloop_timer_cancel(vcore.ml, vcore.quit_hold);
 		vcore.quit_hold = NULL;
-		view_notify_backend(vcore.quit_game ? NOTIFY_GAME_QUIT_HOLD : NOTIFY_QUIT_HOLD, 0);
+		if (!vcore.quit_long)
+			quick_toggle();
+		else
+			view_notify_backend(vcore.quit_game ? NOTIFY_GAME_QUIT_HOLD : NOTIFY_QUIT_HOLD, 0);
 	}
 }
 
@@ -274,7 +296,7 @@ void view_on_gamepad(const struct gp_event *ev, void *ud)
 	if (ev->type == GP_EV_MOTION) {
 		/* to the screen that grabbed the gamepad: a game turns its view by
 		 * it (screens/game.c), the motion screen shows it */
-		if (!vcore.screen_off && !vcore.asleep && vcore.grab)
+		if (!vcore.screen_off && !vcore.asleep && vcore.grab && !in_quick())
 			vcore.grab(ev, vcore.grab_ud);
 		return;
 	}
@@ -316,11 +338,66 @@ void view_on_gamepad(const struct gp_event *ev, void *ud)
 	deliver(ev);
 }
 
-/* To the screen that grabbed the gamepad, or as UI keys */
+/* ---- the quick menu ---------------------------------------------------- */
+
+static bool in_quick(void)
+{
+	return vcore.be->quick_shown && vcore.be->quick_shown();
+}
+
+/* What was held when it came: the game lets go of it (its releases go
+ * there later), and the sticks are let go too (the game's stick stays
+ * where it was otherwise) */
+static void quick_toggle(void)
+{
+	static const enum gp_axis axes[] = { GP_AXIS_LX, GP_AXIS_LY, GP_AXIS_RX, GP_AXIS_RY };
+	bool show = !in_quick();
+
+	if (!vcore.be->quick_show)
+		return;
+	if (show) {
+		vcore.quick_held = input_buttons() & ~vcore.pf->quit_combo;
+		for (size_t i = 0; vcore.grab && i < sizeof(axes) / sizeof(axes[0]); i++) {
+			struct gp_event centre = { .type = GP_EV_AXIS, .code = axes[i] };
+
+			vcore.grab(&centre, vcore.grab_ud);
+		}
+	}
+	vcore.be->quick_show(show);
+}
+
+/* While the menu is shown: its keys. B leaves it when let go (its release
+ * would reach what is under it otherwise). False: not the menu's. */
+static bool quick_input(const struct gp_event *ev)
+{
+	int key;
+
+	if (ev->type == GP_EV_BUTTON && !ev->pressed && (vcore.quick_held & GP_BIT(ev->code))) {
+		vcore.quick_held &= ~GP_BIT(ev->code);
+		return false;
+	}
+	if (!in_quick())
+		return false;
+	if (ev->type != GP_EV_BUTTON)
+		return true;	/* the sticks, the motion sensor: nothing to the game */
+	if (ev->code == GP_B) {
+		if (!ev->pressed)
+			vcore.be->quick_show(false);
+		return true;
+	}
+	key = button_to_key(ev->code);
+	if (key >= 0)
+		vcore.be->on_key(key, ev->pressed, ev->repeat);
+	return true;
+}
+
+/* To the quick menu, the screen that grabbed the gamepad, or as UI keys */
 static void deliver(const struct gp_event *ev)
 {
 	int key;
 
+	if (quick_input(ev))
+		return;
 	if (vcore.grab) {
 		vcore.grab(ev, vcore.grab_ud);
 		return;
@@ -330,13 +407,6 @@ static void deliver(const struct gp_event *ev)
 	if (ev->code == GP_F5 || ev->code == view_game_minimize_button()) {
 		if (ev->pressed && !ev->repeat)
 			view_game_unminimize();
-		return;
-	}
-	/* the triggers mean nothing to the UI: volume, as in games that leave them */
-	if (ev->code == GP_L2 || ev->code == GP_R2) {
-		if (ev->pressed)
-			gui_action_post(ACT_VOLUME_STEP, ev->code == GP_R2 ? VIEW_VOLUME_STEP
-									   : -VIEW_VOLUME_STEP);
 		return;
 	}
 	key = button_to_key(ev->code);

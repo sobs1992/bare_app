@@ -863,7 +863,7 @@ static void *battery_init(lv_obj_t *parent, lv_obj_t **root)
 	if (!v)
 		return NULL;
 	v->row_h = lv_font_get_line_height(FONT) + 4;
-	scr = console_screen(LV_SYMBOL_BATTERY_3, tr(S_BATT));
+	scr = console_screen(LV_SYMBOL_CHARGE, tr(S_BATT));
 	v->body = screen_body(scr);
 	lv_obj_set_style_pad_row(v->body, 3, 0);
 

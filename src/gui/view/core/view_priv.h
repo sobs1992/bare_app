@@ -46,8 +46,12 @@ struct view_state {
 	bool grab_all;		/* the quit combo and F5 go to the grab too */
 	bool grab_keys;		/* a keyboard's keys go to the grab as they are */
 	bool quit_sent;
-	struct ml_timer *quit_hold;	/* the quit combo is held: quits when it fires */
+	struct ml_timer *quit_hold;	/* the quit combo is held: warns, then quits */
+	bool quit_down;			/* a press of the quit combo is going on */
+	bool quit_long;			/* ...and has gone past QUIT_TAP_MS: not a tap */
 	bool quit_game;			/* ...ends the game in front instead */
+	uint32_t quick_held;		/* GP_BIT()s down when the quick menu came: their
+					 * releases go where their presses went */
 	struct ml_timer *power_hold;	/* the power key is down: warns, then turns off */
 	bool power_down;		/* a press of it that counts is going on */
 	bool power_warned;		/* ...and has gone past POWER_SHORT_MS */

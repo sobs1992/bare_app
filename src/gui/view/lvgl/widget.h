@@ -33,6 +33,11 @@ extern const struct widget_ops sysmon_widget;
 /* symbol: LV_SYMBOL_* or NULL */
 void statusbar_set_title(lv_obj_t *bar, const char *symbol, const char *title);
 lv_obj_t *statusbar_create(lv_obj_t *parent, const char *symbol, const char *title);
+/* widgets/quick.c: the quick menu (view_backend_ops quick_show, quick_shown) */
+void quick_show(bool show);
+bool quick_shown(void);
+/* widgets/dialog.c: text, Cancel and ok over scr; ok calls on_ok(ud) once it is closed */
+void ui_confirm(lv_obj_t *scr, const char *text, const char *ok, void (*on_ok)(void *ud), void *ud);
 /* widgets/battery.c: the battery as a frame with the percent inside */
 lv_obj_t *battery_icon_create(lv_obj_t *parent);
 void battery_icon_set(lv_obj_t *icon, int capacity, bool charging);
@@ -47,7 +52,7 @@ bool game_screen_battery(void);
 /* widgets/console.c: what every screen shares (the grid: lvgl_view.h) */
 /* A new screen: the background, the header with symbol and title, a line under it */
 lv_obj_t *console_screen(const char *symbol, const char *title);
-/* The header alone (the status bar: its ends at the margins) */
+/* The header alone (the status bar: its ends near the edges, ui_edge()) */
 lv_obj_t *console_header(lv_obj_t *screen, const char *symbol, const char *title);
 /* A column in ui_body_area() */
 lv_obj_t *screen_body(lv_obj_t *screen);

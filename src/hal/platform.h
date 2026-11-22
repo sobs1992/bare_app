@@ -61,6 +61,10 @@ struct platform {
 	 * list" (the % to choose from), "<cmd> get", "<cmd> set PCT" (the
 	 * SDK's /usr/sbin/charge-limit). NULL: no such setting. */
 	const char *charge_limit;
+	/* Tells units of one platform apart: "<cmd> label" prints this unit's
+	 * name ("ogu2"; the SDK's /usr/sbin/unit, /etc/units), nothing for a
+	 * unit not listed. Shown as the platform; the platform's name if none. */
+	const char *unit;
 	/* settings file ("~/" = $HOME), NULL: nothing is kept between runs */
 	const char *config_path;
 	/* the battery's history ("~/" = $HOME): "<path>.hist", "<path>.procs"

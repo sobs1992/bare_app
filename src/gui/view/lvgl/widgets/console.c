@@ -13,10 +13,11 @@
  * GO Ultra's 480 lines) up.
  *
  * Then the screen itself: its background, the header (the status bar on
- * the background, its ends at the margins), a thin line under it, the
- * body, and at the bottom a thin line with the hints of the buttons at
- * its right, each a round badge with the button's letter (a wider one for
- * arrows) and what it does.
+ * the background, its ends near the screen's edges: ui_edge()), a thin
+ * line under it, the body, and at the bottom a thin line with the hints of
+ * the buttons at its right, each a round badge with the button's letter (a
+ * wider one for arrows) and what it does. The header, the footer and their
+ * lines reach out to ui_edge(), past the body's margins.
  */
 #include <stdarg.h>
 #include <string.h>
@@ -25,6 +26,7 @@
 
 #define BASE_CELL 20		/* the cell of the 480x320 layout */
 #define BIG_CELL 26		/* from it on the bigger fonts */
+#define EDGE_PX 8		/* the header's and the footer's ends off the screen's edges */
 
 static lv_display_t *disp(void)
 {
@@ -58,6 +60,11 @@ int32_t ui_margin(void)
 	int32_t c = ui_cell();
 
 	return c + (screen_w() - screen_w() / c * c) / 2;
+}
+
+int32_t ui_edge(void)
+{
+	return ui_px(EDGE_PX);
 }
 
 int32_t ui_header_h(void)
@@ -185,10 +192,10 @@ static lv_obj_t *hline(lv_obj_t *screen, int32_t y)
 	lv_obj_t *line = lv_obj_create(screen);
 
 	lv_obj_remove_style_all(line);
-	lv_obj_set_size(line, screen_w() - 2 * ui_margin(), 1);
+	lv_obj_set_size(line, screen_w() - 2 * ui_edge(), 1);
 	lv_obj_set_style_bg_opa(line, LV_OPA_COVER, 0);
 	lv_obj_set_style_bg_color(line, UI_COLOR_LINE, 0);
-	lv_obj_set_pos(line, ui_margin(), y);
+	lv_obj_set_pos(line, ui_edge(), y);
 	return line;
 }
 
@@ -230,7 +237,7 @@ lv_obj_t *footer_create(lv_obj_t *screen)
 	lv_obj_set_flex_flow(box, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(box, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_style_pad_column(box, ui_px(8), 0);
-	lv_obj_align(box, LV_ALIGN_BOTTOM_RIGHT, -ui_margin(), 0);
+	lv_obj_align(box, LV_ALIGN_BOTTOM_RIGHT, -ui_edge(), 0);
 	return box;
 }
 
