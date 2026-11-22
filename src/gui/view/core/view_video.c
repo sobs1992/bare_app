@@ -87,7 +87,8 @@ static void frames_log(uint64_t now)
  * is a pause: a game that does not say when its picture stays the same
  * (view_video_paced()) sends nothing over a still picture, and a gap over
  * FRAMETIMES_IDLE_US is such a pause, as in frametimes_summarize(): counted
- * apart (a loading screen of Wine's is one too). The time minimised or
+ * apart. That is every game without GAME_FRAME_SAME (Wine's, SDL's of
+ * game.ini): their loading screens are pauses too, not the worst frame. The time minimised or
  * asleep is no gap at all (frames_restart()).
  */
 static void frame_shown(void)
