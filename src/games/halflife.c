@@ -235,7 +235,7 @@ static struct game_proc *halflife_start(int entry, const struct game_env *ge)
 		argv[n++] = (char *)"-nosound";
 	}
 	argv[n] = NULL;
-	struct game_spawn s = { .path = program, .argv = argv, .env = env.v, .dir = data,
+	struct game_spawn s = { .log = ge->log, .path = program, .argv = argv, .env = env.v, .dir = data,
 				.width = ge->width, .height = ge->height,
 				/* a USB keyboard and mouse as they are (Xash patch 0010) */
 				.keyboard = true, .mouse = true };

@@ -58,6 +58,7 @@ struct game_proc {
 	int stop_wait_ms;	/* after SIGTERM, before SIGKILL */
 	uint8_t keys[32];	/* key codes below 256 sent as pressed */
 	uint8_t mouse;		/* mouse buttons sent as pressed */
+	struct game_log *log;	/* NULL: it prints to our stderr */
 };
 
 int game_proc_mkdir(const char *dir, char *buf, size_t size)
@@ -155,13 +156,20 @@ static int spawn(struct game_proc *g, const struct game_spawn *s, int sock, int 
 	posix_spawn_file_actions_init(&fa);
 	posix_spawn_file_actions_adddup2(&fa, sock, GAME_IPC_SOCK);
 	posix_spawn_file_actions_adddup2(&fa, shm, GAME_IPC_SHM);
+	if (g->log) {
+		posix_spawn_file_actions_adddup2(&fa, game_log_fd(g->log), STDOUT_FILENO);
+		posix_spawn_file_actions_adddup2(&fa, game_log_fd(g->log), STDERR_FILENO);
+	}
 	posix_spawn_file_actions_addchdir_np(&fa, s->dir);
 	err = posix_spawn(&g->pid, s->path, &fa, &attr, s->argv, env);
 	posix_spawn_file_actions_destroy(&fa);
 	posix_spawnattr_destroy(&attr);
 	free(env);
+	game_log_started(g->log);
 	if (err) {
 		LOGE(TAG, "%s: %s", s->path, strerror(err));
+		game_log_close(g->log, -err, false);
+		g->log = NULL;
 		errno = err;
 		return -1;
 	}
@@ -203,6 +211,7 @@ struct game_proc *game_proc_start(const struct game_spawn *s)
 	/* above the target numbers, so that dup2() always makes a copy */
 	child_sock = fcntl(sv[1], F_DUPFD_CLOEXEC, 10);
 	child_mem = fcntl(mem, F_DUPFD_CLOEXEC, 10);
+	g->log = game_log_open(s->log, s->path, s->argv, s->env, s->dir);
 	if (child_sock < 0 || child_mem < 0 || spawn(g, s, child_sock, child_mem) < 0)
 		goto fail;
 	g->sock = sv[0];
@@ -226,6 +235,7 @@ fail:
 		close(child_sock);
 	if (child_mem >= 0)
 		close(child_mem);
+	game_log_close(g->log, -err, false);
 	free(g);
 	errno = err;
 	return NULL;
@@ -451,10 +461,12 @@ static pid_t wait_for(pid_t pid, int *status, int ms)
 int game_proc_stop(struct game_proc *g)
 {
 	int status = 0;
+	bool stopped;
 
 	if (!g)
 		return 0;
-	if (!g->ended)
+	stopped = !g->ended;	/* still running: we end it */
+	if (stopped)
 		kill(-g->pid, SIGTERM);
 	if (g->paused)
 		kill(-g->pid, SIGCONT);	/* a stopped process gets SIGTERM only then */
@@ -469,6 +481,7 @@ int game_proc_stop(struct game_proc *g)
 		LOGI(TAG, "game ended, exit status %d", WEXITSTATUS(status));
 	else if (WIFSIGNALED(status))
 		LOGI(TAG, "game ended by signal %d", WTERMSIG(status));
+	game_log_close(g->log, status, stopped);
 	close(g->sock);
 	munmap(g->shm, g->shm_size);
 	free(g);

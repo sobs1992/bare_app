@@ -60,7 +60,7 @@ static struct game_proc *doom_start(int entry, const struct game_env *ge)
 			       (char *)(pcm ? "-pcm" : "-nosound"), (char *)pcm, NULL };
 	/* the GO Advance's one stick turns and walks (ports/doom/doom_main.c) */
 	static const char *const one_stick[] = { "DOOM_ONE_STICK=1", NULL };
-	struct game_spawn s = { .path = game, .argv = argv, .dir = dir,
+	struct game_spawn s = { .log = ge->log, .path = game, .argv = argv, .dir = dir,
 				.env = platform_opt(ge->pf, "doom.sticks") &&
 				       !strcmp(platform_opt(ge->pf, "doom.sticks"), "one") ? one_stick : NULL,
 				.width = ge->width, .height = ge->height, .mouse = true };

@@ -29,6 +29,7 @@ struct game_env {
 	int width, height;	/* the video layer: the frames' size */
 	const char *pcm;	/* ALSA PCM device node games play to; NULL: silent */
 	const char *lang;	/* bare_app's language code ("en", "ru") */
+	const struct game_log_req *log;	/* how the launch is logged (game_spawn.log), may be NULL */
 };
 
 /* What an entry found at run time says of itself (game_def.info) */
@@ -148,6 +149,9 @@ const char *game_control_name(int c);
  * digits of its id and, for a game found at run time, its name */
 #define GAME_KEY_SIZE 9
 const char *game_key(struct game_ref g, char buf[GAME_KEY_SIZE]);
+/* The name its launch logs go under (game_log.h): its directory's name
+ * (monkey1) or, for a game of its own, its id (homm3) */
+const char *game_log_name(struct game_ref g, char *buf, size_t size);
 /* Its cover picture if the file is there, else NULL */
 const char *game_cover(struct game_ref g);
 /* "<dir>/cover.png" into buf (dir may be "" for none: NULL) */

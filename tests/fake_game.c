@@ -3,10 +3,12 @@
  * draws a frame of one colour 60 times a second (another colour while A
  * is held), says on stderr what it gets, ends with status 0 on B and 3 on
  * X, and when bare_app goes away. Y makes one frame 150 ms late (a hitch
- * for the frame time graph). While bare_app wants the game's own picture
+ * for the frame time graph). L1 prints 2000 lines (400 KB: more than a
+ * launch log keeps), R1 crashes (SIGSEGV). While bare_app wants the game's own picture
  * (its stream plays) it gives one twice the frame's size.
  */
 #include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -78,6 +80,13 @@ int main(void)
 				return 3;
 			else if (m.code == GP_Y && m.pressed)
 				usleep(150000);
+			else if (m.code == GP_L1 && m.pressed)
+				for (int i = 0; i < 2000; i++)
+					fprintf(stderr, "fake: line %04d %0180d\n", i, 0);
+			else if (m.code == GP_R1 && m.pressed) {
+				signal(SIGSEGV, SIG_DFL);
+				raise(SIGSEGV);
+			}
 		}
 		if (n < 0) {
 			fprintf(stderr, "fake: bare_app is gone\n");

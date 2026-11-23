@@ -29,7 +29,7 @@ static struct game_proc *bench_start(int entry, const struct game_env *ge)
 	char game[PATH_MAX], dir[PATH_MAX];
 	char *const argv[] = { (char *)GAME, (char *)"-lang", (char *)(ge->lang ? ge->lang : "en"),
 			       (char *)"-o", (char *)"bench.log", NULL };
-	struct game_spawn s = { .path = game, .argv = argv, .dir = dir,
+	struct game_spawn s = { .log = ge->log, .path = game, .argv = argv, .dir = dir,
 				.width = ge->width, .height = ge->height };
 
 	(void)entry;

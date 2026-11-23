@@ -124,6 +124,7 @@ const struct platform platform_oga = {
 	.charge_limit = "/usr/sbin/charge-limit",
 	.config_path = "/etc/bare_app.conf",
 	.battery_log = "/data/battery",
+	.game_logs = "/data/logs",
 	/* A light stick: a finger resting on it from above tips it down by
 	 * 0.1..0.4 of the reach at once and lets it creep back over 100..300 ms
 	 * (touches from below do not jump). Measured 2026-11-17 on a Black

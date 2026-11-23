@@ -158,4 +158,5 @@ const struct platform platform_ogu = {
 	.unit = "/usr/sbin/unit",
 	.config_path = "/etc/bare_app.conf",
 	.battery_log = "/data/battery",
+	.game_logs = "/data/logs",
 };

@@ -74,6 +74,9 @@ struct platform {
 	/* the battery's history ("~/" = $HOME): "<path>.hist", "<path>.procs"
 	 * (services/battlog.h), NULL: kept in memory only */
 	const char *battery_log;
+	/* The games' launch logs ("~/" = $HOME): <dir>/<game>/1.log ..
+	 * (games/game_log.h); NULL: a game prints to bare_app's stderr */
+	const char *game_logs;
 	/* The sticks' tune until the input test saves one (core/input.h),
 	 * NULL: core/input's own default */
 	const struct input_stick_tune *stick_tune;

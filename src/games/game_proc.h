@@ -14,6 +14,7 @@
 #include <stddef.h>
 
 #include "core/input.h"
+#include "game_log.h"
 #include "hal/hal.h"
 
 struct game_proc;
@@ -27,6 +28,9 @@ struct game_spawn {
 	bool keyboard;			/* takes a keyboard's keys as they are (GAME_MSG_KEY) */
 	bool mouse;			/* takes a mouse (GAME_MSG_MOUSE_*) */
 	int stop_wait_ms;		/* how long game_proc_stop() waits after SIGTERM, 0: 1 s */
+	/* Its stdout and stderr into a log of the launch (game_log.h); NULL
+	 * or no directory: ours */
+	const struct game_log_req *log;
 };
 
 /* NULL with errno set */

@@ -262,6 +262,17 @@ static void on_game(int fd, short revents, void *ud)
 }
 #endif
 
+/* Where the games' launch logs go (game_log.h), NULL none: the
+ * platform's, BARE_APP_GAME_LOGS instead if set */
+const char *view_game_logs(void)
+{
+#ifdef HAVE_GAMES
+	return game_setting("BARE_APP_GAME_LOGS", vcore.pf ? vcore.pf->game_logs : NULL);
+#else
+	return NULL;
+#endif
+}
+
 /* A game that takes the gamepad now: the quit combo ends it */
 bool view_game_in_front(void)
 {
@@ -553,11 +564,18 @@ int view_video_set(enum video_source src)
 #ifdef HAVE_GAMES
 	case VIDEO_GAME: {
 		struct game_env env = { .pf = vcore.pf, .pcm = game_pcm(), .lang = i18n_lang() };
+		char name[64], key[GAME_KEY_SIZE];
+		struct game_log_req log;
 
 		if (!vcore.game_sel.def) {
 			errno = EINVAL;
 			return -1;
 		}
+		log = (struct game_log_req){ .dir = view_game_logs(),
+					     .name = game_log_name(vcore.game_sel, name, sizeof(name)),
+					     .title = game_title(vcore.game_sel),
+					     .key = game_key(vcore.game_sel, key) };
+		env.log = &log;
 		fb = hal_layer_acquire(l);
 		env.width = fb->width;
 		env.height = fb->height;

@@ -388,7 +388,7 @@ static struct game_proc *wine_start(int i, const struct game_env *ge)
 	game_vars_add(&env, "BARE_APP_WINE_BIN=%s", game_setting("BARE_APP_WINE_BIN", CONFIG_GAME_WINE_BIN));
 
 	char *const argv[] = { (char *)HOST, (char *)g->dir, NULL };
-	struct game_spawn s = { .path = host, .argv = argv, .env = env.v, .dir = g->dir,
+	struct game_spawn s = { .log = ge->log, .path = host, .argv = argv, .env = env.v, .dir = g->dir,
 				.width = ge->width, .height = ge->height, .keyboard = true,
 				.mouse = true };
 

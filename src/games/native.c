@@ -405,7 +405,7 @@ static struct game_proc *native_start(int i, const struct game_env *ge)
 		game_vars_add(&env, "%s", var);
 	}
 
-	struct game_spawn s = { .path = exe, .argv = argv, .env = env.v, .dir = cwd,
+	struct game_spawn s = { .log = ge->log, .path = exe, .argv = argv, .env = env.v, .dir = cwd,
 				.width = ge->width, .height = ge->height,
 				.mouse = true,	/* SDL's bareapp driver */
 				.stop_wait_ms = g->stop_wait_ms };

@@ -108,6 +108,22 @@ const char *game_key(struct game_ref g, char buf[GAME_KEY_SIZE])
 	return buf;
 }
 
+const char *game_log_name(struct game_ref g, char *buf, size_t size)
+{
+	struct game_info gi;
+	const char *base;
+
+	if (!g.def) {
+		snprintf(buf, size, "game");
+		return buf;
+	}
+	gi = info(g);
+	base = gi.dir ? strrchr(gi.dir, '/') : NULL;
+	base = base ? base + 1 : gi.dir;
+	snprintf(buf, size, "%s", base && *base ? base : g.def->id);
+	return buf;
+}
+
 const char *game_hint(struct game_ref g, const struct platform *pf)
 {
 	const char *hint = info(g).hint;
