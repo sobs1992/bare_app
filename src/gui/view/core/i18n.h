@@ -79,7 +79,15 @@ enum str_id {
 	S_INST_ERR_GONE, S_INST_ERR_UNKNOWN,
 	S_INST_ERR_EXISTS_FMT,	/* "%s": the card's folder */
 	S_INST_ERR_ROOM_FMT,	/* "%s": MiB */
-	S_INST_ERR_CARD,
+	S_INST_ERR_CARD, S_INST_ERR_SETUP,
+	S_INST_SETUP_ASK_FMT,	/* "%s %d": the game, MB to unpack */
+	S_INST_SETUP_NOTE_FMT,	/* "%d": MB to unpack; appended to a question */
+	S_INST_RUNNING_PCT_FMT,	/* "%s %d %d %s %d": the game, step, steps, what it does, percent */
+	S_INST_REMOVE_ASK_FMT,	/* "%s": the entry */
+	S_INST_REMOVING_FMT,	/* "%s": the entry */
+	S_INST_REMOVED_FMT,	/* "%s": the entry */
+	S_INST_REMOVE_FAILED_FMT,	/* "%s": what went wrong */
+	S_INST_STEP_UNPACK,
 	S_INST_STEP_FIND, S_INST_STEP_FILES, S_INST_STEP_EXTRAS, S_INST_STEP_COVER, S_INST_STEP_PREPARE,
 	S_INST_STEP_DATA, S_INST_STEP_FINISH,
 	S_VOLUME, S_OUTPUT, S_OUT_AUTO, S_OUT_SPEAKER, S_OUT_HEADPHONES,

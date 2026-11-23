@@ -2,6 +2,12 @@
  * Games installed on the device (CTX_INSTALL; the SDK's /usr/bin/game-install,
  * platform.game_install, BARE_APP_GAME_INSTALL instead).
  *
+ * An entry is a folder of a game or an installer (GOG's setup_*.exe with
+ * its .bin parts, by itself or in a folder): game-install unpacks it on
+ * the card first ("progress N" lines: install.percent) and deletes it once
+ * the game is in. ACT_INSTALL_REMOVE deletes an entry (game-install
+ * remove), the same way in the background.
+ *
  * ACT_INSTALL_SCAN (arg 1: the install screen opened, the last install's
  * result forgotten; 0: Y, or a game installed): what
  * game-install finds in the games card's "install" folder: each entry's
@@ -136,6 +142,9 @@ static void scan(void)
 			snprintf(x->title, sizeof(x->title), "%s", f[4]);
 			x->state = !strcmp(f[6], "new") ? INSTALL_NEW : !strcmp(f[6], "installed") ? INSTALL_THERE :
 				   !strcmp(f[6], "unknown") ? INSTALL_UNKNOWN : INSTALL_INSTALLER;
+			x->installer = !strcmp(f[2], "installer") && x->state != INSTALL_INSTALLER;
+		} else if (k == 3 && !strcmp(f[0], "size") && n && !strcmp(f[1], e[n - 1].path)) {
+			e[n - 1].size_mb = atoi(f[2]);
 		} else if (k == 3 && !strcmp(f[0], "need") && n && !strcmp(f[1], e[n - 1].path)) {
 			struct install_entry *x = &e[n - 1];
 			char *save = NULL;
@@ -186,6 +195,7 @@ static void fail_line(const char *l)
 	static const char *const codes[] = {
 		[INSTALL_FAIL_GONE] = "gone", [INSTALL_FAIL_UNKNOWN] = "unknown",
 		[INSTALL_FAIL_EXISTS] = "exists", [INSTALL_FAIL_ROOM] = "room", [INSTALL_FAIL_CARD] = "card",
+		[INSTALL_FAIL_SETUP] = "setup",
 	};
 	const char *arg = strchr(l, ' ');
 	size_t len = arg ? (size_t)(arg - l) : strlen(l);
@@ -198,14 +208,19 @@ static void fail_line(const char *l)
 	in.fail_said = true;
 }
 
-/* "step N/M NAME", "skip WHAT", "done FOLDER TITLE", "fail CODE ARG",
- * "game-install: ..." (stderr) */
+/* "step N/M NAME", "progress N", "skip WHAT", "done FOLDER TITLE", "fail
+ * CODE ARG", "game-install: ..." (stderr) */
 static void line(const char *l)
 {
-	int step, steps;
+	int step, steps, pct;
 	char name[16];
 
-	if (sscanf(l, "step %d/%d %15s", &step, &steps, name) == 3) {
+	if (sscanf(l, "progress %d", &pct) == 1) {
+		struct gui_ctx *c = ctx_lock();
+
+		c->install.percent = pct;
+		ctx_unlock(CTX_INSTALL);
+	} else if (sscanf(l, "step %d/%d %15s", &step, &steps, name) == 3) {
 		struct gui_ctx *c = ctx_lock();
 
 		c->install.step = step;
@@ -232,8 +247,12 @@ static void line(const char *l)
 		LOGI(TAG, "left out: %s", l + 5);	/* its cover: the program's icon instead */
 	} else if (!strncmp(l, "done ", 5)) {
 		const char *title = strchr(l + 5, ' ');
+		struct gui_ctx *c = ctx_lock();
+		bool removing = c->install.removing;
 
-		set_state(INSTALL_RUNNING, INSTALL_FAIL_OTHER, title ? title + 1 : l + 5);
+		ctx_unlock(0);
+		if (!removing)	/* a removal keeps the entry's title, not its file's name */
+			set_state(INSTALL_RUNNING, INSTALL_FAIL_OTHER, title ? title + 1 : l + 5);
 	} else if (!strncmp(l, "fail ", 5)) {
 		fail_line(l + 5);
 	} else if (!strncmp(l, "game-install: ", 14)) {
@@ -282,11 +301,12 @@ static void on_output(int fd, short revents, void *unused)
 	scan();
 }
 
-static void install(int arg)
+/* game-install for entry i (install, or remove): its job in the context */
+static void run(int arg, bool removing)
 {
-	struct install_entry e;
+	static struct install_entry e;	/* argv points into it while the job runs */
 	char *argv[8];
-	int n = 0, i = INSTALL_ARG_ENTRY(arg), exe = INSTALL_ARG_EXE(arg);
+	int n = 0, i = INSTALL_ARG_ENTRY(arg), exe = removing ? -1 : INSTALL_ARG_EXE(arg);
 	struct gui_ctx *c;
 
 	if (in.pid || !in.cmd)
@@ -298,16 +318,18 @@ static void install(int arg)
 	}
 	e = c->install.entries[i];
 	c->install.state = INSTALL_RUNNING;
+	c->install.removing = removing;
 	c->install.step = c->install.steps = 0;
+	c->install.percent = -1;
 	c->install.step_name[0] = c->install.skipped[0] = c->install.result[0] = '\0';
 	c->install.n_skipped = 0;
 	c->install.prepare_failed = false;
 	snprintf(c->install.result, sizeof(c->install.result), "%s", e.title);
 	ctx_unlock(CTX_INSTALL);
 	argv[n++] = (char *)in.cmd;
-	argv[n++] = (char *)"install";
+	argv[n++] = (char *)(removing ? "remove" : "install");
 	argv[n++] = e.path;
-	if (INSTALL_ARG_REPLACE(arg))
+	if (!removing && INSTALL_ARG_REPLACE(arg))
 		argv[n++] = (char *)"--replace";
 	if (exe >= 0) {
 		argv[n++] = (char *)"--exe";
@@ -325,7 +347,7 @@ static void install(int arg)
 		return;
 	}
 	fcntl(in.out, F_SETFL, O_NONBLOCK);
-	LOGI(TAG, "%s install %s%s", in.cmd, e.path, exe >= 0 ? " (a program chosen)" : "");
+	LOGI(TAG, "%s %s %s%s", in.cmd, argv[1], e.path, exe >= 0 ? " (a program chosen)" : "");
 	mainloop_add_fd(in.ml, in.out, POLLIN, on_output, NULL);
 }
 
@@ -351,7 +373,9 @@ static void install_action(const struct gui_action *a)
 		scan();
 	}
 	else if (a->type == ACT_INSTALL_GAME)
-		install(a->arg);
+		run(a->arg, false);
+	else if (a->type == ACT_INSTALL_REMOVE)
+		run(INSTALL_ARG(a->arg, -1, false), true);
 }
 
 static void install_deinit(void)

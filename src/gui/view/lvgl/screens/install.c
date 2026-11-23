@@ -5,7 +5,9 @@
  * each: the game its recipe found (new, or on the card already: then A
  * replaces it after a question), a folder without a recipe (A: its
  * program chosen from the list, the likeliest first, then installed as a
- * Windows game), an installer .exe (said not to install on the device).
+ * Windows game), an installer (GOG's setup_*.exe: unpacked on the card
+ * first, the percent shown, its files deleted after; an .exe that is not
+ * one this device unpacks is said so). X deletes an entry after a question.
  * While a game installs the screen shows the step; then that it is on the
  * home screen, and what its recipe could not get on the device; or what
  * went wrong. Y scans again (a folder copied while the screen is open).
@@ -27,6 +29,7 @@ struct install {
 	int n;
 	int picking;		/* the unknown entry whose program is chosen, -1 none */
 	int asked;		/* INSTALL_ARG the dialog is about */
+	int removing;		/* the entry the removal dialog is about */
 };
 
 static void build(struct install *u, const struct gui_ctx *c);
@@ -104,8 +107,15 @@ static void ask(struct install *u, int arg)
 		snprintf(text, sizeof(text), tr(S_INST_REPLACE_FMT), e->title);
 	else if (INSTALL_ARG_EXE(arg) >= 0)
 		snprintf(text, sizeof(text), tr(S_INST_UNKNOWN_ASK_FMT), e->title, e->exes[INSTALL_ARG_EXE(arg)]);
+	else if (e->installer)
+		snprintf(text, sizeof(text), tr(S_INST_SETUP_ASK_FMT), e->title, e->size_mb);
 	else
 		snprintf(text, sizeof(text), tr(S_INST_ASK_FMT), e->title);
+	if (e->installer && (INSTALL_ARG_REPLACE(arg) || INSTALL_ARG_EXE(arg) >= 0)) {
+		size_t have = strlen(text);
+
+		snprintf(text + have, sizeof(text) - have, tr(S_INST_SETUP_NOTE_FMT), e->size_mb);
+	}
 	if (e->needs[0]) {
 		size_t have = strlen(text);
 
@@ -153,13 +163,30 @@ static void on_program(lv_event_t *e)
 		ask(u, INSTALL_ARG(u->picking, k, false));
 }
 
+static void on_remove_yes(void *ud)
+{
+	struct install *u = ud;
+
+	gui_action_post(ACT_INSTALL_REMOVE, u->removing);
+}
+
 static void on_key(lv_event_t *e)
 {
 	struct install *u = lv_event_get_user_data(e);
 	uint32_t key = lv_event_get_key(e);
 	const struct gui_ctx *c = view_ctx();
+	lv_obj_t *target = lv_event_get_target_obj(e);
 
-	if (key == LV_KEY_ESC && u->picking >= 0) {
+	if (key == UI_LV_KEY_ALT && u->picking < 0 && target != u->list) {
+		int i = (int)(intptr_t)lv_obj_get_user_data(target);	/* X: delete the entry */
+		char text[512];
+
+		if (i < 0 || i >= u->n)
+			return;
+		u->removing = i;
+		snprintf(text, sizeof(text), tr(S_INST_REMOVE_ASK_FMT), u->entries[i].title);
+		ui_confirm(u->scr, text, tr(S_FILES_DELETE), on_remove_yes, u);
+	} else if (key == LV_KEY_ESC && u->picking >= 0) {
 		u->picking = -1;	/* B: back to the entries, not out */
 		port_input_take_back();
 		if (c)
@@ -174,7 +201,8 @@ static void on_key(lv_event_t *e)
 static const char *step_text(const char *name)
 {
 	static const struct { const char *name; enum str_id id; } steps[] = {
-		{ "find", S_INST_STEP_FIND }, { "files", S_INST_STEP_FILES }, { "extras", S_INST_STEP_EXTRAS },
+		{ "find", S_INST_STEP_FIND }, { "unpack", S_INST_STEP_UNPACK },
+		{ "files", S_INST_STEP_FILES }, { "extras", S_INST_STEP_EXTRAS },
 		{ "cover", S_INST_STEP_COVER }, { "prepare", S_INST_STEP_PREPARE }, { "data", S_INST_STEP_DATA },
 		{ "finish", S_INST_STEP_FINISH },
 	};
@@ -191,8 +219,14 @@ static void show_progress(struct install *u, const struct gui_ctx *c)
 
 	if (!u->progress)
 		return;
-	snprintf(text, sizeof(text), tr(S_INST_RUNNING_FMT), c->install.result, c->install.step,
-		 c->install.steps, step_text(c->install.step_name));
+	if (c->install.removing)
+		snprintf(text, sizeof(text), tr(S_INST_REMOVING_FMT), c->install.result);
+	else if (c->install.percent >= 0 && !strcmp(c->install.step_name, "unpack"))
+		snprintf(text, sizeof(text), tr(S_INST_RUNNING_PCT_FMT), c->install.result, c->install.step,
+			 c->install.steps, step_text(c->install.step_name), c->install.percent);
+	else
+		snprintf(text, sizeof(text), tr(S_INST_RUNNING_FMT), c->install.result, c->install.step,
+			 c->install.steps, step_text(c->install.step_name));
 	ui_set_text(u->progress, text);
 }
 
@@ -226,7 +260,8 @@ static void build(struct install *u, const struct gui_ctx *c)
 		return;
 	}
 	if (c->install.state == INSTALL_DONE) {
-		snprintf(text, sizeof(text), tr(S_INST_DONE_FMT), c->install.result);
+		snprintf(text, sizeof(text), tr(c->install.removing ? S_INST_REMOVED_FMT : S_INST_DONE_FMT),
+			 c->install.result);
 		note(u->dyn, text, lv_color_white());
 		if (c->install.n_skipped) {
 			snprintf(text, sizeof(text), tr(S_INST_SKIPPED_FMT), c->install.skipped);
@@ -253,11 +288,15 @@ static void build(struct install *u, const struct gui_ctx *c)
 		case INSTALL_FAIL_CARD:
 			snprintf(why, sizeof(why), "%s", tr(S_INST_ERR_CARD));
 			break;
+		case INSTALL_FAIL_SETUP:
+			snprintf(why, sizeof(why), "%s", tr(S_INST_ERR_SETUP));
+			break;
 		default:	/* game-install's own words */
 			snprintf(why, sizeof(why), "%s", c->install.result);
 			break;
 		}
-		snprintf(text, sizeof(text), tr(S_INST_FAILED_FMT), why);
+		snprintf(text, sizeof(text), tr(c->install.removing ? S_INST_REMOVE_FAILED_FMT : S_INST_FAILED_FMT),
+			 why);
 		note(u->dyn, text, UI_COLOR_WARN);
 	}
 
@@ -291,7 +330,8 @@ static void build(struct install *u, const struct gui_ctx *c)
 			ui_set_text(value, state_text(u->entries[i].state));
 		}
 	}
-	footer_set(u->footer, "Y", tr(S_INST_RESCAN), "B", tr(S_BACK), "A", tr(S_OK), NULL);
+	footer_set(u->footer, "X", tr(S_FILES_DELETE), "Y", tr(S_INST_RESCAN), "B", tr(S_BACK), "A", tr(S_OK),
+		   NULL);
 	show_focused(u);
 }
 

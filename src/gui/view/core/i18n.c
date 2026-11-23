@@ -194,10 +194,12 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_UPD_STEP_KEEP]   = { "carrying the settings over" RU("перенос настроек") },
 	[S_UPD_STEP_BOOT]   = { "the last steps" RU("последние шаги") },
 	[S_INSTALL_GAMES]   = { "Install games" RU("Установка игр") },
-	[S_INST_HOW]        = { "Copy the game's folder from a computer into the install folder of the games card "
-				"(USB disk), then pick it here."
-				RU("Скопируйте папку игры с компьютера в папку install на карте игр (через "
-				   "«USB-диск»), затем выберите её здесь.") },
+	[S_INST_HOW]        = { "Copy a game's installer from GOG (setup_....exe with its .bin files) or the game's "
+				"folder from a computer into the install folder of the games card (USB disk), then pick "
+				"it here."
+				RU("Скопируйте установщик игры из GOG (setup_….exe с его файлами .bin) или папку игры "
+				   "с компьютера в папку install на карте игр (через "
+				   "«USB-диск»), затем выберите игру здесь.") },
 	[S_INST_FOUND]      = { "In the install folder" RU("В папке install") },
 	[S_INST_EMPTY]      = { "The install folder of the games card is empty, or there is none."
 				RU("Папка install на карте игр пуста или её нет.") },
@@ -205,19 +207,20 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_INST_NEW]        = { "install" RU("установить") },
 	[S_INST_THERE]      = { "installed" RU("уже есть") },
 	[S_INST_UNKNOWN]    = { "unknown" RU("неизвестная") },
-	[S_INST_INSTALLER_SHORT] = { "installer" RU("установщик") },
-	[S_INST_INSTALLER]  = { "An installer is not run on the device: install the game on a computer and copy "
-				"its folder." RU("Установщики на приставке не запускаются: установите игру на "
-				"компьютере и скопируйте её папку.") },
+	[S_INST_INSTALLER_SHORT] = { "not supported" RU("не поддерживается") },
+	[S_INST_INSTALLER]  = { "The device cannot unpack this installer (only GOG's and other Inno Setup ones): "
+				"install the game on a computer and copy its folder."
+				RU("Такой установщик приставка распаковать не умеет (умеет установщики GOG и "
+				   "другие Inno Setup): установите игру на компьютере и скопируйте её папку.") },
 	[S_INST_NO_PROGRAM] = { "No Windows program (.exe) in this folder" RU("В этой папке нет программы Windows (.exe)") },
 	[S_INST_ASK_FMT]    = { "Install \"%s\"? Its folder is moved from install into the games, with the "
 				"device's settings for it."
 				RU("Установить «%s»? Папка игры переедет из install к остальным играм, "
 				   "с настройками для приставки.") },
 	[S_INST_REPLACE_FMT] = { "\"%s\" is on the card already. Install it again? Its folder on the card is "
-				 "replaced by this one; its saved games stay."
+				 "replaced by the new one; its saved games stay."
 				 RU("«%s» уже есть на карте. Установить заново? Её папка на карте будет заменена "
-				    "этой, сохранения останутся.") },
+				    "новой, сохранения останутся.") },
 	[S_INST_UNKNOWN_ASK_FMT] = { "The device has no settings for \"%s\": it is installed as a Windows game "
 				     "that starts %s. It may not work, or need its controls set."
 				     RU("Для игры «%s» у приставки нет готовых настроек. Она будет установлена как "
@@ -250,6 +253,30 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				    RU("на карте уже есть папка %s (другая игра или старая копия этой).") },
 	[S_INST_ERR_ROOM_FMT] = { "the games card has not enough room: the game needs %s MB."
 				  RU("на карте игр не хватает места, игре нужно %s МБ.") },
+	[S_INST_ERR_SETUP]  = { "the installer could not be unpacked: it is damaged, or not all of its .bin files "
+				"were copied."
+				RU("установщик не удалось распаковать: он повреждён или скопированы не все его "
+				   "файлы .bin.") },
+	[S_INST_SETUP_ASK_FMT] = { "Install \"%s\" from its installer? The device unpacks it on the card (%d MB of "
+				   "free room needed) and sets the game up. Then the installer's files are deleted "
+				   "from the card (the computer keeps its copy)."
+				   RU("Установить «%s» из установщика? Приставка распакует его на карту (нужно %d МБ "
+				      "свободного места) и настроит игру. Потом файлы установщика удалятся с карты, "
+				      "на компьютере они останутся.") },
+	[S_INST_SETUP_NOTE_FMT] = { "\n\nThe installer is unpacked on the card (%d MB of free room needed), its "
+				    "files deleted afterwards."
+				    RU("\n\nУстановщик распакуется на карту (нужно %d МБ свободного места), потом "
+				       "его файлы удалятся с карты.") },
+	[S_INST_RUNNING_PCT_FMT] = { "Installing \"%s\", step %d of %d: %s, %d %%"
+				     RU("Устанавливаю «%s», шаг %d из %d: %s, %d %%") },
+	[S_INST_REMOVE_ASK_FMT] = { "Delete \"%s\" from the install folder of the games card? Installed games are "
+				    "not touched."
+				    RU("Удалить «%s» из папки install на карте игр? Установленные игры это не "
+				       "затронет.") },
+	[S_INST_REMOVING_FMT] = { "Deleting \"%s\"..." RU("Удаляю «%s»...") },
+	[S_INST_REMOVED_FMT] = { "\"%s\" is deleted from the install folder." RU("«%s» удалено из папки install.") },
+	[S_INST_REMOVE_FAILED_FMT] = { "Could not delete it: %s" RU("Не удалось удалить: %s") },
+	[S_INST_STEP_UNPACK] = { "unpacking the installer" RU("распаковка установщика") },
 	[S_INST_ERR_CARD]   = { "the games card cannot be written. It may be damaged: check it on a computer."
 				RU("на карту игр не удаётся записать. Возможно, она повреждена: проверьте её на компьютере.") },
 	[S_INST_STEP_FIND]  = { "finding the game" RU("поиск игры") },

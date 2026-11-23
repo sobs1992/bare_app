@@ -64,6 +64,7 @@ enum gui_action_type {
 	ACT_UPDATE_ROLLBACK,	/* the other slot from the next start, then restart */
 	ACT_INSTALL_SCAN,	/* what the card's install folder holds again (ctl_install) */
 	ACT_INSTALL_GAME,	/* arg = INSTALL_ARG(entry, program or -1, replace) */
+	ACT_INSTALL_REMOVE,	/* arg = install.entries[] index: deleted from the install folder */
 };
 
 /* ACT_SET_CONTROL: button of the device, enum gp_button it is for the game (GP_NONE: none) */

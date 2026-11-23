@@ -80,7 +80,7 @@ enum install_entry_state {
 	INSTALL_NEW,		/* a game of a recipe, not on the card yet */
 	INSTALL_THERE,		/* ...on the card already: replaced if asked */
 	INSTALL_UNKNOWN,	/* no recipe: a Windows game, its program chosen */
-	INSTALL_INSTALLER,	/* an installer (.exe): not installed on the device */
+	INSTALL_INSTALLER,	/* an .exe this device does not unpack (not Inno Setup) */
 };
 struct install_entry {
 	char path[256];			/* the folder (or file) in the install folder */
@@ -91,6 +91,8 @@ struct install_entry {
 	char exes[INSTALL_EXES_MAX][96];
 	char needs[160];		/* files its recipe takes from a PC that are not
 					 * in the card's redist folder: "A, B", "" none */
+	bool installer;			/* an installer (GOG's setup_*.exe), unpacked first */
+	int size_mb;			/* installer: what it unpacks */
 };
 enum install_state { INSTALL_IDLE, INSTALL_RUNNING, INSTALL_DONE, INSTALL_FAILED };
 /* why an install failed (game-install's "fail CODE ARG"; result: ARG) */
@@ -101,6 +103,7 @@ enum install_fail {
 	INSTALL_FAIL_EXISTS,	/* result: the card's folder that is taken */
 	INSTALL_FAIL_ROOM,	/* result: the MiB the game needs */
 	INSTALL_FAIL_CARD,	/* the card cannot be written */
+	INSTALL_FAIL_SETUP,	/* the installer could not be unpacked */
 };
 #define WIFI_SSID_MAX 32
 #define WIFI_MAX_NETS 16
@@ -293,6 +296,8 @@ struct gui_ctx {
 		char step_name[16];	/* find, files, extras, cover, prepare, data, finish */
 		char result[160];	/* the game's name, or what went wrong */
 		enum install_fail fail;	/* FAILED: why */
+		int percent;		/* of the unpacking of an installer, -1 none */
+		bool removing;		/* the job deletes an entry (ACT_INSTALL_REMOVE) */
 		int n_skipped;		/* files its recipe names that were not there */
 		char skipped[256];	/* their names: "A, B" */
 		bool prepare_failed;	/* its recipe's "run" step failed */
