@@ -39,6 +39,7 @@ struct ev {
 			bool available;		/* bluetoothd answers */
 			bool enabled;		/* bt_set_enabled() */
 			struct hal_bt_status st;
+			struct hal_bt_audio audio;	/* the headphones the sound goes to */
 		} bt;
 		struct hal_bt_result bt_done;
 	} u;

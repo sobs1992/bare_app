@@ -92,7 +92,11 @@ struct view_state {
 #ifdef CONFIG_STREAM
 	struct ml_timer *stream_tick;	/* composes a frame for the stream */
 	bool stream_watched;		/* at the frame rate: somebody plays */
-	char stream_play[32], stream_cap[32];	/* the loopback, "" none */
+#endif
+#ifdef CONFIG_AUDIO_ROUTE
+	char route_play[32];		/* the loopback games play into */
+	bool route_game;		/* the game running plays there */
+	bool route_bt;			/* headphones paired: games go there */
 #endif
 };
 
@@ -125,3 +129,5 @@ void view_video_hold(bool hold);
 /* The stream follows the setting (CTX_SETTINGS changed); stopped at the end */
 void view_stream_follow(void);
 void view_stream_end(void);
+/* Games through the loopback while headphones are paired (CTX_BT) */
+void view_route_follow(void);

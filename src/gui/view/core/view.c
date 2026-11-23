@@ -17,6 +17,9 @@
 #include "core/util.h"
 #include "gui/action.h"
 #include "media/shot.h"
+#ifdef CONFIG_AUDIO_ROUTE
+#include "audio/route.h"
+#endif
 
 #define TAG "view"
 
@@ -142,6 +145,8 @@ static int prepare(void *ud)
 	changed = ctx_snapshot(&vcore.snap);
 	if (changed & CTX_SETTINGS)
 		view_stream_follow();
+	if (changed & CTX_BT)
+		view_route_follow();
 	if (changed)
 		dispatch(changed);
 	return vcore.be->process ? vcore.be->process() : -1;
@@ -239,7 +244,11 @@ static void *view_thread(void *arg)
 	if (!vcore.status) {
 		/* the first snapshot took the settings in without a change to
 		 * follow: a stream switched on before starts here */
+#ifdef CONFIG_AUDIO_ROUTE
+		route_set_device(vcore.pf->game_pcm);
+#endif
 		view_stream_follow();
+		view_route_follow();
 		mainloop_add_fd(vcore.ml, ctx_fd(), POLLIN, on_ctx, NULL);
 		mainloop_add_fd(vcore.ml, notify_fd(), POLLIN, on_notify, NULL);
 		mainloop_set_prepare(vcore.ml, prepare, NULL);

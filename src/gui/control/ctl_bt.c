@@ -142,6 +142,9 @@ static void on_status(const struct ev *e, void *ud)
 	c->bt.powered = e->u.bt.st.powered;
 	c->bt.discovering = e->u.bt.st.discovering;
 	snprintf(c->bt.name, sizeof(c->bt.name), "%s", e->u.bt.st.name);
+	c->bt.audio = e->u.bt.audio.present;
+	snprintf(c->bt.audio_name, sizeof(c->bt.audio_name), "%s",
+		 e->u.bt.audio.present ? name_of(e->u.bt.audio.addr) : "");
 	ctx_unlock(CTX_BT);
 }
 

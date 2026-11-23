@@ -909,8 +909,10 @@ static void update_audio(struct settings *s, const struct gui_ctx *c)
 	update_slider(&s->rows[R_VOLUME], has, c->audio.volume, &s->shown_volume);
 	lv_obj_set_hidden(s->rows[R_OUTPUT].obj, !has || !c->audio.can_route);
 	s->output = c->audio.output;
-	/* "Auto" says where the sound goes now */
-	if (c->audio.output == AUDIO_OUT_AUTO)
+	/* "Auto" says where the sound goes now; Bluetooth headphones over all */
+	if (c->bt.audio)
+		snprintf(text, sizeof(text), "%s: %s", tr(S_BT), c->bt.audio_name);
+	else if (c->audio.output == AUDIO_OUT_AUTO)
 		snprintf(text, sizeof(text), tr(S_OUT_AUTO_NOW_FMT),
 			 tr(c->audio.headphones ? S_NOW_HEADPHONES : S_NOW_SPEAKER));
 	else
@@ -1103,7 +1105,7 @@ static void settings_update(void *self, const struct gui_ctx *c, uint32_t change
 	if ((changed & CTX_DISPLAY) && s->rows[R_BRIGHTNESS].obj)
 		update_slider(&s->rows[R_BRIGHTNESS], c->display.has_backlight && c->display.brightness >= 0,
 			      c->display.brightness, &s->shown_brightness);
-	if ((changed & CTX_AUDIO) && s->rows[R_VOLUME].obj)
+	if ((changed & (CTX_AUDIO | CTX_BT)) && s->rows[R_VOLUME].obj)
 		update_audio(s, c);
 	if ((changed & CTX_WIFI) && s->rows[R_WIFI].obj)
 		update_wifi(s, c);

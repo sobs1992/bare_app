@@ -17,9 +17,9 @@
  * game drew before it was taken down to the screen (up to max_width x
  * max_height). The encoder starts again at each new size, the players get
  * its parameters with the key frame that follows. Encoding and the network
- * are the stream's own thread, the sound another one: it reads what
- * games play into the ALSA loopback (games get its playback side while
- * the stream runs: stream_loopback()) and passes it on to the device.
+ * are the stream's own thread; the sound comes from the route's
+ * (audio/route.h): what games play into the ALSA loopback, which games
+ * get while the stream runs, and which goes on to the device.
  */
 #pragma once
 
@@ -36,9 +36,7 @@ struct stream_config {
 	int fps;
 	int kbps;		/* video bit rate */
 	int port;		/* RTSP, TCP */
-	/* the sound (ALSA PCM nodes): the loopback's capture side, NULL no
-	 * sound; the device it goes on to, NULL none */
-	const char *capture, *playback;
+	bool sound;		/* the games' sound too (audio/route.h) */
 };
 
 int stream_start(const struct stream_config *c);
@@ -52,9 +50,3 @@ int stream_kbps(void);		/* the bit rate aimed at now; any thread */
 struct hal_fb *stream_frame_begin(int width, int height);
 void stream_frame_end(void);
 
-/*
- * The ALSA loopback (snd-aloop, loaded if it is not): the PCM node games
- * play into (buf, "/dev/snd/pcmC1D0p") and the one the stream captures.
- * -1 if there is none.
- */
-int stream_loopback(char *play, char *capture, size_t size);

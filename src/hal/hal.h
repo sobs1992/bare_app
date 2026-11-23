@@ -296,6 +296,15 @@ enum hal_bt_error {
 	HAL_BT_ERR_FAILED,	/* anything else */
 };
 
+/* Headphones (or a speaker) to play to: an A2DP sink with a PCM of
+ * bluealsa's */
+struct hal_bt_audio {
+	bool present;
+	char addr[HAL_BT_ADDR_MAX + 1];		/* the device */
+	char path[128];				/* its PCM */
+	int rate, channels;
+};
+
 /* What process() saw */
 enum hal_bt_event {
 	HAL_BT_EV_STATUS	= 1u << 0,	/* read the status again */
@@ -303,6 +312,7 @@ enum hal_bt_event {
 	HAL_BT_EV_REQUEST	= 1u << 2,	/* the agent's request came or went */
 	HAL_BT_EV_DONE		= 1u << 3,	/* a pair() or connect() ended: result() */
 	HAL_BT_EV_LOST		= 1u << 4,	/* bluetoothd went away: close, open later */
+	HAL_BT_EV_AUDIO		= 1u << 5,	/* headphones came, went or changed: audio() */
 };
 
 struct hal_bt_result {
@@ -338,5 +348,10 @@ struct hal_bt_ops {
 	/* Requests the agent gets when no pair() asked (a device that pairs
 	 * by itself): accepted while true, refused otherwise */
 	void (*accept_incoming)(void *h, bool on);
+	/* The headphones to play to now (optional) */
+	int (*audio)(void *h, struct hal_bt_audio *a);
+	/* Opens the PCM audio() named (route_opener: any thread, no h;
+	 * optional) */
+	int (*audio_open)(const char *path, int *pcm_fd, int *ctrl_fd);
 	void (*close)(void *h);
 };

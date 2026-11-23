@@ -22,6 +22,9 @@
 #ifdef CONFIG_STREAM
 #include "stream/stream.h"
 #endif
+#ifdef CONFIG_AUDIO_ROUTE
+#include "audio/route.h"
+#endif
 
 #define TAG "view"
 
@@ -212,6 +215,13 @@ static void game_active(void)
 		gpu_top = top;
 		gui_action_post(ACT_GPU_TOP, top);
 	}
+#ifdef CONFIG_AUDIO_ROUTE
+	/* a game that played into the loopback has ended: the route may go */
+	if (!vcore.video_game && vcore.route_game) {
+		vcore.route_game = false;
+		route_use(ROUTE_GAME, false);
+	}
+#endif
 	if (!strcmp(key, last))
 		return;
 	memcpy(last, key, sizeof(last));
@@ -554,6 +564,11 @@ int view_video_set(enum video_source src)
 		vcore.video_game = vcore.game_sel.def->start(vcore.game_sel.entry, &env);
 		if (!vcore.video_game)
 			return -1;
+#ifdef CONFIG_AUDIO_ROUTE
+		/* it plays into the loopback: the route runs until it ends */
+		if (env.pcm && env.pcm == vcore.route_play && !vcore.route_game)
+			vcore.route_game = route_use(ROUTE_GAME, true);
+#endif
 		vcore.game = vcore.game_sel;
 		game_active();
 		mainloop_add_fd(vcore.ml, game_proc_fd(vcore.video_game), POLLIN, on_game, NULL);
@@ -655,7 +670,9 @@ void view_stream_follow(void)
 	struct stream_config c = {
 		.max_width = STREAM_MAX_WIDTH, .max_height = STREAM_MAX_HEIGHT,
 		.fps = STREAM_FPS, .kbps = STREAM_KBPS, .port = STREAM_PORT,
-		.playback = vcore.pf->game_pcm,
+		/* games started from now on play into the loopback, the stream
+		 * gets their sound from there (audio/route.h) */
+		.sound = vcore.pf->game_pcm != NULL,
 	};
 
 	if (vcore.snap.settings.stream == stream_running())
@@ -664,23 +681,13 @@ void view_stream_follow(void)
 		mainloop_timer_cancel(vcore.ml, vcore.stream_tick);
 		vcore.stream_tick = NULL;
 		stream_stop();
-		vcore.stream_play[0] = vcore.stream_cap[0] = '\0';
 		return;
 	}
 	hal_display_info(vcore.display, &di);
 	c.width = di.width;
 	c.height = di.height;
-	/* games started from now on play into the loopback: the stream takes
-	 * their sound from there and passes it on to the device */
-	if (vcore.pf->game_pcm &&
-	    stream_loopback(vcore.stream_play, vcore.stream_cap, sizeof(vcore.stream_play)) == 0)
-		c.capture = vcore.stream_cap;
-	else
-		vcore.stream_play[0] = vcore.stream_cap[0] = '\0';
-	if (stream_start(&c) < 0) {
-		vcore.stream_play[0] = vcore.stream_cap[0] = '\0';
+	if (stream_start(&c) < 0)
 		return;
-	}
 	stream_tick_arm(false);
 }
 #endif
@@ -692,6 +699,30 @@ void view_stream_end(void)
 		mainloop_timer_cancel(vcore.ml, vcore.stream_tick);
 	vcore.stream_tick = NULL;
 	stream_stop();
+#endif
+#ifdef CONFIG_AUDIO_ROUTE
+	if (vcore.route_bt)
+		route_use(ROUTE_BT, false);
+	if (vcore.route_game)
+		route_use(ROUTE_GAME, false);
+	vcore.route_bt = vcore.route_game = false;
+#endif
+}
+
+/* Headphones paired, Bluetooth on: games go through the loopback, so that
+ * their sound can follow headphones coming and going while they play */
+void view_route_follow(void)
+{
+#ifdef CONFIG_AUDIO_ROUTE
+	const struct gui_ctx *c = &vcore.snap;
+	bool want = false;
+	int i;
+
+	for (i = 0; vcore.pf->game_pcm && c->bt.available && c->bt.adapter && c->bt.powered && i < c->bt.count;
+	     i++)
+		want |= c->bt.devs[i].paired && c->bt.devs[i].audio;
+	if (want != vcore.route_bt)
+		vcore.route_bt = route_use(ROUTE_BT, want) && want;
 #endif
 }
 
@@ -714,12 +745,12 @@ void view_stream_follow(void)
 }
 #endif
 
-/* The ALSA device games play to: the stream's loopback while it runs */
+/* The ALSA device games play to: the loopback while the route runs */
 static const char *game_pcm(void)
 {
-#ifdef CONFIG_STREAM
-	if (stream_running() && vcore.stream_play[0])
-		return vcore.stream_play;
+#ifdef CONFIG_AUDIO_ROUTE
+	if (vcore.pf->game_pcm && route_play_node(vcore.route_play, sizeof(vcore.route_play)))
+		return vcore.route_play;
 #endif
 	return vcore.pf->game_pcm;
 }

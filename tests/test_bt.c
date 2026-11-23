@@ -11,6 +11,9 @@
  *   - toasts: a paired device that comes or goes by itself, never one
  *     being paired or connected, nothing for the first list; a pairing
  *     the user cancelled is no failure
+ * Headphones: bluealsa's PCMs mirrored, the A2DP sink of a device on the
+ * adapter used is the one; the route takes the sound to their rate and
+ * channels at the volume, continuous across its chunks.
  * Gamepads (drivers/input_pad.c, core/input.c): a pad's stick with its
  * round dead zone; a pad and the device's own controls as sources side by
  * side: a button held by either is held, a stick is where the one pushed
@@ -29,6 +32,7 @@
 #include "core/bus.h"
 #include "core/input.h"
 #include "core/mainloop.h"
+#include "audio/route.h"
 #include "drivers/bt_bluez.h"
 #include "drivers/input_pad.h"
 #include "gui/action.h"
@@ -46,6 +50,8 @@ static int failures;
 		failures++; \
 	} \
 } while (0)
+
+#define NEAR(a, b) (fabsf((a) - (b)) < 1e-3f)
 
 /* ---- D-Bus messages as bluetoothd sends them --------------------------- */
 
@@ -363,6 +369,157 @@ static void test_kind_error(void)
 	CHECK(bluez_error("org.bluez.Error.Failed", "br-connection-profile-unavailable") == HAL_BT_ERR_FAILED);
 }
 
+static void pcm_sink(DBusMessageIter *p)
+{
+	const char *dev = "/org/bluez/hci0/dev_38_18_4C_00_00_02";
+	dbus_uint16_t f = 0x8210;
+
+	prop(p, "Device", DBUS_TYPE_OBJECT_PATH, &dev);
+	p_str(p, "Transport", "A2DP-source");
+	p_str(p, "Mode", "sink");
+	prop(p, "Format", DBUS_TYPE_UINT16, &f);
+	p_byte(p, "Channels", 2);
+	p_u32(p, "Sampling", 44100);
+}
+/* the same device's other side (as a sink of ours: not where we play) */
+static void pcm_source(DBusMessageIter *p)
+{
+	const char *dev = "/org/bluez/hci0/dev_38_18_4C_00_00_02";
+	dbus_uint16_t f = 0x8210;
+
+	prop(p, "Device", DBUS_TYPE_OBJECT_PATH, &dev);
+	p_str(p, "Transport", "A2DP-sink");
+	p_str(p, "Mode", "source");
+	prop(p, "Format", DBUS_TYPE_UINT16, &f);
+	p_byte(p, "Channels", 2);
+	p_u32(p, "Sampling", 48000);
+}
+/* headphones on hci1 */
+static void pcm_hci1(DBusMessageIter *p)
+{
+	const char *dev = "/org/bluez/hci1/dev_38_18_4C_00_00_09";
+	dbus_uint16_t f = 0x8210;
+
+	prop(p, "Device", DBUS_TYPE_OBJECT_PATH, &dev);
+	p_str(p, "Transport", "A2DP-source");
+	p_str(p, "Mode", "sink");
+	prop(p, "Format", DBUS_TYPE_UINT16, &f);
+	p_byte(p, "Channels", 2);
+	p_u32(p, "Sampling", 48000);
+}
+static void rate48(DBusMessageIter *p) { p_u32(p, "Sampling", 48000); }
+
+static void test_model_pcm(void)
+{
+	const struct object bz[] = {
+		{ "/org/bluez/hci0", { { "org.bluez.Adapter1", hci0 }, { NULL } } },
+		{ "/org/bluez/hci1", { { "org.bluez.Adapter1", hci1 }, { NULL } } },
+		{ "/org/bluez/hci0/dev_38_18_4C_00_00_02", { { "org.bluez.Device1", phones }, { NULL } } },
+	};
+	const struct object ba[] = {
+		{ "/org/bluealsa/hci1/dev_38_18_4C_00_00_09/a2dpsrc/sink", { { "org.bluealsa.PCM1", pcm_hci1 }, { NULL } } },
+		{ "/org/bluealsa/hci0/dev_38_18_4C_00_00_02/a2dpsnk/source", { { "org.bluealsa.PCM1", pcm_source }, { NULL } } },
+	};
+	const struct object sink = { "/org/bluealsa/hci0/dev_38_18_4C_00_00_02/a2dpsrc/sink",
+				     { { "org.bluealsa.PCM1", pcm_sink }, { NULL } } };
+	struct bluez *b = bluez_model_new();
+	struct hal_bt_audio a;
+	uint32_t ev;
+
+	feed(b, managed(bz, 3));
+	/* bluealsa's: hci1's headphones and a source PCM: none to play to */
+	ev = feed(b, managed(ba, 2));
+	CHECK(ev & HAL_BT_EV_AUDIO);
+	bt_bluez.audio(b, &a);
+	CHECK(!a.present);
+	/* the headphones on hci0 come */
+	ev = feed(b, added(&sink));
+	CHECK(ev == HAL_BT_EV_AUDIO);
+	bt_bluez.audio(b, &a);
+	CHECK(a.present && !strcmp(a.addr, "38:18:4C:00:00:02") && a.rate == 44100 && a.channels == 2);
+	CHECK(!strcmp(a.path, "/org/bluealsa/hci0/dev_38_18_4C_00_00_02/a2dpsrc/sink"));
+	/* their codec at 48 kHz now */
+	ev = feed(b, changed(sink.path, "org.bluealsa.PCM1", rate48, NULL));
+	CHECK(ev == HAL_BT_EV_AUDIO);
+	bt_bluez.audio(b, &a);
+	CHECK(a.present && a.rate == 48000);
+	/* gone */
+	ev = feed(b, removed(sink.path, "org.bluealsa.PCM1"));
+	CHECK(ev == HAL_BT_EV_AUDIO);
+	bt_bluez.audio(b, &a);
+	CHECK(!a.present);
+	/* hci0 unplugged: hci1's headphones are the ones */
+	feed(b, removed("/org/bluez/hci0", "org.bluez.Adapter1"));
+	bt_bluez.audio(b, &a);
+	CHECK(a.present && a.rate == 48000 && !strcmp(a.path, ba[0].path));
+	bluez_model_free(b);
+}
+
+/* ---- the headphones' samples ------------------------------------------------ */
+
+static void test_resample(void)
+{
+	struct route_resampler r;
+	int16_t in[2 * 480], out[2 * 600];
+	double err = 0, want;
+	int i, k, n, total = 0, chunk;
+
+	CHECK(route_gain(100) == 1 && route_gain(0) == 0 && NEAR(route_gain(50), 0.125f));
+	CHECK(route_gain(150) == 1 && route_gain(-5) == 0);
+
+	/* 48 kHz stereo at full volume: the same samples, chunk after chunk */
+	memset(&r, 0, sizeof(r));
+	for (chunk = 0; chunk < 3; chunk++) {
+		for (i = 0; i < 480; i++) {
+			in[2 * i] = (int16_t)(chunk * 480 + i);
+			in[2 * i + 1] = (int16_t)-(chunk * 480 + i);
+		}
+		k = route_resample(&r, in, 480, out, 600, 48000, 2, 1);
+		CHECK(k == 480);
+		for (i = 0; i < k; i++)
+			if (out[2 * i] != in[2 * i] || out[2 * i + 1] != in[2 * i + 1])
+				break;
+		CHECK(i == k);
+	}
+
+	/* 44.1 kHz: a second of input gives a second of frames, a sine stays
+	 * one (linear: a small error), no seam between chunks: chunks of 457
+	 * frames and 997 Hz put the seams at every fraction of a frame */
+	memset(&r, 0, sizeof(r));
+	for (chunk = 0; chunk < 105; chunk++) {
+		for (i = 0; i < 457; i++) {
+			double t = (chunk * 457 + i) / 48000.0;
+
+			in[2 * i] = in[2 * i + 1] = (int16_t)lrint(10000 * sin(2 * M_PI * 997 * t));
+		}
+		n = route_resample(&r, in, 457, out, 600, 44100, 2, 1);
+		for (i = 0; i < n; i++) {
+			want = 10000 * sin(2 * M_PI * 997 * (total + i) / 44100.0);
+			err = fmax(err, fabs(out[2 * i] - want));
+		}
+		total += n;
+	}
+	CHECK(abs(total - 105 * 457 * 44100 / 48000) <= 1);
+	CHECK(err < 10000 * 0.01);	/* within 1% of full scale */
+
+	/* mono, at half volume */
+	memset(&r, 0, sizeof(r));
+	for (i = 0; i < 480; i++) {
+		in[2 * i] = 8000;
+		in[2 * i + 1] = 0;
+	}
+	k = route_resample(&r, in, 480, out, 600, 48000, 1, route_gain(50));
+	CHECK(k == 480 && out[0] == 500 && out[479] == 500);
+	/* loud enough to clip: kept in range */
+	for (i = 0; i < 480; i++)
+		in[2 * i] = in[2 * i + 1] = -32768;
+	k = route_resample(&r, in, 480, out, 600, 48000, 2, 1);
+	CHECK(out[2 * 10] == -32768);
+	/* no room: what fits */
+	k = route_resample(&r, in, 480, out, 100, 48000, 2, 1);
+	CHECK(k == 100);
+}
+
 /* ---- the service with a driver of the test's own --------------------------- */
 
 #define FAKE_DEVS 2
@@ -380,6 +537,7 @@ static struct {
 	bool has_res;
 	struct hal_bt_request req;
 	bool incoming;
+	struct hal_bt_audio audio;
 } fk;
 
 static void fk_log(const char *s)
@@ -496,6 +654,7 @@ static int fk_result(void *h, struct hal_bt_result *r)
 	return 1;
 }
 static void fk_accept(void *h, bool on) { (void)h; fk.incoming = on; }
+static int fk_audio(void *h, struct hal_bt_audio *a) { (void)h; *a = fk.audio; return 0; }
 static void fk_close(void *h) { (void)h; fk.opened = false; fk_log("close"); }
 
 static const struct hal_bt_ops fake_bt = {
@@ -503,7 +662,7 @@ static const struct hal_bt_ops fake_bt = {
 	.devices = fk_devices, .set_powered = fk_set_powered, .discover = fk_discover,
 	.pair = fk_pair, .connect = fk_connect, .disconnect = fk_disconnect, .forget = fk_forget,
 	.request = fk_request, .answer = fk_answer, .result = fk_result,
-	.accept_incoming = fk_accept, .close = fk_close,
+	.accept_incoming = fk_accept, .audio = fk_audio, .close = fk_close,
 };
 
 /* A device's call ends in "bluetoothd" */
@@ -746,9 +905,42 @@ static void s_deaf3(void)
 	fk_raise(HAL_BT_EV_STATUS);
 }
 
-static void s_lost(void)
+static void s_headphones(void)
 {
 	CHECK_LOG("disc1");
+	/* headphones come: the context says the sound goes there */
+	fk.audio = (struct hal_bt_audio){ .present = true, .addr = PAD, .path = "/org/bluealsa/x/sink",
+					  .rate = 48000, .channels = 2 };
+	fk_raise(HAL_BT_EV_AUDIO);
+}
+
+static void s_headphones_off(void)
+{
+	snap();
+	CHECK(c.bt.audio && !strcmp(c.bt.audio_name, "Pad"));
+	/* Bluetooth off: none, whatever bluealsa still has */
+	act(ACT_BT_ENABLE, 0, NULL);
+}
+
+static void s_headphones_on(void)
+{
+	snap();
+	CHECK(!c.bt.audio);
+	act(ACT_BT_ENABLE, 1, NULL);
+}
+
+static void s_headphones_go(void)
+{
+	snap();
+	CHECK(c.bt.audio);
+	fk.audio.present = false;
+	fk_raise(HAL_BT_EV_AUDIO);
+}
+
+static void s_lost(void)
+{
+	snap();
+	CHECK(!c.bt.audio);
 	/* bluetoothd goes away: closed, nothing in the context */
 	fk.echo = true;
 	fk.log[0] = '\0';
@@ -780,6 +972,7 @@ static const struct {
 	{ s_connect, 40 }, { s_connected, 40 }, { s_cancel, 40 }, { s_cancelled, 40 },
 	{ s_refused, 40 }, { s_close, 40 }, { s_off, 40 }, { s_unplug, 40 }, { s_plug, 40 },
 	{ s_screen_while_off, 40 }, { s_on, 40 }, { s_deaf, 40 }, { s_deaf2, 40 }, { s_deaf3, 40 },
+	{ s_headphones, 40 }, { s_headphones_off, 40 }, { s_headphones_on, 40 }, { s_headphones_go, 40 },
 	{ s_lost, 60 }, { s_back, 3300 }, { s_reopened, 0 },
 };
 static unsigned step;
@@ -825,8 +1018,6 @@ static void test_service(void)
 }
 
 /* ---- gamepads -------------------------------------------------------------- */
-
-#define NEAR(a, b) (fabsf((a) - (b)) < 1e-3f)
 
 static struct {
 	int down[GP_COUNT], up[GP_COUNT];
@@ -922,6 +1113,8 @@ static void test_pads(void)
 
 int main(void)
 {
+	test_resample();
+	test_model_pcm();
 	test_pads();
 	test_kind_error();
 	test_model();

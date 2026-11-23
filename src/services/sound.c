@@ -5,11 +5,12 @@
  * and is closed a second after the last one: games play to the same
  * device and need it free.
  *
- * While the stream runs its sound thread holds the device for good,
- * passing on what games play into the loopback: the sounds go into the
- * loopback too, so they reach the device (and the stream) that way. There
- * the device is closed after each sound: a game started right after one
- * would get another substream of the loopback, which nobody listens to.
+ * While the route runs (audio/route.h: the stream, Bluetooth headphones),
+ * games play into the loopback and the route passes it on: the sounds go
+ * into the loopback too, so they reach the device, the headphones and the
+ * stream that way. There the device is closed after each sound: a game
+ * started right after one would get another substream of the loopback,
+ * which nobody listens to.
  */
 #include <errno.h>
 #include <math.h>
@@ -21,9 +22,9 @@
 #include "core/util.h"
 #include "hal/platform.h"
 #include "services.h"
-#ifdef CONFIG_STREAM
+#ifdef CONFIG_AUDIO_ROUTE
+#include "audio/route.h"
 #include "drivers/pcm_alsa.h"
-#include "stream/stream.h"
 #endif
 
 #define TAG "sound"
@@ -62,15 +63,14 @@ static void play_click(void *h, int rate, bool fresh)
 	free(buf);
 }
 
-/* The platform's device, or the stream's loopback while the stream runs
- * (*once: close it after the sound) */
+/* The platform's device, or the loopback while the route runs (*once:
+ * close it after the sound) */
 static void *open_device(int *rate, bool *once)
 {
-#ifdef CONFIG_STREAM
-	char play[32], cap[32];
+#ifdef CONFIG_AUDIO_ROUTE
+	char play[32];
 
-	if (so.ops == &pcm_alsa && stream_running() &&
-	    stream_loopback(play, cap, sizeof(play)) == 0) {
+	if (so.ops == &pcm_alsa && route_play_node(play, sizeof(play))) {
 		struct pcm_alsa_params p = { .device = play };
 
 		*once = true;

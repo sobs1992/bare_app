@@ -13,6 +13,9 @@
 #include "gui/notify.h"
 #include "services/config.h"
 #include "services/services.h"
+#ifdef CONFIG_AUDIO_ROUTE
+#include "audio/route.h"
+#endif
 
 #define TAG "audio"
 
@@ -45,6 +48,11 @@ static void publish(const struct hal_mixer_state *m)
 	c->audio.has_jack = m && m->has_jack;
 	c->audio.jack = m && m->jack;
 	ctx_unlock(CTX_AUDIO);
+#ifdef CONFIG_AUDIO_ROUTE
+	/* the headphones have no mixer: the route scales their sound */
+	if (m && m->volume >= 0)
+		route_set_volume(m->volume);
+#endif
 }
 
 /* Bring the route in line with the setting and the plug */

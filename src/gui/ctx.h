@@ -212,6 +212,8 @@ struct gui_ctx {
 		int count;		/* devices: paired first, then the ones nearby */
 		struct bt_dev devs[BT_MAX_DEVS];
 		int connected;		/* of them connected */
+		bool audio;		/* the games' sound goes to these headphones: */
+		char audio_name[BT_NAME_MAX + 1];
 		struct {
 			enum bt_ask ask;
 			char addr[BT_ADDR_MAX + 1];

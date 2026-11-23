@@ -19,6 +19,10 @@
  * no: answer()), pads and headphones pair with no question (Just Works;
  * an old headset with a PIN gets "0000"). A request for a device no pair()
  * asked for is refused unless accept_incoming() lets it through.
+ *
+ * bluealsa's PCMs are mirrored alike (its ObjectManager at /org/bluealsa,
+ * read again whenever bluealsa starts): audio() names the A2DP sink of a
+ * device on the adapter used, the headphones the sound can go to.
  */
 #include "bt_bluez.h"
 
@@ -30,6 +34,7 @@
 #include <sys/random.h>
 #include <sys/stat.h>
 
+#include "bluealsa.h"
 #include "core/log.h"
 #include "core/util.h"
 
@@ -50,6 +55,8 @@
 #define MAX_ADAPTERS 4
 #define MAX_DEVS 256		/* a crowded place has many heard */
 #define MAX_RESULTS 8
+#define MAX_PCMS 8
+#define PCM_PATH_MAX 128
 #define UUID_A2DP_SINK "0000110b-0000-1000-8000-00805f9b34fb"
 
 struct bz_adapter {
@@ -74,6 +81,14 @@ struct bz_dev {
 	enum hal_bt_busy busy;
 };
 
+struct bz_pcm {
+	char path[PCM_PATH_MAX];
+	char device[PATH_MAX_LEN];	/* BlueZ's */
+	char transport[24];
+	unsigned format;
+	int channels, rate;
+};
+
 struct bluez {
 	DBusConnection *conn;
 	bool agent;		/* ours is registered */
@@ -88,10 +103,12 @@ struct bluez {
 	struct hal_bt_result results[MAX_RESULTS];
 	int nresults;
 	bool accept_incoming;
+	struct bz_pcm pcms[MAX_PCMS];
+	int npcms;
 };
 
 /* What a pending call is for */
-enum op_kind { OP_PAIR, OP_CONNECT, OP_CONNECT_AFTER_PAIR, OP_DISCONNECT, OP_IGNORE };
+enum op_kind { OP_PAIR, OP_CONNECT, OP_CONNECT_AFTER_PAIR, OP_DISCONNECT, OP_IGNORE, OP_PCMS };
 
 struct op {
 	struct bluez *b;
@@ -201,6 +218,40 @@ static void adapter_remove(struct bluez *b, const char *path)
 	b->events |= HAL_BT_EV_STATUS | HAL_BT_EV_DEVICES;
 }
 
+static bool bluez_path(const char *path)
+{
+	return !strncmp(path, "/org/bluez/", 11);
+}
+
+static bool bluealsa_path(const char *path)
+{
+	return !strncmp(path, BLUEALSA_ROOT "/", sizeof(BLUEALSA_ROOT));
+}
+
+static struct bz_pcm *pcm_get(struct bluez *b, const char *path, bool add)
+{
+	int i;
+
+	for (i = 0; i < b->npcms; i++)
+		if (!strcmp(b->pcms[i].path, path))
+			return &b->pcms[i];
+	if (!add || b->npcms == MAX_PCMS || strlen(path) >= PCM_PATH_MAX)
+		return NULL;
+	memset(&b->pcms[b->npcms], 0, sizeof(b->pcms[0]));
+	copy(b->pcms[b->npcms].path, PCM_PATH_MAX, path);
+	return &b->pcms[b->npcms++];
+}
+
+static void pcm_remove(struct bluez *b, const char *path)
+{
+	struct bz_pcm *p = pcm_get(b, path, false);
+
+	if (!p)
+		return;
+	*p = b->pcms[--b->npcms];
+	b->events |= HAL_BT_EV_AUDIO;
+}
+
 /* ---- reading properties --------------------------------------------------- */
 
 static bool get_str(DBusMessageIter *v, char *out, size_t size)
@@ -307,6 +358,25 @@ static void dev_prop(struct bluez *b, struct bz_dev *d, const char *key, DBusMes
 	b->events |= HAL_BT_EV_DEVICES;
 }
 
+static void pcm_prop(struct bluez *b, struct bz_pcm *p, const char *key, DBusMessageIter *v)
+{
+	long n;
+
+	if (!strcmp(key, "Device"))
+		get_str(v, p->device, sizeof(p->device));
+	else if (!strcmp(key, "Transport"))
+		get_str(v, p->transport, sizeof(p->transport));
+	else if (!strcmp(key, "Format") && get_int(v, &n))
+		p->format = (unsigned)n;
+	else if (!strcmp(key, "Channels") && get_int(v, &n))
+		p->channels = (int)n;
+	else if (!strcmp(key, "Sampling") && get_int(v, &n))
+		p->rate = (int)n;
+	else
+		return;
+	b->events |= HAL_BT_EV_AUDIO;
+}
+
 static void dev_unset(struct bluez *b, struct bz_dev *d, const char *key)
 {
 	if (!strcmp(key, "RSSI")) {
@@ -327,17 +397,18 @@ static void apply_props(struct bluez *b, const char *path, const char *iface, DB
 {
 	struct bz_adapter *a = NULL;
 	struct bz_dev *d = NULL;
+	struct bz_pcm *p = NULL;
 	DBusMessageIter arr, e, v;
 	const char *key;
 	long n;
 
-	if (strncmp(path, "/org/bluez/", 11))
-		return;
-	if (!strcmp(iface, ADAPTER_IF))
+	if (bluealsa_path(path) && !strcmp(iface, BLUEALSA_PCM_IF))
+		p = pcm_get(b, path, true);
+	else if (bluez_path(path) && !strcmp(iface, ADAPTER_IF))
 		a = adapter_get(b, path, true);
-	else if (!strcmp(iface, DEVICE_IF) || !strcmp(iface, BATTERY_IF))
+	else if (bluez_path(path) && (!strcmp(iface, DEVICE_IF) || !strcmp(iface, BATTERY_IF)))
 		d = dev_get(b, path, true);
-	if ((!a && !d) || dbus_message_iter_get_arg_type(dict) != DBUS_TYPE_ARRAY)
+	if ((!a && !d && !p) || dbus_message_iter_get_arg_type(dict) != DBUS_TYPE_ARRAY)
 		return;
 	for (dbus_message_iter_recurse(dict, &arr); dbus_message_iter_get_arg_type(&arr) == DBUS_TYPE_DICT_ENTRY;
 	     dbus_message_iter_next(&arr)) {
@@ -349,7 +420,9 @@ static void apply_props(struct bluez *b, const char *path, const char *iface, DB
 		if (dbus_message_iter_get_arg_type(&e) != DBUS_TYPE_VARIANT)
 			continue;
 		dbus_message_iter_recurse(&e, &v);
-		if (a)
+		if (p)
+			pcm_prop(b, p, key, &v);
+		else if (a)
 			adapter_prop(b, a, key, &v);
 		else if (!strcmp(iface, DEVICE_IF))
 			dev_prop(b, d, key, &v);
@@ -397,6 +470,8 @@ static void remove_ifaces(struct bluez *b, const char *path, DBusMessageIter *li
 		} else if (!strcmp(iface, BATTERY_IF) && (d = dev_get(b, path, false))) {
 			d->battery = -1;
 			b->events |= HAL_BT_EV_DEVICES;
+		} else if (!strcmp(iface, BLUEALSA_PCM_IF)) {
+			pcm_remove(b, path);
 		}
 	}
 }
@@ -429,7 +504,7 @@ uint32_t bluez_model_feed(struct bluez *b, DBusMessage *m)
 			goto out;
 		dbus_message_iter_get_basic(&it, &path);
 		dbus_message_iter_next(&it);
-		if (strncmp(path, "/org/bluez/", 11))
+		if (!bluez_path(path) && !bluealsa_path(path))
 			goto out;
 		if (dbus_message_is_signal(m, OBJMGR_IF, "InterfacesAdded"))
 			apply_object(b, path, &it);
@@ -437,14 +512,14 @@ uint32_t bluez_model_feed(struct bluez *b, DBusMessage *m)
 			remove_ifaces(b, path, &it);
 	} else if (dbus_message_is_signal(m, PROPS_IF, "PropertiesChanged")) {
 		path = dbus_message_get_path(m);
-		if (!path || strncmp(path, "/org/bluez/", 11) ||
+		if (!path || (!bluez_path(path) && !bluealsa_path(path)) ||
 		    dbus_message_iter_get_arg_type(&it) != DBUS_TYPE_STRING)
 			goto out;
 		dbus_message_iter_get_basic(&it, &iface);
 		/* only what is known already: a removed object is not made again */
 		if (!(!strcmp(iface, ADAPTER_IF) ? (void *)adapter_get(b, path, false) :
 		      !strcmp(iface, DEVICE_IF) || !strcmp(iface, BATTERY_IF) ? (void *)dev_get(b, path, false) :
-		      NULL))
+		      !strcmp(iface, BLUEALSA_PCM_IF) ? (void *)pcm_get(b, path, false) : NULL))
 			goto out;
 		dbus_message_iter_next(&it);
 		apply_props(b, path, iface, &it);
@@ -729,7 +804,7 @@ static void on_reply(DBusPendingCall *pc, void *ud)
 	err = r ? bluez_error(name, msg) : HAL_BT_ERR_FAILED;
 	if (d)
 		copy(addr, sizeof(addr), d->addr);
-	if (name && o->kind != OP_IGNORE)
+	if (name && o->kind != OP_IGNORE && o->kind != OP_PCMS)
 		LOGI(TAG, "%s %s: %s%s%s", o->kind == OP_PAIR ? "pair" : o->kind == OP_DISCONNECT ? "disconnect" :
 		     "connect", addr, name, msg ? ": " : "", msg ? msg : "");
 	switch (o->kind) {
@@ -761,8 +836,12 @@ static void on_reply(DBusPendingCall *pc, void *ud)
 		if (name)
 			LOGD(TAG, "%s: %s", o->path, name);
 		break;
+	case OP_PCMS:
+		if (r && !name)
+			bluez_model_feed(b, r);	/* adds to b->events */
+		break;
 	}
-	if (o->kind != OP_IGNORE)
+	if (o->kind != OP_IGNORE && o->kind != OP_PCMS)
 		b->events |= HAL_BT_EV_DEVICES;
 	if (r)
 		dbus_message_unref(r);
@@ -889,6 +968,40 @@ static void bz_accept_incoming(void *h, bool on)
 	((struct bluez *)h)->accept_incoming = on;
 }
 
+/* bluealsa's PCMs, asked for when it is there (its own service on the bus) */
+static void fetch_pcms(struct bluez *b)
+{
+	call(b, dbus_message_new_method_call(BLUEALSA, BLUEALSA_ROOT, OBJMGR_IF, "GetManagedObjects"), OP_PCMS,
+	     BLUEALSA_ROOT);
+}
+
+static int bz_audio(void *h, struct hal_bt_audio *out)
+{
+	struct bluez *b = h;
+	const struct bz_adapter *a = adapter_used(b);
+	const struct bz_dev *d;
+	int i;
+
+	memset(out, 0, sizeof(*out));
+	for (i = 0; a && i < b->npcms; i++) {
+		const struct bz_pcm *p = &b->pcms[i];
+		size_t n = strlen(a->path);
+
+		/* we are the A2DP source: its PCM is the one we write to */
+		if (strcmp(p->transport, BLUEALSA_A2DP_SOURCE) || p->format != BLUEALSA_S16_LE ||
+		    strncmp(p->device, a->path, n) || p->device[n] != '/')
+			continue;
+		out->present = true;
+		copy(out->path, sizeof(out->path), p->path);
+		d = dev_get(b, p->device, false);
+		copy(out->addr, sizeof(out->addr), d ? d->addr : "");
+		out->rate = p->rate;
+		out->channels = p->channels;
+		break;
+	}
+	return 0;
+}
+
 /* ---- the agent ------------------------------------------------------------ */
 
 static void reply(struct bluez *b, DBusMessage *m, const char *error)
@@ -1007,10 +1120,19 @@ static DBusHandlerResult filter(DBusConnection *c, DBusMessage *m, void *ud)
 	if (dbus_message_is_signal(m, DBUS_INTERFACE_LOCAL, "Disconnected")) {
 		b->lost = true;
 	} else if (dbus_message_is_signal(m, DBUS_INTERFACE_DBUS, "NameOwnerChanged")) {
-		if (dbus_message_get_args(m, NULL, DBUS_TYPE_STRING, &name, DBUS_TYPE_STRING, &old,
-					  DBUS_TYPE_STRING, &now, DBUS_TYPE_INVALID) &&
-		    !strcmp(name, BLUEZ) && !now[0])
+		if (!dbus_message_get_args(m, NULL, DBUS_TYPE_STRING, &name, DBUS_TYPE_STRING, &old,
+					   DBUS_TYPE_STRING, &now, DBUS_TYPE_INVALID))
+			return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+		if (!strcmp(name, BLUEZ) && !now[0]) {
 			b->lost = true;
+		} else if (!strcmp(name, BLUEALSA)) {
+			/* gone: its PCMs with it; back: read them again */
+			if (b->npcms)
+				b->events |= HAL_BT_EV_AUDIO;
+			b->npcms = 0;
+			if (now[0])
+				fetch_pcms(b);
+		}
 	} else {
 		bluez_model_feed(b, m);	/* adds to b->events */
 	}
@@ -1111,6 +1233,11 @@ static void *bz_open(const void *params)
 			   NULL);
 	dbus_bus_add_match(c, "type='signal',sender='" DBUS_SERVICE_DBUS "',interface='" DBUS_INTERFACE_DBUS
 			      "',member='NameOwnerChanged',arg0='" BLUEZ "'", NULL);
+	dbus_bus_add_match(c, "type='signal',sender='" BLUEALSA "',interface='" OBJMGR_IF "'", NULL);
+	dbus_bus_add_match(c, "type='signal',sender='" BLUEALSA "',interface='" PROPS_IF "',member='PropertiesChanged'",
+			   NULL);
+	dbus_bus_add_match(c, "type='signal',sender='" DBUS_SERVICE_DBUS "',interface='" DBUS_INTERFACE_DBUS
+			      "',member='NameOwnerChanged',arg0='" BLUEALSA "'", NULL);
 	if (!dbus_connection_add_filter(c, filter, b, NULL)) {
 		bz_close(b);
 		return NULL;
@@ -1124,8 +1251,12 @@ static void *bz_open(const void *params)
 	dbus_message_unref(r);
 	if (!p || p->agent)
 		register_agent(b);
+	dbus_error_init(&err);
+	if (dbus_bus_name_has_owner(c, BLUEALSA, &err))
+		fetch_pcms(b);
+	dbus_error_free(&err);
 	dispatch(b);	/* signals that came while waiting */
-	b->events |= HAL_BT_EV_STATUS | HAL_BT_EV_DEVICES;
+	b->events |= HAL_BT_EV_STATUS | HAL_BT_EV_DEVICES | HAL_BT_EV_AUDIO;
 	LOGI(TAG, "bluetoothd: %d adapter(s), %d device(s)%s", b->nadapters, b->ndevs, b->agent ? ", agent" : "");
 	return b;
 }
@@ -1194,5 +1325,7 @@ const struct hal_bt_ops bt_bluez = {
 	.answer = bz_answer,
 	.result = bz_result,
 	.accept_incoming = bz_accept_incoming,
+	.audio = bz_audio,
+	.audio_open = bluealsa_open,
 	.close = bz_close,
 };

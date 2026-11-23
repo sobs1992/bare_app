@@ -12,6 +12,9 @@
  *     nobody asked for are accepted only while it is wanted, too.
  * After every call into the driver its queue is read (bt_bluez.c: a call
  * may read what the fd then no longer shows).
+ *
+ * Headphones the driver has (audio()) are where the games' sound goes
+ * (audio/route.h): the route opens them while sound comes.
  */
 #include <poll.h>
 #include <string.h>
@@ -22,6 +25,9 @@
 #include "core/util.h"
 #include "hal/platform.h"
 #include "services.h"
+#ifdef CONFIG_AUDIO_ROUTE
+#include "audio/route.h"
+#endif
 
 #define TAG "bt"
 #define RETRY_MS 3000		/* bluetoothd missing: try again */
@@ -42,6 +48,7 @@ static struct {
 	uint64_t asked_at;
 	bool power_asked;	/* set_powered() sent since the adapter came */
 	struct hal_bt_status st;	/* the last status read */
+	struct hal_bt_audio audio;	/* ...and headphones */
 	struct ml_timer *timer;
 	struct ev last;
 	bool have_last;
@@ -63,6 +70,7 @@ static void post_status(void)
 	e.u.bt.available = bt.h != NULL;
 	e.u.bt.enabled = bt.enabled;
 	e.u.bt.st = bt.st;
+	e.u.bt.audio = bt.audio;
 	if (bt.have_last && !memcmp(&bt.last, &e, sizeof(e)))
 		return;
 	bt.last = e;
@@ -131,6 +139,24 @@ static void follow(void)
 		discover(want);
 }
 
+/* The headphones the sound goes to: the driver's, none while off */
+static void follow_audio(void)
+{
+	struct hal_bt_audio a;
+
+	memset(&a, 0, sizeof(a));
+	if (bt.h && bt.ops->audio && bt.enabled)
+		bt.ops->audio(bt.h, &a);
+	if (!memcmp(&a, &bt.audio, sizeof(a)))
+		return;
+	bt.audio = a;
+	LOGI(TAG, "headphones: %s", a.present ? a.addr : "none");
+#ifdef CONFIG_AUDIO_ROUTE
+	route_set_headphones(bt.ops->audio_open, a.present ? a.path : NULL, a.rate, a.channels);
+#endif
+	post_status();
+}
+
 static void drop(void)
 {
 	LOGI(TAG, "lost bluetoothd");
@@ -140,6 +166,7 @@ static void drop(void)
 	bt.fd = -1;
 	memset(&bt.st, 0, sizeof(bt.st));
 	bt.discovery_asked = bt.power_asked = false;
+	follow_audio();
 	post_status();
 	post(EV_BT_DEVICES);
 	post(EV_BT_REQUEST);
@@ -169,6 +196,8 @@ static void handle(uint32_t ev)
 		post_status();
 		follow();	/* may call: the next process() reads its queue */
 	}
+	if (ev & (HAL_BT_EV_AUDIO | HAL_BT_EV_DEVICES))
+		follow_audio();	/* the headphones' device may have gone */
 }
 
 static void on_fd(int fd, short revents, void *ud)
@@ -230,6 +259,7 @@ void bt_service_stop(void)
 	}
 	bt.h = NULL;
 	bt.fd = -1;
+	follow_audio();		/* none */
 	bt.ops = NULL;
 	bt.timer = NULL;
 }
@@ -247,6 +277,7 @@ void bt_set_enabled(bool on)
 		return;
 	post_status();
 	follow();
+	follow_audio();
 	drain();
 }
 

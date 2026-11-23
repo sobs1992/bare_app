@@ -25,7 +25,7 @@
 
 #include "core/log.h"
 #include "core/util.h"
-#include "drivers/pcm_alsa.h"
+#include "audio/route.h"
 #include "h264.h"
 #include "media/mailbox.h"
 #include "rtp.h"
@@ -35,18 +35,7 @@
 #define MAX_CLIENTS 4
 #define IN_MAX 4096		/* a request */
 #define SR_MS 2000		/* RTCP sender reports */
-#define AUDIO_RATE 48000
-#define AUDIO_CHUNK 480		/* frames: 10 ms */
-/* Passed on to the device: it starts with PASS_LEAD frames of silence in
- * hand (pcm_alsa's lead), and the frames it still holds when a chunk comes
- * are kept between PASS_LOW and PASS_HIGH (its buffer is 2048) against the
- * two clocks (the loopback's timer and the device's): the least of them
- * over PASS_WINDOW chunks out of that range, a frame a chunk is added or
- * left out over the next window */
-#define PASS_LEAD 960		/* 20 ms */
-#define PASS_LOW 480
-#define PASS_HIGH 1440
-#define PASS_WINDOW 25		/* chunks: 250 ms */
+#define AUDIO_RATE ROUTE_RATE
 #define SNDBUF (1 << 20)
 /* UDP: a frame goes out at once, a key frame or a new picture in a few
  * hundred packets; the default room (~90 of them) dropped some */
@@ -99,8 +88,8 @@ struct client {
 
 static struct {
 	pthread_mutex_t lock;	/* clients, tracks, sending */
-	pthread_t net, audio;
-	bool net_on, audio_on;
+	pthread_t net;
+	bool net_on;
 	atomic_bool running;
 	atomic_int viewers;
 	int stop;		/* eventfd */
@@ -123,54 +112,12 @@ static struct {
 	unsigned encoded;	/* frames since stats_ms */
 	unsigned unsent;	/* UDP packets the socket had no room for, since stats_ms */
 	bool cut;		/* ...some of the frame being sent */
-	bool audio_ok;		/* the capture device opened */
-	void *cap, *play;	/* PCM handles */
-	struct pcm_alsa_params cap_params, play_params;
+	bool audio_ok;		/* the games' sound comes (audio/route.h) */
 	uint32_t audio_ts;	/* samples sent */
 	uint64_t audio_at;	/* now_us() of audio_ts */
 	uint8_t frame[RTP_HEADER + RTP_MAX_PAYLOAD + 4];
 } st = { .lock = PTHREAD_MUTEX_INITIALIZER, .stop = -1, .listen = -1,
 	 .udp = { { -1, -1 }, { -1, -1 }, { -1, -1 } } };
-
-/* ---- the loopback --------------------------------------------------------- */
-
-static int loopback_card(void)
-{
-	FILE *f = fopen("/proc/asound/cards", "r");
-	char line[160];
-	int card = -1, n;
-
-	if (!f)
-		return -1;
-	while (fgets(line, sizeof(line), f))
-		if (sscanf(line, " %d [", &n) == 1 && strstr(line, "Loopback")) {
-			card = n;
-			break;
-		}
-	fclose(f);
-	return card;
-}
-
-int stream_loopback(char *play, char *capture, size_t size)
-{
-	int card = loopback_card();
-
-	if (card < 0) {
-		char *argv[] = { "modprobe", "snd-aloop", NULL };
-		extern char **environ;
-		pid_t pid;
-		int status;
-
-		if (posix_spawnp(&pid, "modprobe", NULL, NULL, argv, environ) == 0)
-			waitpid(pid, &status, 0);
-		card = loopback_card();
-	}
-	if (card < 0)
-		return -1;
-	snprintf(play, size, "/dev/snd/pcmC%dD0p", card);
-	snprintf(capture, size, "/dev/snd/pcmC%dD1c", card);
-	return 0;
-}
 
 /* ---- sending ------------------------------------------------------------- */
 
@@ -912,97 +859,35 @@ static void *net_thread(void *ud)
 
 /* ---- the sound ------------------------------------------------------------ */
 
-/* A frame more (step 1) or less (-1) in a chunk of n frames, where the two
- * neighbours differ least (the seam is not heard); returns the new count */
-static int pass_adjust(int16_t *b, int n, int step)
+/* A chunk of the games' sound (the route's thread): to the players */
+static void on_audio(const int16_t *buf, int count, void *ud)
 {
-	int best = 0, best_d = 1 << 30, i;
-
-	for (i = 0; i + 1 < n; i++) {
-		int d = abs(b[2 * i] - b[2 * i + 2]) + abs(b[2 * i + 1] - b[2 * i + 3]);
-
-		if (d < best_d) {
-			best_d = d;
-			best = i;
-		}
-	}
-	if (step > 0) {			/* frame best twice */
-		memmove(b + 2 * (best + 1), b + 2 * best, (size_t)(n - best) * 2 * sizeof(*b));
-		return n + 1;
-	}
-	memmove(b + 2 * best, b + 2 * (best + 1), (size_t)(n - best - 1) * 2 * sizeof(*b));
-	return n - 1;
-}
-
-static void *audio_thread(void *ud)
-{
-	int16_t buf[2 * AUDIO_CHUNK], out[2 * (AUDIO_CHUNK + 1)];
-	uint64_t pass_retry = 0;
-	int i, chunks = 0, least = 1 << 30, step = 0;
+	int i;
 
 	(void)ud;
-	while (atomic_load(&st.running)) {
-		if (pcm_alsa.read(st.cap, buf, AUDIO_CHUNK) < 0) {
-			/* nothing plays into the loopback: silence goes on in time */
-			memset(buf, 0, sizeof(buf));
-			if (!atomic_load(&st.running))
-				break;
-		}
-		pthread_mutex_lock(&st.lock);
-		st.audio_at = now_us();
-		for (i = 0; i < MAX_CLIENTS; i++) {
-			struct client *c = &st.clients[i];
-			struct dest d = { c, TRACK_AUDIO, false };
+	pthread_mutex_lock(&st.lock);
+	st.audio_at = now_us();
+	for (i = 0; i < MAX_CLIENTS; i++) {
+		struct client *c = &st.clients[i];
+		struct dest d = { c, TRACK_AUDIO, false };
 
-			if (c->fd >= 0 && c->playing && c->out[TRACK_AUDIO].set &&
-			    room(c, TRACK_AUDIO, sizeof(buf) + 64))
-				rtp_l16(&st.track[TRACK_AUDIO], buf, AUDIO_CHUNK, st.audio_ts, send_to, &d);
-		}
-		st.audio_ts += AUDIO_CHUNK;
-		if (ts_playing()) {
-			uint64_t clock = clock90(st.audio_at);
-			uint32_t rtp_time = (uint32_t)clock;
-			int64_t off = (int64_t)(st.ts_audio_pts - clock);
-
-			/* the sound's own count of time, kept near the clock */
-			if (off < -TS_DELAY || off > TS_DELAY)
-				st.ts_audio_pts = clock;
-			ts_audio(&st.ts, buf, AUDIO_CHUNK, st.ts_audio_pts + TS_DELAY, clock, ts_send, &rtp_time);
-			st.ts_audio_pts += (uint64_t)AUDIO_CHUNK * 90000 / AUDIO_RATE;
-		}
-		pthread_mutex_unlock(&st.lock);
-		/* on to the device: opened when it is free (a UI sound has it) */
-		if (!st.play && st.cfg.playback && now_ms() >= pass_retry) {
-			int rate = AUDIO_RATE;
-
-			st.play = pcm_alsa.open(&st.play_params, &rate);
-			if (st.play && rate != AUDIO_RATE) {
-				pcm_alsa.close(st.play);
-				st.play = NULL;
-			}
-			pass_retry = now_ms() + 2000;
-		}
-		if (st.play) {
-			int held = pcm_alsa.delay(st.play), n = AUDIO_CHUNK;
-
-			/* -1: not running (opened, ran dry): the lead comes first */
-			if (held >= 0 && held < least)
-				least = held;
-			if (++chunks >= PASS_WINDOW) {
-				step = least == 1 << 30 ? 0 : least < PASS_LOW ? 1 : least > PASS_HIGH ? -1 : 0;
-				chunks = 0;
-				least = 1 << 30;
-			}
-			memcpy(out, buf, sizeof(buf));
-			if (step)
-				n = pass_adjust(out, n, step);
-			if (pcm_alsa.write(st.play, out, n) < 0) {
-				pcm_alsa.close(st.play);
-				st.play = NULL;
-			}
-		}
+		if (c->fd >= 0 && c->playing && c->out[TRACK_AUDIO].set &&
+		    room(c, TRACK_AUDIO, (size_t)count * 4 + 64))
+			rtp_l16(&st.track[TRACK_AUDIO], buf, count, st.audio_ts, send_to, &d);
 	}
-	return NULL;
+	st.audio_ts += (uint32_t)count;
+	if (ts_playing()) {
+		uint64_t clock = clock90(st.audio_at);
+		uint32_t rtp_time = (uint32_t)clock;
+		int64_t off = (int64_t)(st.ts_audio_pts - clock);
+
+		/* the sound's own count of time, kept near the clock */
+		if (off < -TS_DELAY || off > TS_DELAY)
+			st.ts_audio_pts = clock;
+		ts_audio(&st.ts, buf, count, st.ts_audio_pts + TS_DELAY, clock, ts_send, &rtp_time);
+		st.ts_audio_pts += (uint64_t)count * 90000 / AUDIO_RATE;
+	}
+	pthread_mutex_unlock(&st.lock);
 }
 
 /* ---- the view's side ------------------------------------------------------ */
@@ -1028,7 +913,6 @@ int stream_start(const struct stream_config *cfg)
 {
 	struct sockaddr_in a = { .sin_family = AF_INET };
 	int one = 1, i, t;
-	int rate = AUDIO_RATE;
 
 	if (atomic_load(&st.running))
 		return 0;
@@ -1066,20 +950,11 @@ int stream_start(const struct stream_config *cfg)
 	st.t0 = now_us() - 1000000;	/* never 0 */
 	st.audio_ts = (uint32_t)rand();
 	st.audio_at = now_us();
-	st.audio_ok = false;
-	st.cap_params.device = cfg->capture;
-	st.play_params.device = cfg->playback;
-	st.play_params.lead = PASS_LEAD;
-	if (cfg->capture) {
-		st.cap = pcm_alsa.open(&st.cap_params, &rate);
-		st.audio_ok = st.cap && rate == AUDIO_RATE;
-		if (st.cap && !st.audio_ok)
-			pcm_alsa.close(st.cap);
-		if (!st.audio_ok) {
-			st.cap = NULL;
-			LOGW(TAG, "no sound in the stream: the loopback does not open");
-		}
-	}
+	/* games started from now on play into the loopback: the route gives
+	 * their sound to the players too */
+	st.audio_ok = cfg->sound && route_use(ROUTE_STREAM, true);
+	if (cfg->sound && !st.audio_ok)
+		LOGW(TAG, "no sound in the stream: the loopback does not open");
 	ts_init(&st.ts, st.audio_ok);
 	st.ts_audio_pts = 0;
 	atomic_store(&st.running, true);
@@ -1087,7 +962,7 @@ int stream_start(const struct stream_config *cfg)
 	if (!st.net_on)
 		goto fail;
 	if (st.audio_ok)
-		st.audio_on = pthread_create(&st.audio, NULL, audio_thread, NULL) == 0;
+		route_set_listener(on_audio, NULL);
 	LOGI(TAG, "rtsp://<address>:%d/" PATH ", %dx%d, %d fps%s", cfg->port, cfg->width, cfg->height,
 	     cfg->fps, st.audio_ok ? ", sound" : "");
 	return 0;
@@ -1105,9 +980,12 @@ void stream_stop(void)
 		eventfd_write(st.stop, 1);
 	if (st.net_on)
 		pthread_join(st.net, NULL);
-	if (st.audio_on)
-		pthread_join(st.audio, NULL);	/* its read gives up within a second */
-	st.net_on = st.audio_on = false;
+	st.net_on = false;
+	if (st.audio_ok) {
+		route_set_listener(NULL, NULL);
+		route_use(ROUTE_STREAM, false);
+		st.audio_ok = false;
+	}
 	for (i = 0; i < MAX_CLIENTS; i++)
 		if (st.clients[i].fd > 0)
 			client_close(&st.clients[i]);
@@ -1117,11 +995,6 @@ void stream_stop(void)
 				close(st.udp[t][i]);
 			st.udp[t][i] = -1;
 		}
-	if (st.cap)
-		pcm_alsa.close(st.cap);
-	if (st.play)
-		pcm_alsa.close(st.play);
-	st.cap = st.play = NULL;
 	if (st.listen >= 0)
 		close(st.listen);
 	if (st.stop >= 0)

@@ -162,12 +162,21 @@ config WIFI
 
 config BLUETOOTH
 	bool "Bluetooth"
+	select AUDIO_ROUTE
 	help
 	  On/off, the devices paired and nearby, pairing (a code to type
 	  on a keyboard, or one to compare), connecting, forgetting; a
 	  toast when a paired pad or headset comes or goes. bluetoothd
-	  keeps the pairings. Simulated on the PC (platform pc-bt: the
-	  computer's own bluetoothd).
+	  keeps the pairings. With headphones the games' sound goes to them
+	  (bluez-alsa's PCM, through the ALSA loopback). Simulated on the PC
+	  (platform pc-bt: the computer's own bluetoothd).
+
+config AUDIO_ROUTE
+	bool
+	help
+	  The games' sound through the ALSA loopback (snd-aloop), passed on
+	  to the device or to Bluetooth headphones (audio/route.c): the
+	  stream and Bluetooth use it.
 
 config BLUETOOTH_BLUEZ
 	bool "Bluetooth through bluetoothd (BlueZ, D-Bus)"
@@ -193,6 +202,7 @@ config SYSMON
 config STREAM
 	bool "Stream the screen and the sound (RTSP)"
 	depends on VIEW_LVGL
+	select AUDIO_ROUTE
 	help
 	  An RTSP server at rtsp://<address>:8554/live, switched on in
 	  Settings > Internet: the screen as H.264 (OpenH264, BSD licence;
