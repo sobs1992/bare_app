@@ -59,6 +59,9 @@ enum gui_action_type {
 	ACT_BT_ANSWER,		/* arg = 1 yes, 0 no: to the pairing request (bt.request) */
 	ACT_REPORT,		/* str = a game (its launch logs' name, game_log_name()), "" none:
 				 * write a report for a bug report (ctl_report, NOTIFY_REPORT) */
+	ACT_UPDATE_SCAN,	/* the slots' versions and the update files again (ctl_update) */
+	ACT_UPDATE_INSTALL,	/* arg = update.files[] index: install it into the other slot */
+	ACT_UPDATE_ROLLBACK,	/* the other slot from the next start, then restart */
 };
 
 /* ACT_SET_CONTROL: button of the device, enum gp_button it is for the game (GP_NONE: none) */

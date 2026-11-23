@@ -160,4 +160,6 @@ const struct platform platform_ogu = {
 	.battery_log = "/data/battery",
 	.game_logs = "/data/logs",
 	.report = "/usr/sbin/bare-report",
+	.ab_state = "/usr/sbin/ab-state",
+	.system_update = "/usr/sbin/system-update",
 };

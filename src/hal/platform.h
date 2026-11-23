@@ -72,6 +72,12 @@ struct platform {
 	/* Writes a report for a bug report: "<cmd> [GAME]" prints the file's
 	 * path (the SDK's /usr/sbin/bare-report). NULL: no reports. */
 	const char *report;
+	/* A/B system slots: "<ab_state> [version a|b]" says which runs and
+	 * their versions, "<system_update> FILE" installs an update into the
+	 * other one (the SDK's /usr/sbin/ab-state, /usr/sbin/system-update).
+	 * NULL: no updates. */
+	const char *ab_state;
+	const char *system_update;
 	/* settings file ("~/" = $HOME), NULL: nothing is kept between runs */
 	const char *config_path;
 	/* the battery's history ("~/" = $HOME): "<path>.hist", "<path>.procs"

@@ -110,6 +110,9 @@ const char *action_name(enum gui_action_type type)
 	case ACT_BT_FORGET:      return "bt-forget";
 	case ACT_BT_ANSWER:      return "bt-answer";
 	case ACT_REPORT:         return "report";
+	case ACT_UPDATE_SCAN:    return "update-scan";
+	case ACT_UPDATE_INSTALL: return "update-install";
+	case ACT_UPDATE_ROLLBACK: return "update-rollback";
 	case ACT_OPEN_SCREEN:    return "open-screen";
 	case ACT_SET_BRIGHTNESS: return "set-brightness";
 	case ACT_SET_LANG:       return "set-lang";

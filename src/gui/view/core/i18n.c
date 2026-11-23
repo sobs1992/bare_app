@@ -155,6 +155,44 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_OPT_GAME_DELETED_FMT] = { "\"%s\" deleted" RU("Игра «%s» удалена") },
 	[S_OPT_DATA_DELETED] = { "Saved games and settings deleted" RU("Сохранения и настройки удалены") },
 	[S_OPT_DELETE_FAILED] = { "Could not delete all of it" RU("Не всё удалось удалить") },
+	[S_UPDATE]          = { "System update" RU("Обновление системы") },
+	[S_UPD_INSTALLED]   = { "Installed" RU("Установлена") },
+	[S_UPD_PREVIOUS]    = { "Spare" RU("Запасная") },
+	[S_UPD_LAST_FAILED] = { "The last update did not start: the device went back to the version before it."
+				RU("Последнее обновление не запустилось, приставка вернулась к прежней версии.") },
+	[S_UPD_FILES]       = { "Updates found" RU("Найденные обновления") },
+	[S_UPD_NONE]        = { "None. Put an update file (.upd) into the updates folder of the games card "
+				"(USB disk), then open this screen again."
+				RU("Нет. Положите файл обновления (.upd) в папку updates на карте игр "
+				   "(через «USB-диск») и откройте этот экран снова.") },
+	[S_UPD_INSTALL_FMT] = { "Install %s" RU("Установить %s") },
+	[S_UPD_INSTALL]     = { "Install" RU("Установить") },
+	[S_UPD_ON_CARD]     = { "card" RU("карта") },
+	[S_UPD_IN_MEMORY]   = { "memory" RU("память") },
+	[S_UPD_ASK_FMT]     = { "Install the update %s? The system now stays as it is: if the new one does not "
+				"start, the device goes back to it by itself. Games and saved games are not touched."
+				RU("Установить обновление %s? Нынешняя система останется: если новая не "
+				   "запустится, приставка сама вернётся к ней. Игры и сохранения не затрагиваются.") },
+	[S_UPD_ROLLBACK]    = { "Switch to the spare system" RU("Перейти на запасную систему") },
+	[S_UPD_ROLLBACK_ASK_FMT] = { "Restart the device with the spare system (%s)? The one now becomes the "
+				     "spare: you can switch back the same way."
+				     RU("Перезагрузить приставку с запасной системой (%s)? Нынешняя станет "
+					"запасной, к ней можно вернуться так же.") },
+	[S_UPD_RESTART]     = { "Restart now" RU("Перезагрузить сейчас") },
+	[S_UPD_RUNNING_FMT] = { "Installing the update, step %d of %d: %s" RU("Устанавливаю обновление, шаг %d из %d: %s") },
+	[S_UPD_RUNNING_NOTE] = { "The device can be used meanwhile: the system now is not changed. Do not turn "
+				 "it off until it is done."
+				 RU("Приставкой можно пользоваться, нынешняя система не меняется. Не выключайте "
+				    "её, пока установка не закончится.") },
+	[S_UPD_DONE_FMT]    = { "The update %s is installed. It starts at the next start of the device."
+				RU("Обновление %s установлено. Оно заработает после перезагрузки.") },
+	[S_UPD_FAILED_FMT]  = { "The update could not be installed: %s" RU("Не удалось установить обновление: %s") },
+	[S_UPD_STEP_CHECK]  = { "checking the file" RU("проверка файла") },
+	[S_UPD_STEP_VERIFY] = { "checking its contents" RU("проверка целостности") },
+	[S_UPD_STEP_FORMAT] = { "preparing the place" RU("подготовка раздела") },
+	[S_UPD_STEP_UNPACK] = { "unpacking the system" RU("распаковка системы") },
+	[S_UPD_STEP_KEEP]   = { "carrying the settings over" RU("перенос настроек") },
+	[S_UPD_STEP_BOOT]   = { "the last steps" RU("последние шаги") },
 	[S_UNIT_B]          = { "B" RU("Б") },
 	[S_UNIT_KB]         = { "KB" RU("КБ") },
 	[S_UNIT_MB]         = { "MB" RU("МБ") },

@@ -47,6 +47,20 @@ enum str_id {
 	S_OPT_GAME_DELETED_FMT,	/* "%s": the game */
 	S_OPT_DATA_DELETED, S_OPT_DELETE_FAILED,
 	S_UNIT_B, S_UNIT_KB, S_UNIT_MB, S_UNIT_GB, S_UNIT_TB,
+	/* system updates (screens/update.c) */
+	S_UPDATE, S_UPD_INSTALLED, S_UPD_PREVIOUS, S_UPD_LAST_FAILED, S_UPD_FILES, S_UPD_NONE,
+	S_UPD_INSTALL_FMT,	/* "%s": the version */
+	S_UPD_INSTALL, S_UPD_ON_CARD, S_UPD_IN_MEMORY,
+	S_UPD_ASK_FMT,		/* "%s": the version */
+	S_UPD_ROLLBACK,
+	S_UPD_ROLLBACK_ASK_FMT,	/* "%s": the other slot's version */
+	S_UPD_RESTART,
+	S_UPD_RUNNING_FMT,	/* "%d %d %s": step, steps, what it does */
+	S_UPD_RUNNING_NOTE,
+	S_UPD_DONE_FMT,		/* "%s": the version */
+	S_UPD_FAILED_FMT,	/* "%s": what went wrong */
+	S_UPD_STEP_CHECK, S_UPD_STEP_VERIFY, S_UPD_STEP_FORMAT, S_UPD_STEP_UNPACK, S_UPD_STEP_KEEP,
+	S_UPD_STEP_BOOT,
 	S_VOLUME, S_OUTPUT, S_OUT_AUTO, S_OUT_SPEAKER, S_OUT_HEADPHONES,
 	S_OUT_AUTO_NOW_FMT,	/* "%s": S_NOW_* */
 	S_NOW_SPEAKER, S_NOW_HEADPHONES,

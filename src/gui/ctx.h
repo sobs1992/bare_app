@@ -38,6 +38,7 @@ enum screen_id {
 	SCREEN_MEDIA,		/* the media viewer: the file of media_select() */
 	SCREEN_BATTERY,		/* the battery: its history, the current, what drew it */
 	SCREEN_BLUETOOTH,	/* Bluetooth: devices paired and nearby, pairing */
+	SCREEN_UPDATE,		/* the system's version, updates into the other A/B slot */
 	SCREEN_COUNT
 };
 
@@ -56,10 +57,19 @@ enum ctx_section {
 	CTX_TASKS	= 1u << 11,
 	CTX_BATTERY	= 1u << 12,
 	CTX_BT		= 1u << 13,
+	CTX_UPDATE	= 1u << 14,
 	CTX_ALL		= 0xffffffffu,
 };
 
 #define NAV_DEPTH 8
+
+/* A system update file found (ctl_update) */
+#define UPDATE_FILES_MAX 8
+struct update_file {
+	char path[256];
+	char version[48];	/* its update.ini's VERSION: "<built> <SDK commit>" */
+};
+enum update_state { UPDATE_IDLE, UPDATE_RUNNING, UPDATE_DONE, UPDATE_FAILED };
 #define WIFI_SSID_MAX 32
 #define WIFI_MAX_NETS 16
 #define RECENT_MAX 16		/* games the home screen remembers the order of */
@@ -226,6 +236,21 @@ struct gui_ctx {
 		bool available;		/* the platform can share the games partition */
 		enum usb_disk_state state;
 	} usb_disk;
+	struct {
+		bool available;		/* the platform has A/B slots and updates */
+		char running;		/* the slot running: 'a', 'b', 0 not known */
+		char version[48];	/* its system's version, "" not known */
+		char other[48];		/* the other slot's system, "" none there */
+		bool last_failed;	/* this start went back from a slot that did not come up */
+		int n_files;		/* update files found, newest first */
+		struct update_file files[UPDATE_FILES_MAX];
+		unsigned seq;		/* scans done (ACT_UPDATE_SCAN) */
+		enum update_state state;	/* of the install */
+		int step, steps;	/* its step now */
+		char step_name[16];	/* system-update's: check, verify, format, unpack, keep, boot */
+		int percent;		/* of the unpacking, -1 none */
+		char result[160];	/* the version installed, or what went wrong */
+	} update;
 	struct {
 		bool available;		/* in this build */
 		bool shown;		/* the monitor is over the screen (F5 held) */

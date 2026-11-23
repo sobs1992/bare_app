@@ -36,6 +36,7 @@ static const struct control_ops *const modules[] = {
 #ifdef CONFIG_GAMES
 	&ctl_report,
 #endif
+	&ctl_update,
 };
 
 static struct mainloop *loop;

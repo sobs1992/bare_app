@@ -78,6 +78,7 @@ set(CORE_SOURCES
 	src/gui/control/ctl_audio.c
 	src/gui/control/ctl_wifi.c
 	src/gui/control/ctl_usb_disk.c
+	src/gui/control/ctl_update.c
 	src/gui/view/core/i18n.c
 	src/gui/view/core/view.c
 	src/gui/view/core/view_input.c
@@ -210,7 +211,8 @@ if(CONFIG_VIEW_LVGL)
 					 src/gui/view/lvgl/fonts/ui_font_clock.c)
 	endif()
 	if(CONFIG_SCREEN_SETTINGS)
-		list(APPEND LVGL_SOURCES src/gui/view/lvgl/screens/settings.c)
+		list(APPEND LVGL_SOURCES src/gui/view/lvgl/screens/settings.c
+					 src/gui/view/lvgl/screens/update.c)
 		if(CONFIG_INPUT_IMU)
 			list(APPEND LVGL_SOURCES src/gui/view/lvgl/screens/motion.c)
 		endif()

@@ -23,8 +23,10 @@
  *   System    language (CTX_SETTINGS), date and time (set if the platform
  *             can: CTX_SYSTEM), hibernation (CTX_SETTINGS, if the platform
  *             has it), the GPU's top clock (CTX_SYSTEM, if there is a
- *             choice), device, platform (CTX_SYSTEM); "Save a report" if the
- *             platform writes them (ACT_REPORT without a game)
+ *             choice), device, platform (CTX_SYSTEM); "System update" if
+ *             the platform has A/B slots (CTX_UPDATE: opens its screen);
+ *             "Save a report" if the platform writes them (ACT_REPORT
+ *             without a game)
  *   Tests     the input test (opens its screen), the stress test (a game:
  *             starts it; a game minimised is closed first if the player
  *             says so)
@@ -50,7 +52,7 @@
 enum row_id {
 	R_BRIGHTNESS, R_AUTO_SLEEP, R_VOLUME, R_OUTPUT, R_WIFI, R_IP, R_STREAM, R_BT, R_BT_ADAPTER,
 	R_GAME_HINT, R_MOTION, R_LANG, R_CLOCK,
-	R_HIBERNATE, R_LOCK, R_GPU, R_DEVICE, R_PLATFORM, R_REPORT, R_BATTERY, R_CHARGE, R_INPUT_TEST, R_BENCH,
+	R_HIBERNATE, R_LOCK, R_GPU, R_DEVICE, R_PLATFORM, R_UPDATE, R_REPORT, R_BATTERY, R_CHARGE, R_INPUT_TEST, R_BENCH,
 	R_COUNT
 };
 
@@ -374,6 +376,10 @@ static void row_change(struct row *r, int dir)
 		kept_row = R_INPUT_TEST;
 		gui_action_post(ACT_OPEN_SCREEN, SCREEN_INPUT_TEST);
 		break;
+	case R_UPDATE:
+		kept_row = R_UPDATE;
+		gui_action_post(ACT_OPEN_SCREEN, SCREEN_UPDATE);
+		break;
 	case R_REPORT:
 		gui_action_post_str(ACT_REPORT, "");
 		ui_toast(tr(S_REPORT_SAVING));
@@ -647,6 +653,10 @@ static void build_system(struct settings *s)
 		row_new(s, R_GPU, ROW_CHOICE, S_GPU_TOP);
 	row_new(s, R_DEVICE, ROW_INFO, S_DEVICE);
 	row_new(s, R_PLATFORM, ROW_INFO, S_PLATFORM);
+	if (c && c->update.available) {
+		row_new(s, R_UPDATE, ROW_LINK, S_UPDATE);
+		ui_set_text(s->rows[R_UPDATE].value, LV_SYMBOL_RIGHT);
+	}
 #ifdef CONFIG_GAMES
 	if (view_platform() && game_setting("BARE_APP_REPORT", view_platform()->report))
 		row_new(s, R_REPORT, ROW_LINK, S_REPORT_SAVE);

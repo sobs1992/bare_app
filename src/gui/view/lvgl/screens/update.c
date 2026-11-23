@@ -1,0 +1,288 @@
+/*
+ * System update (SCREEN_UPDATE, Settings > System; CTX_UPDATE, ctl_update):
+ * the version of the system that runs and of the spare one, in the other
+ * A/B slot (the one before an update, or the one an update just
+ * installed), the update files found (ACT_UPDATE_SCAN when the screen
+ * opens), newest first, each "Install <version>" (but the one that
+ * runs), and "Switch to the spare system" when the other slot holds one. A on one asks first; then
+ * ACT_UPDATE_INSTALL, ACT_UPDATE_ROLLBACK (the device restarts). While an
+ * update installs the screen shows its step and how far the unpacking is;
+ * the device can be used meanwhile (the running system is not touched).
+ * Installed: "Restart now" (ACT_REBOOT). A start that went back from an
+ * updated slot that did not come up is said at the top.
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../widget.h"
+#include "gui/action.h"
+
+struct update {
+	lv_obj_t *scr, *list, *footer;
+	lv_obj_t *version, *other, *failed;	/* the info rows' values, the note */
+	lv_obj_t *dyn;				/* what depends on the files and the install */
+	lv_obj_t *progress;			/* RUNNING: its label */
+	lv_group_t *group;
+	unsigned seq_shown;			/* scans shown, +1: none yet */
+	enum update_state state_shown;
+	int asked;				/* the file the dialog is about, -1 the rollback */
+	struct update_file files[UPDATE_FILES_MAX];	/* those shown */
+	int n_files;
+};
+
+static lv_obj_t *note(lv_obj_t *parent, const char *text, lv_color_t color)
+{
+	lv_obj_t *label = lv_label_create(parent);
+
+	lv_obj_set_width(label, LV_PCT(100));
+	lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
+	lv_obj_set_style_text_color(label, color, 0);
+	lv_obj_set_style_pad_ver(label, ui_cell() / 2, 0);
+	lv_label_set_text(label, text);
+	return label;
+}
+
+static void on_focused(lv_event_t *e)
+{
+	lv_obj_scroll_to_view(lv_event_get_target_obj(e), LV_ANIM_ON);
+}
+
+/* A row: its name and its value at the right (returned); in the group if
+ * cb (A on it) */
+static lv_obj_t *row(struct update *u, lv_obj_t *parent, const char *name, lv_event_cb_t cb, void *ud)
+{
+	lv_obj_t *r = console_row(parent), *label, *value;
+
+	label = lv_label_create(r);
+	lv_obj_set_flex_grow(label, 1);
+	lv_obj_set_style_text_font(label, UI_FONT_MID, 0);
+	lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
+	lv_label_set_text(label, name);
+	value = lv_label_create(r);
+	lv_obj_set_style_text_font(value, UI_FONT_MID, 0);
+	lv_obj_set_style_text_color(value, UI_COLOR_DIM, 0);
+	lv_label_set_text(value, "");
+	if (cb) {
+		lv_group_add_obj(u->group, r);
+		lv_obj_add_event_cb(r, on_focused, LV_EVENT_FOCUSED, u);
+		lv_obj_add_event_cb(r, cb, LV_EVENT_CLICKED, ud);
+	}
+	return value;
+}
+
+/* ---- what A does ------------------------------------------------------------ */
+
+static void on_yes(void *ud)
+{
+	struct update *u = ud;
+
+	if (u->asked >= 0)
+		gui_action_post(ACT_UPDATE_INSTALL, u->asked);
+	else
+		gui_action_post(ACT_UPDATE_ROLLBACK, 0);
+}
+
+static void on_install(lv_event_t *e)
+{
+	struct update *u = lv_event_get_user_data(e);
+	lv_obj_t *r = lv_event_get_target_obj(e);
+	char text[512];
+	int i = (int)(intptr_t)lv_obj_get_user_data(r);
+
+	if (i < 0 || i >= u->n_files)
+		return;
+	u->asked = i;
+	snprintf(text, sizeof(text), tr(S_UPD_ASK_FMT), u->files[i].version);
+	ui_confirm(u->scr, text, tr(S_UPD_INSTALL), on_yes, u);
+}
+
+static void on_rollback(lv_event_t *e)
+{
+	struct update *u = lv_event_get_user_data(e);
+	char text[512];
+
+	u->asked = -1;
+	snprintf(text, sizeof(text), tr(S_UPD_ROLLBACK_ASK_FMT), lv_label_get_text(u->other));
+	ui_confirm(u->scr, text, tr(S_UPD_RESTART), on_yes, u);
+}
+
+static void on_restart(lv_event_t *e)
+{
+	(void)e;
+	gui_action_post(ACT_REBOOT, 0);
+}
+
+/* ---- the parts that change -------------------------------------------------- */
+
+static const char *step_text(const char *name)
+{
+	static const struct { const char *name; enum str_id id; } steps[] = {
+		{ "check", S_UPD_STEP_CHECK }, { "verify", S_UPD_STEP_VERIFY },
+		{ "format", S_UPD_STEP_FORMAT }, { "unpack", S_UPD_STEP_UNPACK },
+		{ "keep", S_UPD_STEP_KEEP }, { "boot", S_UPD_STEP_BOOT },
+	};
+
+	for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); i++)
+		if (!strcmp(steps[i].name, name))
+			return tr(steps[i].id);
+	return "...";
+}
+
+static void show_progress(struct update *u, const struct gui_ctx *c)
+{
+	char text[256];
+	int n;
+
+	if (!u->progress)
+		return;
+	n = snprintf(text, sizeof(text), tr(S_UPD_RUNNING_FMT), c->update.step, c->update.steps,
+		     step_text(c->update.step_name));
+	if (c->update.percent >= 0 && n > 0 && (size_t)n < sizeof(text))
+		snprintf(text + n, sizeof(text) - (size_t)n, " %d%%", c->update.percent);
+	ui_set_text(u->progress, text);
+}
+
+/* The row in focus where it is seen: its group gave it the focus when it
+ * was added, before the layout knew where it is */
+static void show_focused(struct update *u)
+{
+	lv_obj_t *f = lv_group_get_focused(u->group);
+
+	if (!f)
+		return;
+	lv_obj_update_layout(u->scr);
+	lv_obj_scroll_to_view_recursive(f, LV_ANIM_OFF);
+}
+
+/* The files, the rollback, the install's state: made again */
+static void build(struct update *u, const struct gui_ctx *c)
+{
+	char text[256];
+	lv_obj_t *first = NULL;
+
+	lv_group_remove_all_objs(u->group);
+	lv_obj_clean(u->dyn);
+	u->progress = NULL;
+	u->n_files = c->update.n_files;
+	memcpy(u->files, c->update.files, sizeof(u->files));
+
+	switch (c->update.state) {
+	case UPDATE_RUNNING:
+		u->progress = note(u->dyn, "", lv_color_white());
+		note(u->dyn, tr(S_UPD_RUNNING_NOTE), UI_COLOR_DIM);
+		show_progress(u, c);
+		footer_set(u->footer, "B", tr(S_BACK), NULL);
+		return;
+	case UPDATE_DONE:
+		snprintf(text, sizeof(text), tr(S_UPD_DONE_FMT), c->update.result);
+		note(u->dyn, text, lv_color_white());
+		row(u, u->dyn, tr(S_UPD_RESTART), on_restart, u);	/* the group's only one: focused */
+		footer_set(u->footer, "B", tr(S_BACK), "A", tr(S_OK), NULL);
+		show_focused(u);
+		return;
+	case UPDATE_FAILED:
+		snprintf(text, sizeof(text), tr(S_UPD_FAILED_FMT), c->update.result);
+		note(u->dyn, text, UI_COLOR_WARN);
+		break;
+	default:
+		break;
+	}
+	note(u->dyn, tr(S_UPD_FILES), UI_COLOR_DIM);
+	for (int i = 0; i < u->n_files; i++) {
+		lv_obj_t *value;
+
+		/* the version that runs: nothing to install */
+		if (!strcmp(u->files[i].version, c->update.version))
+			continue;
+
+		snprintf(text, sizeof(text), tr(S_UPD_INSTALL_FMT), u->files[i].version);
+		value = row(u, u->dyn, text, on_install, u);
+		lv_obj_set_user_data(lv_obj_get_parent(value), (void *)(intptr_t)i);
+		/* where it is: the card or the device */
+		ui_set_text(value, strncmp(u->files[i].path, "/games/", 7) ? tr(S_UPD_IN_MEMORY) : tr(S_UPD_ON_CARD));
+		if (!first)
+			first = lv_obj_get_parent(value);
+	}
+	if (!first)
+		note(u->dyn, c->update.seq ? tr(S_UPD_NONE) : tr(S_OPT_COUNTING), UI_COLOR_DIM);
+	if (c->update.other[0] && c->update.state != UPDATE_RUNNING) {
+		lv_obj_t *value = row(u, u->dyn, tr(S_UPD_ROLLBACK), on_rollback, u);
+
+		if (!first)
+			first = lv_obj_get_parent(value);
+	}
+	if (first)
+		lv_group_focus_obj(first);
+	if (first)
+		footer_set(u->footer, "B", tr(S_BACK), "A", tr(S_OK), NULL);
+	else
+		footer_set(u->footer, "B", tr(S_BACK), NULL);
+	show_focused(u);
+}
+
+/* ---- the screen ------------------------------------------------------------- */
+
+static void *update_init(lv_obj_t *parent, lv_obj_t **root)
+{
+	struct update *u = calloc(1, sizeof(*u));
+
+	(void)parent;
+	if (!u)
+		return NULL;
+	u->group = lv_group_get_default();
+	u->seq_shown = (unsigned)-1;
+	u->state_shown = (enum update_state)-1;
+	u->scr = console_screen(LV_SYMBOL_DOWNLOAD, tr(S_UPDATE));
+	u->footer = footer_create(u->scr);
+	u->list = screen_body(u->scr);
+	lv_obj_set_style_pad_row(u->list, 0, 0);
+	lv_obj_set_scroll_dir(u->list, LV_DIR_VER);
+	*root = u->scr;
+	u->failed = note(u->list, tr(S_UPD_LAST_FAILED), UI_COLOR_WARN);
+	lv_obj_set_hidden(u->failed, true);
+	u->version = row(u, u->list, tr(S_UPD_INSTALLED), NULL, NULL);
+	u->other = row(u, u->list, tr(S_UPD_PREVIOUS), NULL, NULL);
+	u->dyn = lv_obj_create(u->list);
+	lv_obj_remove_style_all(u->dyn);
+	lv_obj_set_size(u->dyn, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(u->dyn, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_scrollable(u->dyn, false);
+	footer_set(u->footer, "B", tr(S_BACK), NULL);
+	gui_action_post(ACT_UPDATE_SCAN, 0);
+	return u;
+}
+
+static void update_update(void *self, const struct gui_ctx *ctx, uint32_t changed)
+{
+	struct update *u = self;
+
+	(void)changed;
+	lv_obj_set_hidden(u->failed, !ctx->update.last_failed);
+	ui_set_text(u->version, ctx->update.version[0] ? ctx->update.version : "?");
+	ui_set_text(u->other, ctx->update.other[0] ? ctx->update.other : tr(S_OPT_NONE));
+	if (ctx->update.seq != u->seq_shown || ctx->update.state != u->state_shown) {
+		u->seq_shown = ctx->update.seq;
+		u->state_shown = ctx->update.state;
+		build(u, ctx);
+	} else if (ctx->update.state == UPDATE_RUNNING) {
+		show_progress(u, ctx);
+	}
+}
+
+static void update_deinit(void *self)
+{
+	struct update *u = self;
+
+	lv_group_remove_all_objs(u->group);
+	free(u);
+}
+
+const struct widget_ops update_screen = {
+	.name = "update",
+	.deps = CTX_UPDATE,
+	.init = update_init,
+	.update = update_update,
+	.deinit = update_deinit,
+};
