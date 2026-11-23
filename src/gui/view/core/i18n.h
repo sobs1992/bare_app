@@ -73,6 +73,9 @@ enum str_id {
 	S_INST_DONE_FMT,	/* "%s": the game */
 	S_INST_SKIPPED_FMT,	/* "%s": what was left out */
 	S_INST_FAILED_FMT,	/* "%s": what went wrong */
+	S_INST_NEEDS_SHORT,
+	S_INST_NEEDS_FMT,	/* "%s": the files' names; appended to a question */
+	S_INST_PREPARE_FAILED,
 	S_INST_ERR_GONE, S_INST_ERR_UNKNOWN,
 	S_INST_ERR_EXISTS_FMT,	/* "%s": the card's folder */
 	S_INST_ERR_ROOM_FMT,	/* "%s": MiB */

@@ -228,8 +228,19 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_INST_RUNNING_NOTE] = { "Do not turn the device off until it is done." RU("Не выключайте приставку, пока установка не закончится.") },
 	[S_INST_DONE_FMT]   = { "The game \"%s\" is installed and is on the home screen now."
 				RU("Игра «%s» установлена и появилась на главном экране.") },
-	[S_INST_SKIPPED_FMT] = { "Left out (the recipe takes them from a computer): %s"
-				 RU("Не сделано (рецепт берёт это с компьютера): %s") },
+	[S_INST_SKIPPED_FMT] = { "Files missing: %s. The game may not start without them: the user guide's "
+				 "\"Installing games\" says where to get them."
+				 RU("Не хватает файлов: %s. Без них игра может не запуститься: где их взять, "
+				    "сказано в руководстве, глава «Установка игр».") },
+	[S_INST_NEEDS_SHORT] = { "files needed" RU("нужны файлы") },
+	[S_INST_NEEDS_FMT]  = { "\n\nFiles missing: %s. Without them the game may not start: put them into the "
+				"redist folder of the games card and press Y to look again."
+				RU("\n\nНе хватает файлов: %s. Без них игра может не запуститься. Положите их в "
+				   "папку redist на карте игр и нажмите Y, чтобы проверить снова.") },
+	[S_INST_PREPARE_FAILED] = { "Its preparation for the device did not finish: the game may not work as it "
+				    "should."
+				    RU("Подготовка игры для приставки прошла не до конца: игра может работать не "
+				       "так, как задумано.") },
 	[S_INST_FAILED_FMT] = { "The game could not be installed: %s" RU("Не удалось установить игру: %s") },
 	[S_INST_ERR_GONE]   = { "its folder or its program is not in the install folder any more."
 				RU("её папки или программы больше нет в папке install.") },

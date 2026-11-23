@@ -136,6 +136,15 @@ static void scan(void)
 			snprintf(x->title, sizeof(x->title), "%s", f[4]);
 			x->state = !strcmp(f[6], "new") ? INSTALL_NEW : !strcmp(f[6], "installed") ? INSTALL_THERE :
 				   !strcmp(f[6], "unknown") ? INSTALL_UNKNOWN : INSTALL_INSTALLER;
+		} else if (k == 3 && !strcmp(f[0], "need") && n && !strcmp(f[1], e[n - 1].path)) {
+			struct install_entry *x = &e[n - 1];
+			char *save = NULL;
+
+			for (char *t = strtok_r(f[2], "|", &save); t; t = strtok_r(NULL, "|", &save)) {
+				size_t have = strlen(x->needs);
+
+				snprintf(x->needs + have, sizeof(x->needs) - have, "%s%s", have ? ", " : "", t);
+			}
 		} else if (k == 3 && !strcmp(f[0], "exe") && n && !strcmp(f[1], e[n - 1].path)) {
 			struct install_entry *x = &e[n - 1];
 
@@ -204,16 +213,23 @@ static void line(const char *l)
 		snprintf(c->install.step_name, sizeof(c->install.step_name), "%s", name);
 		ctx_unlock(CTX_INSTALL);
 		LOGI(TAG, "step %d/%d %s", step, steps, name);
-	} else if (!strncmp(l, "skip ", 5)) {
+	} else if (!strncmp(l, "skip file ", 10)) {
 		struct gui_ctx *c = ctx_lock();
 		size_t have = strlen(c->install.skipped);
 
 		c->install.n_skipped++;
-		if (have + 3 < sizeof(c->install.skipped))
-			snprintf(c->install.skipped + have, sizeof(c->install.skipped) - have, "%s%.*s",
-				 have ? "; " : "", (int)(sizeof(c->install.skipped) - have), l + 5);
+		snprintf(c->install.skipped + have, sizeof(c->install.skipped) - have, "%s%s",
+			 have ? ", " : "", l + 10);
 		ctx_unlock(CTX_INSTALL);
-		LOGI(TAG, "left out: %s", l + 5);
+		LOGI(TAG, "left out: %s", l + 10);
+	} else if (!strncmp(l, "skip prepare ", 13)) {
+		struct gui_ctx *c = ctx_lock();
+
+		c->install.prepare_failed = true;
+		ctx_unlock(CTX_INSTALL);
+		LOGW(TAG, "its preparation failed: %s", l + 13);
+	} else if (!strncmp(l, "skip ", 5)) {
+		LOGI(TAG, "left out: %s", l + 5);	/* its cover: the program's icon instead */
 	} else if (!strncmp(l, "done ", 5)) {
 		const char *title = strchr(l + 5, ' ');
 
@@ -285,6 +301,7 @@ static void install(int arg)
 	c->install.step = c->install.steps = 0;
 	c->install.step_name[0] = c->install.skipped[0] = c->install.result[0] = '\0';
 	c->install.n_skipped = 0;
+	c->install.prepare_failed = false;
 	snprintf(c->install.result, sizeof(c->install.result), "%s", e.title);
 	ctx_unlock(CTX_INSTALL);
 	argv[n++] = (char *)in.cmd;

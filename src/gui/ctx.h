@@ -89,6 +89,8 @@ struct install_entry {
 	enum install_entry_state state;
 	int n_exes;			/* UNKNOWN: its programs, the likeliest first */
 	char exes[INSTALL_EXES_MAX][96];
+	char needs[160];		/* files its recipe takes from a PC that are not
+					 * in the card's redist folder: "A, B", "" none */
 };
 enum install_state { INSTALL_IDLE, INSTALL_RUNNING, INSTALL_DONE, INSTALL_FAILED };
 /* why an install failed (game-install's "fail CODE ARG"; result: ARG) */
@@ -291,8 +293,9 @@ struct gui_ctx {
 		char step_name[16];	/* find, files, extras, cover, prepare, data, finish */
 		char result[160];	/* the game's name, or what went wrong */
 		enum install_fail fail;	/* FAILED: why */
-		int n_skipped;		/* what its recipe names and was not there */
-		char skipped[256];
+		int n_skipped;		/* files its recipe names that were not there */
+		char skipped[256];	/* their names: "A, B" */
+		bool prepare_failed;	/* its recipe's "run" step failed */
 	} install;
 	struct {
 		bool available;		/* in this build */

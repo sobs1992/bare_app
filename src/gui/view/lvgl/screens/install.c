@@ -97,7 +97,7 @@ static void on_yes(void *ud)
 static void ask(struct install *u, int arg)
 {
 	const struct install_entry *e = &u->entries[INSTALL_ARG_ENTRY(arg)];
-	char text[512];
+	char text[1024];
 
 	u->asked = arg;
 	if (INSTALL_ARG_REPLACE(arg))
@@ -106,6 +106,11 @@ static void ask(struct install *u, int arg)
 		snprintf(text, sizeof(text), tr(S_INST_UNKNOWN_ASK_FMT), e->title, e->exes[INSTALL_ARG_EXE(arg)]);
 	else
 		snprintf(text, sizeof(text), tr(S_INST_ASK_FMT), e->title);
+	if (e->needs[0]) {
+		size_t have = strlen(text);
+
+		snprintf(text + have, sizeof(text) - have, tr(S_INST_NEEDS_FMT), e->needs);
+	}
 	ui_confirm(u->scr, text, tr(S_UPD_INSTALL), on_yes, u);
 }
 
@@ -227,6 +232,8 @@ static void build(struct install *u, const struct gui_ctx *c)
 			snprintf(text, sizeof(text), tr(S_INST_SKIPPED_FMT), c->install.skipped);
 			note(u->dyn, text, UI_COLOR_WARN);
 		}
+		if (c->install.prepare_failed)
+			note(u->dyn, tr(S_INST_PREPARE_FAILED), UI_COLOR_WARN);
 	} else if (c->install.state == INSTALL_FAILED) {
 		char why[256];
 
@@ -274,8 +281,16 @@ static void build(struct install *u, const struct gui_ctx *c)
 		return;
 	}
 	note(u->dyn, tr(S_INST_FOUND), UI_COLOR_DIM);
-	for (int i = 0; i < u->n; i++)
-		ui_set_text(row(u, u->entries[i].title, on_entry, i), state_text(u->entries[i].state));
+	for (int i = 0; i < u->n; i++) {
+		lv_obj_t *value = row(u, u->entries[i].title, on_entry, i);
+
+		if (u->entries[i].needs[0]) {	/* files to add first: said in the question */
+			ui_set_text(value, tr(S_INST_NEEDS_SHORT));
+			lv_obj_set_style_text_color(value, UI_COLOR_WARN, 0);
+		} else {
+			ui_set_text(value, state_text(u->entries[i].state));
+		}
+	}
 	footer_set(u->footer, "Y", tr(S_INST_RESCAN), "B", tr(S_BACK), "A", tr(S_OK), NULL);
 	show_focused(u);
 }
