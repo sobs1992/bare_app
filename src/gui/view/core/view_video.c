@@ -258,7 +258,7 @@ static void on_game(int fd, short revents, void *ud)
 	vcore.video_src = VIDEO_NONE;
 	/* a minimised game has no screen that would listen */
 	if (vcore.video_end && !minimized)
-		vcore.video_end(status, vcore.video_end_ud);
+		vcore.video_end(status, false, vcore.video_end_ud);
 }
 #endif
 
@@ -307,7 +307,7 @@ void view_game_quit(void)
 	LOGI(TAG, "quit combo: ending the game");
 	view_video_set(VIDEO_NONE);
 	if (cb)
-		cb(0, ud);	/* exit status 0 */
+		cb(0, true, ud);	/* the player's: no failure to tell */
 }
 
 /* F5 outside a game: back to the minimised one */

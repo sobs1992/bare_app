@@ -116,6 +116,15 @@ endif()
 expect("${dir}/2.log" "how:      signal 11")
 expect("${dir}/1.log" "how:      exit status 0\n")
 
+# 6b: the game says a crash and runs on, the player holds the quit combo:
+# nothing failed (the player ended it), whatever its log says
+launch("wait:500 a wait:700 start wait:500 f6:2300 wait:700 f6:2300")
+if(out MATCHES "the launch failed")
+	message("${out}")
+	message(FATAL_ERROR "the player's quit of a game whose log says a crash counted as a failure")
+endif()
+expect("${dir}/1.log" "wine: Unhandled page fault" "how:      stopped by bare_app")
+
 # 7: B, exit 0 and nothing of a crash: home, no failure
 launch("wait:500 a wait:700 b wait:700 f6:2300")
 if(out MATCHES "the launch failed")

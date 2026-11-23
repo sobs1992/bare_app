@@ -4537,7 +4537,8 @@ static void test_game_errors(void)
 		"text = OOM\ntext.ru = ООМ\n\n"
 		"[dll]\nmatch = import_dll Library * (which is needed by\nrequire = loader_init\n"
 		"crash = yes\ntext = needs %1\ntext.ru = нужна %1\n\n"
-		"[hint]\nmatch = Read-only file system\ntext = ro\n";
+		"[hint]\nmatch = Read-only file system\ntext = ro\n\n"
+		"[ex]\nmatch = boom\nexclude = helper\ncrash = yes\ntext = ex\n";
 	static const char dll[] = "[ 1.0] 0024:err:module:import_dll Library d3dx9_43.dll (which is "
 				  "needed by L\"C:\\\\WWP.exe\") not found\n";
 	static const char init[] = "[ 1.0] 0024:err:module:loader_init Importing dlls for L\"C:\\\\WWP.exe\" "
@@ -4574,6 +4575,10 @@ static void test_game_errors(void)
 		{ "no rules file, exit 0", "DLL+INIT", oom, E0, true, false, "ru", false, "", "" },
 		{ "no log, signal 11", "", "", S11, false, true, "ru", true, "", "" },
 		{ "no log, exit 0", "", "", E0, false, true, "ru", false, "", "" },
+		{ "an excluded piece in the only match line", "x: boom in a helper\n", "(nothing)\n", E0, false,
+		  false, "ru", false, "", "" },
+		{ "an excluded line, then one that is not", "x: boom in a helper\ny: boom in the game\n",
+		  "(nothing)\n", E0, false, false, "ru", true, "ex", "ex" },
 		{ "the game prints the foot's words", "--- the end ---\nhow: x\n--- what the kernel said "
 		  "meanwhile ---\n" "[ 1.0] Out of memory: Killed process 1\n", "(nothing)\n", E0, false, false,
 		  "ru", false, "", "" },
@@ -4634,6 +4639,18 @@ static void test_game_errors(void)
 			{ "a GPU fault explains a crash", "",
 			  "[ 5.0] panfrost ffe40000.gpu: js fault, js=1, status=DATA_INVALID_FAULT\n", S11,
 			  "gpu-fault" },
+			{ "Wine's own rundll32 does not start, the game quits",
+			  "[ 20.0] wine: failed to start L\"C:\\\\windows\\\\sysarm32\\\\rundll32.exe\": c0000135\n"
+			  "[ 30.0] bare_app_wine: the game has ended (exit code 0), waiting for Wine\n",
+			  "(nothing)\n", E0, "" },
+			{ "the game's own program does not start",
+			  "[ 0.6] wine: failed to start L\"D:\\\\zz\\\\bad.exe\": c0000135\n", "(nothing)\n", E0,
+			  "wine-start" },
+			{ "a DLL a Wine program needs, the game quits",
+			  "[ 1.0] 0040:err:module:import_dll Library foo.dll (which is needed by "
+			  "L\"C:\\\\windows\\\\system32\\\\winedevice.exe\") not found\n"
+			  "[ 1.0] 0040:err:module:loader_init Importing dlls for L\"C:\\\\windows\\\\system32\\\\"
+			  "winedevice.exe\" failed, status c0000135\n", "(nothing)\n", E0, "" },
 			{ "a GPU fault alone is no failure", "",
 			  "[ 5.0] panfrost ffe40000.gpu: js fault, js=1, status=DATA_INVALID_FAULT\n", E0, "" },
 			{ "Fallout as it quits",

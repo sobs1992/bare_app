@@ -1,5 +1,6 @@
 #include "game_errors.h"
 
+#define _GNU_SOURCE
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,9 +26,10 @@ struct rule {
 	char name[32];
 	bool kernel;		/* where = kernel */
 	bool crash;
-	int n_match, n_require;
+	int n_match, n_require, n_exclude;
 	char match[PIECES_MAX][PIECE_MAX];
 	char require[PIECES_MAX][PIECE_MAX];
+	char exclude[PIECES_MAX][PIECE_MAX];	/* a match line with one of these is none */
 	char text[GAME_ERROR_TEXT];		/* English */
 	char text_lang[GAME_ERROR_TEXT];	/* the language asked for */
 };
@@ -68,6 +70,8 @@ static bool rule_value(const char *section, const char *key, const char *value, 
 		snprintf(r->match[r->n_match++], PIECE_MAX, "%s", value);
 	else if (!strcasecmp(key, "require") && r->n_require < PIECES_MAX)
 		snprintf(r->require[r->n_require++], PIECE_MAX, "%s", value);
+	else if (!strcasecmp(key, "exclude") && r->n_exclude < PIECES_MAX)
+		snprintf(r->exclude[r->n_exclude++], PIECE_MAX, "%s", value);
 	else if (!strcasecmp(key, "text"))
 		ini_copy_lines(r->text, sizeof(r->text), value);
 	else if (!strcasecmp(key, rs->lang_key))
@@ -108,47 +112,51 @@ static char *read_log(const char *path, char **game, char **kernel)
 	return buf;
 }
 
-/* The first line of text with the piece in it; a "*" in the piece stands
- * for any text of that line, copied into cap */
-static bool find_piece(const char *text, const char *piece, char *cap, size_t size)
+/*
+ * The first line of text with the piece in it and none of the n pieces of
+ * excl; a "*" in the piece stands for any text of that line, copied into
+ * cap
+ */
+static bool find_piece(const char *text, const char *piece, const char (*excl)[PIECE_MAX], int n,
+		       char *cap, size_t size)
 {
 	const char *star = strchr(piece, '*');
-	char head[PIECE_MAX];
-	const char *tail, *p;
-	size_t hl;
+	size_t hl = star ? (size_t)(star - piece) : strlen(piece);
+	const char *tail = star ? star + 1 : NULL;
+	size_t tl = tail ? strlen(tail) : 0;
 
-	if (!star)
-		return strstr(text, piece) != NULL;
-	hl = (size_t)(star - piece);
-	memcpy(head, piece, hl);
-	head[hl] = '\0';
-	tail = star + 1;
-	for (p = text; (p = hl ? strstr(p, head) : p); p++) {
-		const char *from = p + hl, *eol = strchr(from, '\n'), *t;
+	for (const char *line = text, *next; *line; line = next) {
+		const char *eol = strchr(line, '\n'), *h, *from, *t;
+		size_t len = eol ? (size_t)(eol - line) : strlen(line);
+		bool out = false;
 
-		if (!eol)
-			eol = from + strlen(from);
-		/* the tail in the same line: the first one after the head */
-		t = *tail ? strstr(from, tail) : eol;
-		if (t && t <= eol) {
-			size_t len = (size_t)(t - from);
+		next = eol ? eol + 1 : line + len;
+		h = hl ? memmem(line, len, piece, hl) : line;
+		if (!h)
+			continue;
+		from = h + hl;
+		t = tl ? memmem(from, (size_t)(line + len - from), tail, tl) : line + len;
+		if (!t)
+			continue;
+		for (int i = 0; i < n && !out; i++)
+			out = memmem(line, len, excl[i], strlen(excl[i])) != NULL;
+		if (out)
+			continue;
+		if (star && cap) {
+			size_t c = (size_t)(t - from);
 
-			while (len && isspace((unsigned char)from[len - 1]))
-				len--;
-			while (len && isspace((unsigned char)*from)) {
+			while (c && isspace((unsigned char)from[c - 1]))
+				c--;
+			while (c && isspace((unsigned char)*from)) {
 				from++;
-				len--;
+				c--;
 			}
-			if (len >= size)
-				len = size - 1;
-			memcpy(cap, from, len);
-			cap[len] = '\0';
-			return true;
+			if (c >= size)
+				c = size - 1;
+			memcpy(cap, from, c);
+			cap[c] = '\0';
 		}
-		if (!hl)
-			p = eol;	/* no head: line by line */
-		if (!*p)
-			break;
+		return true;
 	}
 	return false;
 }
@@ -159,9 +167,9 @@ static bool rule_matches(const struct rule *r, const char *text, char *cap, size
 
 	cap[0] = '\0';
 	for (int i = 0; i < r->n_match && !found; i++)
-		found = find_piece(text, r->match[i], cap, size);
+		found = find_piece(text, r->match[i], r->exclude, r->n_exclude, cap, size);
 	for (int i = 0; found && i < r->n_require; i++)
-		found = find_piece(text, r->require[i], (char[GAME_ERROR_CAPTURE]){ 0 }, GAME_ERROR_CAPTURE);
+		found = find_piece(text, r->require[i], NULL, 0, NULL, 0);
 	return found;
 }
 

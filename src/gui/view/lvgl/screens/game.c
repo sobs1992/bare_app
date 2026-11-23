@@ -536,15 +536,18 @@ static void on_input(const struct gp_event *ev, void *ud)
 	view_video_input(ev);
 }
 
-static void on_end(int status, void *ud)
+static void on_end(int status, bool quit, void *ud)
 {
 	struct game_screen *g = ud;
-
 	struct game_error e;
 	char name[64];
 
 	view_input_release(g);
 	view_video_on_end(NULL, NULL);
+	if (quit) {
+		gui_action_post(ACT_BACK, 0);	/* the player ended it: nothing failed */
+		return;
+	}
 	/* its last launch, the one that has just ended */
 	if (!game_log_path(view_game_logs(), game_log_name(g->game, name, sizeof(name)), 1, g->log,
 			   sizeof(g->log)))

@@ -220,13 +220,13 @@ static void on_input(const struct gp_event *ev, void *ud)
 	view_video_input(ev);
 }
 
-static void on_end(int status, void *ud)
+static void on_end(int status, bool quit, void *ud)
 {
 	struct media *m = ud;
 	char buf[160];
 
 	view_video_on_end(NULL, NULL);	/* the input stays: B goes back */
-	if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+	if (quit || (WIFEXITED(status) && WEXITSTATUS(status) == 0)) {
 		gui_action_post(ACT_BACK, 0);
 		return;
 	}

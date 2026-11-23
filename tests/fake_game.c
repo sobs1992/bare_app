@@ -5,7 +5,8 @@
  * X, and when bare_app goes away. Y makes one frame 150 ms late (a hitch
  * for the frame time graph). L1 prints 2000 lines (400 KB: more than a
  * launch log keeps), R1 crashes (SIGSEGV), Select says what Wine says of
- * a crash and ends with 0 (as a Wine game does). While bare_app wants the game's own picture
+ * a crash and ends with 0 (as a Wine game does), Start says it and runs
+ * on. While bare_app wants the game's own picture
  * (its stream plays) it gives one twice the frame's size.
  */
 #include <poll.h>
@@ -85,6 +86,9 @@ int main(void)
 			else if (m.code == GP_L1 && m.pressed)
 				for (int i = 0; i < 2000; i++)
 					fprintf(stderr, "fake: line %04d %0180d\n", i, 0);
+			else if (m.code == GP_START && m.pressed)
+				fprintf(stderr, "wine: Unhandled page fault on read access to 00000000 at "
+						"address 004A1234 (thread 0024), starting debugger...\n");
 			else if (m.code == GP_SELECT && m.pressed) {
 				fprintf(stderr, "wine: Unhandled page fault on read access to 00000000 at "
 						"address 004A1234 (thread 0024), starting debugger...\n");
