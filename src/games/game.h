@@ -95,8 +95,6 @@ struct game_def {
 	/* Optional, by platform: another hint, another minimise button (F5) */
 	enum str_id (*hint_for)(const struct platform *pf);
 	enum gp_button (*minimize_for)(const struct platform *pf);
-	/* trigger_volume on that device, if it differs from one to another */
-	bool (*trigger_volume_for)(const struct platform *pf);
 	/*
 	 * Optional: what control c (enum gp_button, GAME_STICK_LEFT or
 	 * GAME_STICK_RIGHT) does in the entry's game, in the current

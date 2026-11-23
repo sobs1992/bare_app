@@ -110,8 +110,6 @@ const struct platform platform_ogu = {
 	.game_opts = (const char *const[]){
 		/* VCMI's screen is 854x600, squashed to 854x480; L1 shows it at 1:1 */
 		"homm3.view=fit",
-		/* a row of F1..F6 under the screen, two sticks */
-		"homm3.keys=ogu",
 		/* Half-Life's buttons as the SDK's other shooters (the SDK's
 		 * xash3d-fwgs package has the preset) */
 		"halflife.gamepad=odroid_go_ultra_2",

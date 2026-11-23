@@ -117,6 +117,14 @@ static const char *doom_label(int entry, int c, const struct platform *pf)
 	return c >= 0 && c < GAME_CONTROLS && what[c] ? tr(what[c]) : NULL;
 }
 
+/* The GO Advance's one stick turns and walks */
+static enum str_id doom_hint(const struct platform *pf)
+{
+	const char *sticks = platform_opt(pf, "doom.sticks");
+
+	return sticks && !strcmp(sticks, "one") ? S_DOOM_HINT_ONE : S_DOOM_HINT;
+}
+
 const struct game_def game_doom = {
 	.id = "doom",
 	.title = S_DOOM,
@@ -134,5 +142,6 @@ const struct game_def game_doom = {
 	.missing = doom_missing,
 	.watch = doom_watch,
 	.start = doom_start,
+	.hint_for = doom_hint,
 	.label = doom_label,
 };

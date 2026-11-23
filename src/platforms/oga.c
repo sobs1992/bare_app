@@ -103,9 +103,10 @@ const struct platform platform_oga = {
 		 * draws them */
 		"halflife.renderer=soft",
 		/* one stick: it turns the view, the d-pad walks (the SDK's
-		 * xash3d-fwgs package has the preset; version 2: the buttons
-		 * as the SDK's other shooters) */
-		"halflife.gamepad=odroid_go_advance_2",
+		 * xash3d-fwgs package has the preset; version 3: the buttons
+		 * as the SDK's other shooters, L1 the secondary fire, F4 the
+		 * reload) */
+		"halflife.gamepad=odroid_go_advance_3",
 		/* Doom's one stick turns and walks, the d-pad walks and strafes */
 		"doom.sticks=one",
 		NULL },

@@ -279,7 +279,7 @@ view знают игры только через эту таблицу: switch �
 который подменяет переменная окружения), `struct game_vars` (окружение игры поверх
 окружения bare_app, `game_vars_sdl_audio()` для звука SDL), `game_proc_mkdir()`,
 `game_proc_alsa_name()`. Что игре надо знать о плате, платформа говорит строками
-`"игра.ключ=значение"` в `game_opts` (`homm3.keys=ogu`, `halflife.renderer=soft`), а
+`"игра.ключ=значение"` в `game_opts` (`homm3.view=fit`, `halflife.renderer=soft`), а
 читает их сама игра через `platform_opt()`: в `struct platform` нет полей конкретных
 игр.
 

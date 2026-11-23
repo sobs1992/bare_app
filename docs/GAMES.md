@@ -433,7 +433,7 @@ const struct game_def game_mygame = {
   `APPS_CONFIG` прошивки;
 - если игре нужно знать что-то о плате, это строка `"mygame.ключ=значение"` в
   `game_opts` платформы (`src/platforms/*.c`), игра читает её `platform_opt()`, как
-  Герои читают `homm3.keys`.
+  Герои читают `homm3.view`.
 
 Поля `struct game_def`, которые здесь не понадобились:
 

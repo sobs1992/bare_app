@@ -32,7 +32,7 @@ struct platform {
 	struct hal_dev pcm;			/* hal_pcm_ops, optional: interface sounds */
 	/* ALSA PCM device games play to (bare_app_doom -pcm), NULL: games are silent */
 	const char *game_pcm;
-	/* What the games should know of this board: "game.key=value" (homm3.keys=ogu),
+	/* What the games should know of this board: "game.key=value" (homm3.view=fit),
 	 * read by the games themselves (platform_opt()); NULL-terminated, may be NULL */
 	const char *const *game_opts;
 	struct hal_dev wifi;			/* hal_wifi_ops, optional */
