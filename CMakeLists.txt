@@ -138,7 +138,7 @@ add_if(CONFIG_STREAM            src/stream/stream.c src/stream/rtp.c src/stream/
 list(APPEND CORE_SOURCES src/games/games.c)
 # snapshots and the stream compose the layers
 list(APPEND CORE_SOURCES src/media/shot.c)
-add_if(CONFIG_GAMES             src/games/game_proc.c src/games/game_log.c)
+add_if(CONFIG_GAMES             src/games/game_proc.c src/games/game_log.c src/games/game_errors.c)
 if(CONFIG_DISPLAY_DRM OR CONFIG_DISPLAY_FBDEV)
 	list(APPEND CORE_SOURCES src/drivers/blit.c src/drivers/console.c)
 elseif(CONFIG_BUILD_TESTS)
@@ -157,6 +157,8 @@ add_library(bare_app_core STATIC ${CORE_SOURCES})
 target_include_directories(bare_app_core PUBLIC src)
 # CONFIG_* of the Kconfig in every bare_app source (not in LVGL)
 target_compile_options(bare_app_core PUBLIC "SHELL:-include ${KCONFIG_HEADER}")
+target_compile_definitions(bare_app_core PRIVATE
+	BARE_APP_SHARE_DIR="${CMAKE_INSTALL_PREFIX}/share/bare_app")
 target_compile_options(bare_app_core PRIVATE ${WARN})
 target_link_libraries(bare_app_core PUBLIC Threads::Threads m)
 if(CONFIG_DISPLAY_SDL)
@@ -264,6 +266,10 @@ if(CONFIG_VIEW_LVGL)
 endif()
 target_link_libraries(bare_app PRIVATE bare_app_core m)
 install(TARGETS bare_app RUNTIME DESTINATION bin)
+# what the game screen says of a launch that failed (games/game_errors.h)
+if(CONFIG_GAMES)
+	install(FILES data/errors.ini DESTINATION share/bare_app)
+endif()
 
 # ---- Doom: a separate program under GPLv2 in ports/doom ----------------------
 # Nothing of it is linked into bare_app (see src/games/doom.c)
@@ -292,6 +298,7 @@ if(CONFIG_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
 	add_executable(test_core tests/test_core.c)
 	target_compile_options(test_core PRIVATE ${WARN})
 	target_link_libraries(test_core PRIVATE bare_app_core m)
+	target_compile_definitions(test_core PRIVATE BARE_APP_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 	add_test(NAME core COMMAND test_core)
 	# Bluetooth: the BlueZ driver's mirror on D-Bus messages, the service
 	# and ctl_bt with a fake driver
@@ -318,6 +325,7 @@ if(CONFIG_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
 		add_test(NAME game_log
 			COMMAND ${CMAKE_COMMAND} -DBARE_APP=$<TARGET_FILE:bare_app>
 				-DGAMES_DIR=${CMAKE_CURRENT_BINARY_DIR}/test-games
+				-DERRORS=${CMAKE_CURRENT_SOURCE_DIR}/data/errors.ini
 				-P ${CMAKE_CURRENT_SOURCE_DIR}/tests/game_log.cmake)
 	endif()
 endif()

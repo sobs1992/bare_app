@@ -44,6 +44,54 @@ struct game_log {
 	off_t end;		/* the file's end */
 };
 
+static char last[PATH_MAX];	/* game_log_last() */
+
+const char *game_log_last(void)
+{
+	return last;
+}
+
+void game_log_forget(void)
+{
+	last[0] = '\0';
+}
+
+bool game_log_tail(const char *path, char *buf, size_t size)
+{
+	static const char mark[] = "--- what the game printed ---\n";
+	char head[4096], *m;
+	FILE *f = fopen(path, "r");
+	long len, from;
+	size_t n, got;
+
+	if (!f || size < 2) {
+		if (f)
+			fclose(f);
+		return false;
+	}
+	/* the head is short: where the game's part starts */
+	got = fread(head, 1, sizeof(head) - 1, f);
+	head[got] = '\0';
+	m = strstr(head, mark);
+	from = m ? (long)(m - head + sizeof(mark) - 1) : 0;
+	fseek(f, 0, SEEK_END);
+	len = ftell(f);
+	if (len - from > (long)size - 1)
+		from = len - ((long)size - 1);
+	fseek(f, from, SEEK_SET);
+	n = fread(buf, 1, size - 1, f);
+	fclose(f);
+	buf[n] = '\0';
+	/* cut: from the next whole line */
+	if (m ? from > (long)(m - head + sizeof(mark) - 1) : from > 0) {
+		char *nl = strchr(buf, '\n');
+
+		if (nl)
+			memmove(buf, nl + 1, strlen(nl + 1) + 1);
+	}
+	return true;
+}
+
 /* "~/" -> $HOME */
 static bool expand(const char *dir, char *buf, size_t size)
 {
@@ -450,6 +498,7 @@ struct game_log *game_log_open(const struct game_log_req *r, const char *path,
 	if (pthread_create(&l->thread, NULL, reader, l) != 0)
 		goto fail;
 	LOGI(TAG, "the game's log: %s", l->path);
+	snprintf(last, sizeof(last), "%s", l->path);
 	return l;
 fail:
 	if (l->kmsg >= 0)

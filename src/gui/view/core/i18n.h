@@ -26,6 +26,16 @@ enum str_id {
 	S_GAME_FAILED,
 	S_GAME_EXIT_FMT,	/* "%d": exit status */
 	S_GAME_SIGNAL_FMT,	/* "%d": signal */
+	/* a launch that failed (screens/game.c, games/game_errors.h) */
+	S_GAME_ERROR, S_GAME_NOT_STARTED,
+	S_GAME_ERR_CRASH_FMT,	/* "%d": signal */
+	S_GAME_ERR_KILLED,
+	S_GAME_ERR_EXIT_FMT,	/* "%d": exit status */
+	S_GAME_ERR_ADVICE, S_GAME_ERR_PROGRAM, S_GAME_ERR_MORE, S_GAME_EXPLAIN,
+	S_GAME_ERR_SIGNAL_FMT,	/* "%d": signal, the detail line */
+	S_GAME_ERR_STATUS_FMT,	/* "%d": exit status, the detail line */
+	S_GAME_LOG_AT_FMT,	/* "%s": the log's path */
+	S_GAME_RETRY, S_GAME_LOG, S_GAME_LOG_NONE,
 	S_VOLUME, S_OUTPUT, S_OUT_AUTO, S_OUT_SPEAKER, S_OUT_HEADPHONES,
 	S_OUT_AUTO_NOW_FMT,	/* "%s": S_NOW_* */
 	S_NOW_SPEAKER, S_NOW_HEADPHONES,

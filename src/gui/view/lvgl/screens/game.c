@@ -8,7 +8,11 @@
  * with the GO Ultra's keys: F1) minimises the game: it stops in the
  * background, and the same button or its menu entry brings it back. Holding the quit combo (F6) or Quit in the game ends it and comes
  * back here. When the game cannot start or ends with an error the screen
- * says why.
+ * says why: the explanation of its launch log's rule (games/game_errors.h)
+ * or what its exit status or signal means, the status and where the log
+ * is; A starts it again, X shows the end of its log (Up and Down scroll
+ * it, B or X back to the explanation), B goes back. A game that ended
+ * with 0 whose log matches a crash rule failed too (Wine games, Half-Life).
  *
  * A low battery is said over the game (CTX_POWER): a warning at the top
  * for a few seconds when the game starts or comes back with the battery at
@@ -38,14 +42,19 @@
  * degrees the device turned times the game's counts per degree times the
  * sensitivity, the parts of a count kept for the next move.
  */
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include "../widget.h"
+#include "core/log.h"
 #include "games/game.h"
+#include "games/game_errors.h"
+#include "games/game_log.h"
 #include "gui/action.h"
 
 #define WAIT_MS 100
@@ -75,7 +84,13 @@ struct game_screen {
 	float gyro_rest[2];	/* parts of a count not sent yet */
 	float axes[GP_AXIS_COUNT];	/* the sticks as the device gives them */
 	float sent[GP_AXIS_COUNT];	/* the axes as the game got them */
+	/* a launch that failed (show_error()) */
+	lv_obj_t *err_body, *err_info, *err_log, *err_footer;
+	bool log_shown;
+	char log[PATH_MAX];		/* its launch log, "" none */
 };
+
+static void launch(struct game_screen *g);
 
 static bool game_shown;		/* a game screen is up: the battery is said here */
 
@@ -213,6 +228,180 @@ static void show_message(struct game_screen *g, const char *text)
 	lv_label_set_text_fmt(label, LV_SYMBOL_WARNING "  %s", text);
 }
 
+/* ---- a launch that failed --------------------------------------------------- */
+
+#define LOG_TAIL 12288	/* bytes of the log the screen shows */
+
+static void show_log(struct game_screen *g, bool show)
+{
+	char *tail;
+
+	g->log_shown = show;
+	footer_set(g->err_footer, "X", tr(show ? S_GAME_EXPLAIN : S_GAME_LOG), "B", tr(S_BACK),
+		   "A", tr(S_GAME_RETRY), NULL);
+	if (show && !lv_label_get_text(g->err_log)[0]) {
+		tail = malloc(LOG_TAIL);
+		if (tail && game_log_tail(g->log, tail, LOG_TAIL))
+			lv_label_set_text(g->err_log, tail);
+		else
+			lv_label_set_text(g->err_log, tr(S_GAME_LOG_NONE));
+		free(tail);
+	}
+	if (show) {
+		lv_obj_set_hidden(g->err_info, true);
+		lv_obj_set_hidden(g->err_log, false);
+		lv_obj_update_layout(g->err_body);
+		lv_obj_scroll_to_y(g->err_body, LV_COORD_MAX, LV_ANIM_OFF);	/* its end */
+	} else {
+		lv_obj_set_hidden(g->err_log, true);
+		lv_obj_set_hidden(g->err_info, false);
+		lv_obj_scroll_to_y(g->err_body, 0, LV_ANIM_OFF);
+	}
+}
+
+/* The screen made again for the game, which starts again */
+static void retry(struct game_screen *g)
+{
+	lv_group_t *group = lv_group_get_default();
+
+	if (port_input_2d() == group)
+		port_input_set_2d(NULL);
+	lv_group_remove_all_objs(group);
+	lv_obj_clean(g->scr);
+	lv_obj_remove_local_style_prop(g->scr, LV_STYLE_BG_OPA, 0);
+	g->err_body = g->err_info = g->err_log = g->err_footer = NULL;
+	g->log_shown = false;
+	g->dark_ticks = 0;
+	launch(g);
+}
+
+static void on_error_key(lv_event_t *e)
+{
+	struct game_screen *g = lv_event_get_user_data(e);
+	uint32_t key = lv_event_get_key(e);
+	int32_t step = ui_cell() * 3;
+
+	if (key == UI_LV_KEY_ALT && g->log[0]) {
+		show_log(g, !g->log_shown);
+	} else if (key == LV_KEY_UP || key == LV_KEY_DOWN) {
+		lv_obj_scroll_by_bounded(g->err_body, 0, key == LV_KEY_UP ? step : -step, LV_ANIM_ON);
+	} else if (key == LV_KEY_ESC && g->log_shown) {
+		show_log(g, false);
+		port_input_take_back();
+	}
+}
+
+static void on_error_click(lv_event_t *e)
+{
+	retry(lv_event_get_user_data(e));
+}
+
+/*
+ * The launch failed: title, text (what happened, what to do) and the
+ * detail line (the status, where the log is: g->log). The body takes the
+ * keys: A, X, Up, Down (port_input_set_2d(): they come as keys), B.
+ */
+static void show_error(struct game_screen *g, const char *title, const char *text, const char *detail)
+{
+	lv_group_t *group = lv_group_get_default();
+	lv_obj_t *label;
+
+	stop_waiting(g);
+	lv_obj_set_style_bg_opa(g->scr, LV_OPA_COVER, 0);
+	screen_console_style(g->scr);
+	console_header(g->scr, LV_SYMBOL_PLAY, game_title(g->game));
+	g->err_footer = footer_create(g->scr);
+	g->err_body = screen_body(g->scr);
+	lv_obj_set_scroll_dir(g->err_body, LV_DIR_VER);
+	lv_obj_set_style_outline_width(g->err_body, 0, LV_STATE_FOCUS_KEY);
+	lv_obj_set_style_outline_width(g->err_body, 0, LV_STATE_FOCUSED);
+
+	g->err_info = lv_obj_create(g->err_body);
+	lv_obj_remove_style_all(g->err_info);
+	lv_obj_set_size(g->err_info, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(g->err_info, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_style_pad_row(g->err_info, ui_cell() / 2, 0);
+	lv_obj_set_scrollable(g->err_info, false);
+	label = lv_label_create(g->err_info);
+	lv_obj_set_width(label, LV_PCT(100));
+	lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
+	lv_obj_set_style_text_font(label, UI_FONT_MID, 0);
+	lv_obj_set_style_text_color(label, UI_COLOR_WARN, 0);
+	lv_label_set_text_fmt(label, LV_SYMBOL_WARNING "  %s", title);
+	label = lv_label_create(g->err_info);
+	lv_obj_set_width(label, LV_PCT(100));
+	lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
+	lv_label_set_text(label, text);
+	if (detail && *detail) {
+		label = lv_label_create(g->err_info);
+		lv_obj_set_width(label, LV_PCT(100));
+		lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
+		lv_obj_set_style_text_font(label, UI_FONT_SMALL, 0);
+		lv_obj_set_style_text_color(label, UI_COLOR_DIM, 0);
+		lv_label_set_text(label, detail);
+	}
+	g->err_log = lv_label_create(g->err_body);
+	lv_obj_set_width(g->err_log, LV_PCT(100));
+	lv_label_set_long_mode(g->err_log, LV_LABEL_LONG_MODE_WRAP);
+	lv_obj_set_style_text_font(g->err_log, UI_FONT_SMALL, 0);
+	lv_label_set_text(g->err_log, "");
+	lv_obj_set_hidden(g->err_log, true);
+
+	lv_group_add_obj(group, g->err_body);
+	lv_obj_add_event_cb(g->err_body, on_error_key, LV_EVENT_KEY, g);
+	lv_obj_add_event_cb(g->err_body, on_error_click, LV_EVENT_CLICKED, g);
+	lv_group_focus_obj(g->err_body);
+	port_input_set_2d(group);
+	if (g->log[0])
+		footer_set(g->err_footer, "X", tr(S_GAME_LOG), "B", tr(S_BACK), "A", tr(S_GAME_RETRY), NULL);
+	else
+		footer_set(g->err_footer, "B", tr(S_BACK), "A", tr(S_GAME_RETRY), NULL);
+}
+
+/* The game ended by itself with this status and its log says it failed
+ * (e) or it did not start (status -1): what the screen says */
+static void show_failed(struct game_screen *g, int status, const struct game_error *e)
+{
+	char text[GAME_ERROR_TEXT + 512], detail[PATH_MAX + 64];
+	bool known = e && e->text[0];	/* a rule says what happened */
+	int n = 0;
+
+	if (known)
+		n = snprintf(text, sizeof(text), "%s", e->text);
+	else if (status < 0)
+		n = snprintf(text, sizeof(text), "%s", tr(S_GAME_ERR_PROGRAM));
+	else if (WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL)
+		n = snprintf(text, sizeof(text), "%s", tr(S_GAME_ERR_KILLED));
+	else if (WIFSIGNALED(status))
+		n = snprintf(text, sizeof(text), tr(S_GAME_ERR_CRASH_FMT), WTERMSIG(status));
+	else if (WEXITSTATUS(status))
+		n = snprintf(text, sizeof(text), tr(S_GAME_ERR_EXIT_FMT), WEXITSTATUS(status));
+	else
+		text[0] = '\0';
+	if (n < 0 || (size_t)n >= sizeof(text))
+		n = 0;
+	snprintf(text + n, sizeof(text) - (size_t)n, "%s%s", n ? "\n\n" : "",
+		 tr(known || status < 0 ? S_GAME_ERR_MORE : S_GAME_ERR_ADVICE));
+
+	n = 0;
+	detail[0] = '\0';
+	if (status >= 0 && WIFSIGNALED(status))
+		n = snprintf(detail, sizeof(detail), tr(S_GAME_ERR_SIGNAL_FMT), WTERMSIG(status));
+	else if (status >= 0)
+		n = snprintf(detail, sizeof(detail), tr(S_GAME_ERR_STATUS_FMT), WEXITSTATUS(status));
+	if (n < 0 || (size_t)n >= sizeof(detail))
+		n = 0;
+	if (g->log[0]) {
+		snprintf(detail + n, sizeof(detail) - (size_t)n, "%s", n ? ".  " : "");
+		n = (int)strlen(detail);
+		snprintf(detail + n, sizeof(detail) - (size_t)n, tr(S_GAME_LOG_AT_FMT), g->log);
+	}
+	LOGI("game", "the launch failed: %s%s%s, log %s", status < 0 ? "did not start" :
+	     WIFSIGNALED(status) ? "signal" : "exit status",
+	     e && e->rule[0] ? ", rule " : "", e && e->rule[0] ? e->rule : "", g->log[0] ? g->log : "none");
+	show_error(g, tr(status < 0 ? S_GAME_NOT_STARTED : S_GAME_ERROR), text, detail);
+}
+
 static void show_hint(struct game_screen *g)
 {
 	const struct gui_ctx *c = view_ctx();
@@ -311,25 +500,27 @@ static void on_input(const struct gp_event *ev, void *ud)
 static void on_end(int status, void *ud)
 {
 	struct game_screen *g = ud;
-	char text[160];
+
+	struct game_error e;
+	char name[64];
 
 	view_input_release(g);
 	view_video_on_end(NULL, NULL);
-	if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+	/* its last launch, the one that has just ended */
+	if (!game_log_path(view_game_logs(), game_log_name(g->game, name, sizeof(name)), 1, g->log,
+			   sizeof(g->log)))
+		g->log[0] = '\0';
+	game_error_find(game_error_rules(), g->log[0] ? g->log : NULL, status, i18n_lang(), &e);
+	if (!e.failed) {
 		gui_action_post(ACT_BACK, 0);	/* Quit in the game's menu */
 		return;
 	}
-	if (WIFSIGNALED(status))
-		snprintf(text, sizeof(text), tr(S_GAME_SIGNAL_FMT), WTERMSIG(status));
-	else
-		snprintf(text, sizeof(text), tr(S_GAME_EXIT_FMT), WEXITSTATUS(status));
-	show_message(g, text);
+	show_failed(g, status, &e);
 }
 
 static void *game_init(lv_obj_t *parent, lv_obj_t **root)
 {
 	struct game_screen *g = calloc(1, sizeof(*g));
-	char text[256];
 
 	(void)parent;
 	if (!g)
@@ -340,8 +531,18 @@ static void *game_init(lv_obj_t *parent, lv_obj_t **root)
 	g->scr = lv_obj_create(NULL);
 	*root = g->scr;
 	game_shown = true;
+	launch(g);
+	return g;
+}
+
+/* The game starts (or comes back from minimised); a message if it cannot */
+static void launch(struct game_screen *g)
+{
+	char text[256];
+
+	game_log_forget();
 	if (!g->game.def) {
-		show_message(g, tr(S_GAME_FAILED));
+		show_error(g, tr(S_GAME_NOT_STARTED), tr(S_GAME_FAILED), NULL);
 	} else if (view_video_set(VIDEO_GAME) == 0) {	/* or back from minimised */
 		/* the home screen puts it first (a game of the tiles: not the
 		 * stress test, a round button) */
@@ -357,7 +558,7 @@ static void *game_init(lv_obj_t *parent, lv_obj_t **root)
 		view_video_frame_limit(g->fps_limit);
 		if (view_video_lit()) {
 			show_hint(g);
-			return g;
+			return;
 		}
 		g->loading = lv_label_create(g->scr);	/* over the black video layer */
 		lv_obj_set_style_text_color(g->loading, lv_color_white(), 0);
@@ -368,11 +569,14 @@ static void *game_init(lv_obj_t *parent, lv_obj_t **root)
 	} else if (!view_video_available()) {
 		show_message(g, tr(S_LAYERS_NO_VIDEO));
 	} else if (game_missing_text(g->game, text, sizeof(text))) {
-		show_message(g, text);
+		show_error(g, tr(S_GAME_NOT_STARTED), text, NULL);
+	} else if (game_log_last()[0]) {
+		/* it got as far as its log: that says why */
+		snprintf(g->log, sizeof(g->log), "%s", game_log_last());
+		show_failed(g, -1, NULL);
 	} else {
-		show_message(g, tr(S_GAME_FAILED));
+		show_error(g, tr(S_GAME_NOT_STARTED), tr(S_GAME_FAILED), NULL);
 	}
-	return g;
 }
 
 static void game_deinit(void *self)
@@ -384,6 +588,8 @@ static void game_deinit(void *self)
 	battery_warn_hide(g);
 	battery_corner(g, -1);
 	game_shown = false;
+	if (g->err_body && port_input_2d() == lv_group_get_default())
+		port_input_set_2d(NULL);
 	view_input_release(g);
 	view_video_on_end(NULL, NULL);
 	if (view_video_minimized() == VIDEO_NONE)

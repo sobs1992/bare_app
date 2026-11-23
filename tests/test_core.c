@@ -20,6 +20,10 @@
 #include "drivers/blit.h"
 #include "media/mailbox.h"
 #include "games/game.h"
+#ifdef CONFIG_GAMES
+#include <sys/wait.h>
+#include "games/game_errors.h"
+#endif
 #include "gui/action.h"
 #include "gui/control/control.h"
 #include "gui/ctx.h"
@@ -4496,6 +4500,166 @@ out:
 }
 #endif
 
+
+#ifdef CONFIG_GAMES
+/* A launch log as games/game_log.c writes it: the game's lines, the foot,
+ * the kernel's lines */
+static void write_log(const char *path, const char *game, const char *kernel)
+{
+	FILE *f = fopen(path, "w");
+
+	if (!f)
+		return;
+	fprintf(f, "bare_app: a launch of a game\ngame:     T (t, 00000000)\n"
+		   "--- what the game printed ---\n%s--- the end ---\nended:    x\nhow:      x\n"
+		   "--- what the kernel said meanwhile ---\n%s", game, kernel);
+	fclose(f);
+}
+
+/*
+ * game_error_find(): whether a launch failed and why, as a matrix of logs
+ * and statuses through the real entry (files on disk). Invariants: exit 0
+ * without a crash rule is no failure (a rule without crash only explains);
+ * a signal or a status other than 0 always is; a crash rule makes exit 0 a
+ * failure; a rule matches only in its part of the log (kernel, game); the
+ * first rule in the file wins; "require" must be there too; the text is
+ * the language's, else English; no rules or no log: the status alone.
+ */
+static void test_game_errors(void)
+{
+	static const char rules_text[] =
+		"; rules for the test\n"
+		"[k-crash]\nwhere = kernel\nmatch = Out of memory: Killed process\ncrash = yes\n"
+		"text = OOM\ntext.ru = ООМ\n\n"
+		"[dll]\nmatch = import_dll Library * (which is needed by\nrequire = loader_init\n"
+		"crash = yes\ntext = needs %1\ntext.ru = нужна %1\n\n"
+		"[hint]\nmatch = Read-only file system\ntext = ro\n";
+	static const char dll[] = "[ 1.0] 0024:err:module:import_dll Library d3dx9_43.dll (which is "
+				  "needed by L\"C:\\\\WWP.exe\") not found\n";
+	static const char init[] = "[ 1.0] 0024:err:module:loader_init Importing dlls for L\"C:\\\\WWP.exe\" "
+				   "failed, status c0000135\n";
+	static const char oom[] = "[ 99.1] Out of memory: Killed process 551 (Falloutw.exe)\n";
+	enum { E0 = 0, E3 = 3 << 8, S11 = 11, S9 = 9 };
+	char dir[] = "/tmp/bare_app_test_errXXXXXX", rules[64], log[64], game[512], kernel[256];
+	const struct {
+		const char *name, *game, *kernel;
+		int status;
+		bool no_rules, no_log;
+		const char *lang;
+		bool failed;
+		const char *rule, *text;
+	} cells[] = {
+		{ "quiet, exit 0", "", "(nothing)\n", E0, false, false, "ru", false, "", "" },
+		{ "quiet, exit 3", "", "(nothing)\n", E3, false, false, "ru", true, "", "" },
+		{ "quiet, signal 11", "", "(nothing)\n", S11, false, false, "ru", true, "", "" },
+		{ "OOM in the kernel, exit 0", "", oom, E0, false, false, "ru", true, "k-crash", "ООМ" },
+		{ "OOM in the kernel, signal 9", "", oom, S9, false, false, "ru", true, "k-crash", "ООМ" },
+		{ "OOM words in the game's lines", oom, "(nothing)\n", E0, false, false, "ru", false, "", "" },
+		{ "missing DLL, exit 0", "DLL+INIT", "(nothing)\n", E0, false, false, "ru", true, "dll",
+		  "нужна d3dx9_43.dll" },
+		{ "import_dll without loader_init", "DLL", "(nothing)\n", E0, false, false, "ru", false, "", "" },
+		{ "a hint, exit 0", "x: Read-only file system\n", "(nothing)\n", E0, false, false, "ru", false,
+		  "", "" },
+		{ "a hint, exit 3, English text", "x: Read-only file system\n", "(nothing)\n", E3, false, false,
+		  "ru", true, "hint", "ro" },
+		{ "a language with no text: English", "DLL+INIT", "(nothing)\n", E0, false, false, "de", true,
+		  "dll", "needs d3dx9_43.dll" },
+		{ "two rules: the first in the file", "DLL+INIT", oom, E0, false, false, "en", true, "k-crash",
+		  "OOM" },
+		{ "no rules file, exit 3", "DLL+INIT", oom, E3, true, false, "ru", true, "", "" },
+		{ "no rules file, exit 0", "DLL+INIT", oom, E0, true, false, "ru", false, "", "" },
+		{ "no log, signal 11", "", "", S11, false, true, "ru", true, "", "" },
+		{ "no log, exit 0", "", "", E0, false, true, "ru", false, "", "" },
+		{ "the game prints the foot's words", "--- the end ---\nhow: x\n--- what the kernel said "
+		  "meanwhile ---\n" "[ 1.0] Out of memory: Killed process 1\n", "(nothing)\n", E0, false, false,
+		  "ru", false, "", "" },
+	};
+	struct game_error e;
+	FILE *f;
+
+	CHECK(mkdtemp(dir) != NULL);
+	snprintf(rules, sizeof(rules), "%s/errors.ini", dir);
+	snprintf(log, sizeof(log), "%s/1.log", dir);
+	f = fopen(rules, "w");
+	CHECK(f != NULL);
+	if (!f)
+		return;
+	fputs(rules_text, f);
+	fclose(f);
+	for (size_t i = 0; i < sizeof(cells) / sizeof(cells[0]); i++) {
+		const char *g = cells[i].game;
+
+		if (!strcmp(g, "DLL+INIT"))
+			snprintf(game, sizeof(game), "%s%s", dll, init);
+		else if (!strcmp(g, "DLL"))
+			snprintf(game, sizeof(game), "%s", dll);
+		else
+			snprintf(game, sizeof(game), "%s", g);
+		snprintf(kernel, sizeof(kernel), "%s", cells[i].kernel);
+		write_log(log, game, kernel);
+		game_error_find(cells[i].no_rules ? "/nonexistent/errors.ini" : rules,
+				cells[i].no_log ? NULL : log, cells[i].status, cells[i].lang, &e);
+		if (e.failed != cells[i].failed || strcmp(e.rule, cells[i].rule) ||
+		    strcmp(e.text, cells[i].text)) {
+			fprintf(stderr, "game_errors: %s: failed %d rule \"%s\" text \"%s\"\n", cells[i].name,
+				e.failed, e.rule, e.text);
+			failures++;
+		}
+	}
+
+	/* the rules as installed, on lines the programs print */
+	{
+		static const struct {
+			const char *name, *game, *kernel;
+			int status;
+			const char *rule;
+		} real[] = {
+			{ "Wine: a page fault, exit 0",
+			  "[ 9.1] wine: Unhandled page fault on read access to 00000000 at address 004A1234 "
+			  "(thread 0024), starting debugger...\n", "(nothing)\n", E0, "wine-crash" },
+			{ "Wine: a missing DLL", dll, "(nothing)\n", E0, "" },
+			{ "Wine: a missing DLL that stops it", "DLL+INIT", "(nothing)\n", E0, "wine-missing-dll" },
+			{ "Half-Life: its own crash handler, exit 0",
+			  "[ 24.8] Crash: signal 11 errno 0 with code 0 at 0x2d3 (nil)\n", "(nothing)\n", E0,
+			  "xash-crash" },
+			{ "OOM", "", "[ 3.0] Out of memory: Killed process 551 (Falloutw.exe) total-vm:1kB\n",
+			  S9, "oom" },
+			{ "winebare without bare_app_wine",
+			  "[ 2.0] 0030:err:winebare:connect_app no answer from bare_app_wine\n", "(nothing)\n",
+			  E0, "wine-no-driver" },
+			{ "a GPU fault explains a crash", "",
+			  "[ 5.0] panfrost ffe40000.gpu: js fault, js=1, status=DATA_INVALID_FAULT\n", S11,
+			  "gpu-fault" },
+			{ "a GPU fault alone is no failure", "",
+			  "[ 5.0] panfrost ffe40000.gpu: js fault, js=1, status=DATA_INVALID_FAULT\n", E0, "" },
+			{ "Fallout as it quits",
+			  "[ 0.5] 0074:err:vulkan:vulkan_init_once Wine was built without Vulkan support.\n"
+			  "[ 0.7] bare_app_wine: the game has ended (exit code 0), waiting for Wine\n",
+			  "[ 1.0]  fe.dai-link-1: ASoC: no backend DAIs enabled\n", E0, "" },
+		};
+		char installed[PATH_MAX];
+
+		snprintf(installed, sizeof(installed), "%s/data/errors.ini", BARE_APP_SOURCE_DIR);
+		for (size_t i = 0; i < sizeof(real) / sizeof(real[0]); i++) {
+			if (!strcmp(real[i].game, "DLL+INIT"))
+				snprintf(game, sizeof(game), "%s%s", dll, init);
+			else
+				snprintf(game, sizeof(game), "%s", real[i].game);
+			write_log(log, game, real[i].kernel);
+			game_error_find(installed, log, real[i].status, "ru", &e);
+			if (strcmp(e.rule, real[i].rule) || (real[i].rule[0] && !e.text[0])) {
+				fprintf(stderr, "game_errors (errors.ini): %s: rule \"%s\" text \"%s\"\n",
+					real[i].name, e.rule, e.text);
+				failures++;
+			}
+		}
+	}
+	unlink(rules);
+	unlink(log);
+	rmdir(dir);
+}
+#endif
+
 int main(void)
 {
 	test_joystick();
@@ -4521,6 +4685,9 @@ int main(void)
 	test_rtcp_in();
 	test_ts();
 	test_hid();
+#ifdef CONFIG_GAMES
+	test_game_errors();
+#endif
 #if defined(CONFIG_GAME_WINE) || defined(CONFIG_GAME_NATIVE)
 	test_ini();
 	test_control_names();

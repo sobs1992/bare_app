@@ -4,6 +4,11 @@
 # keeps (L1) and ends with 0 (B), crashes (R1), and is ended by bare_app
 # (the quit combo held). Then <logs>/fake/ has 1.log .. 3.log of the last
 # three, each with its head, the game's lines with their times and its foot.
+# Then the game's screen after a launch that failed (games/game_errors.h,
+# data/errors.ini): a crash that Wine ends with 0 (Select) fails by its
+# rule, X shows the log and hides it again, B goes home; a crash (R1), then
+# A starts the game again from that screen; a game that ends with 0 and
+# says nothing of a crash does not fail.
 set(logs "${CMAKE_CURRENT_BINARY_DIR}/game_log_logs")
 set(dir "${logs}/fake")
 file(REMOVE_RECURSE "${logs}")
@@ -12,10 +17,12 @@ set(ENV{BARE_APP_NATIVE_DIRS} "${GAMES_DIR}")
 set(ENV{BARE_APP_NATIVE_DATA} "${CMAKE_CURRENT_BINARY_DIR}/game_log_data")
 set(ENV{BARE_APP_WINE_GAMES} "${CMAKE_CURRENT_BINARY_DIR}/game_log_none")
 set(ENV{BARE_APP_GAME_LOGS} "${logs}")
+set(ENV{BARE_APP_ERRORS} "${ERRORS}")
 set(ENV{BARE_APP_CONFIG} "${CMAKE_CURRENT_BINARY_DIR}/game_log.conf")
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/game_log.conf" "")
 
 function(launch steps)
+	set(out "" PARENT_SCOPE)
 	file(WRITE ${script} "${steps}\n")
 	execute_process(
 		COMMAND ${BARE_APP} --platform pc-mem
@@ -35,6 +42,7 @@ function(launch steps)
 		message("${log}")
 		message(FATAL_ERROR "bare_app did not say where the log is")
 	endif()
+	set(out "${log}" PARENT_SCOPE)
 endfunction()
 
 function(expect file)
@@ -82,4 +90,35 @@ expect("${dir}/3.log" "fake: line 1999 ")
 if(EXISTS "${dir}/4.log")
 	message(FATAL_ERROR "4.log: more than three launches kept")
 endif()
+if(out MATCHES "the launch failed")
+	message("${out}")
+	message(FATAL_ERROR "the player's quit counted as a launch that failed")
+endif()
 message("game_log: 4 launches, 3 logs kept")
+
+# 5: Wine's words of a crash, exit 0: failed by its rule; X, X, B home
+launch("wait:500 a wait:700 select wait:700 x wait:300 x wait:300 b wait:500 f6:2300")
+if(NOT out MATCHES "the launch failed: exit status, rule wine-crash, log ${dir}/1.log")
+	message("${out}")
+	message(FATAL_ERROR "a crash Wine ends with 0 did not fail by its rule")
+endif()
+expect("${dir}/1.log" "wine: Unhandled page fault" "how:      exit status 0\n")
+
+# 6: a crash, then A on its screen: the game starts again, then B ends it
+launch("wait:500 a wait:700 r1 wait:700 a wait:900 b wait:700 f6:2300")
+string(REGEX MATCHALL "view: game native, entry 0" starts "${out}")
+list(LENGTH starts n)
+if(NOT out MATCHES "the launch failed: signal, log ${dir}/1.log" OR NOT n EQUAL 2)
+	message("${out}")
+	message(FATAL_ERROR "a crash and A: ${n} starts, not 2 with the failure between them")
+endif()
+expect("${dir}/2.log" "how:      signal 11")
+expect("${dir}/1.log" "how:      exit status 0\n")
+
+# 7: B, exit 0 and nothing of a crash: home, no failure
+launch("wait:500 a wait:700 b wait:700 f6:2300")
+if(out MATCHES "the launch failed")
+	message("${out}")
+	message(FATAL_ERROR "a game that quit with 0 counted as a launch that failed")
+endif()
+message("game_log: the failed launches' screen")

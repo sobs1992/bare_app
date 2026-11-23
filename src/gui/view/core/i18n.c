@@ -62,8 +62,7 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				RU("Стик  поворот, ходьба (до упора — бег)    крестовина  ходьба, шаг вбок    R1  огонь    A  открыть    B  бег (крестовиной)    L2/R2  оружие\n"
 				   "Y  карта    F1  меню    F2  загрузка    F3  сохранение (A на слоте — имя само)    F5  свернуть\n"
 				   "F5 (держать)  монитор системы    F6 (держать)  выйти") },
-	[S_DOOM_NO_WAD_FMT] = { "No Doom IWAD file:\n%s\nB  back"
-				RU("Нет IWAD-файла Doom:\n%s\nB  назад") },
+	[S_DOOM_NO_WAD_FMT] = { "No Doom IWAD file:\n%s" RU("Нет IWAD-файла Doom:\n%s") },
 	[S_HOMM3]           = { "Heroes III" RU("Герои III") },
 	[S_HOMM3_HINT]      = { "A  click    Y  right click    B  cancel    X  accept    L1  zoom    R1  next hero\n"
 				"L2  wait, next town    R2  spells    D-pad  in lists: the row    F1  options (save, load)\n"
@@ -95,13 +94,39 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_NATIVE_HINT]     = { "F5  minimise    F6 (hold)  quit\nF5 (hold)  system monitor"
 				RU("F5  свернуть    F6 (держать)  выйти\nF5 (держать)  монитор системы") },
 	[S_GAME_LOADING]    = { "Loading..." RU("Загрузка...") },
-	[S_GAME_MISSING_FMT] = { "Not found:\n%s\nB  back" RU("Не найдено:\n%s\nB  назад") },
-	[S_GAME_FAILED]     = { "The game did not start, see the log\nB  back"
-				RU("Игра не запустилась, подробности в логе\nB  назад") },
+	[S_GAME_MISSING_FMT] = { "A file the game needs is not there:\n%s\n\nCheck that the game was copied "
+				 "onto the games card whole."
+				 RU("Нет файла, нужного игре:\n%s\n\nПроверьте, что игра целиком скопирована "
+				    "на карту игр.") },
+	[S_GAME_FAILED]     = { "The game did not start: bare_app's log (/var/log/bare_app.log) says why."
+				RU("Игра не запустилась. Причина записана в журнале bare_app "
+				   "(/var/log/bare_app.log).") },
 	[S_GAME_EXIT_FMT]   = { "The game stopped with an error (status %d), see the log\nB  back"
 				RU("Игра завершилась с ошибкой (код %d), подробности в логе\nB  назад") },
 	[S_GAME_SIGNAL_FMT] = { "The game crashed (signal %d)\nB  back"
 				RU("Игра упала (сигнал %d)\nB  назад") },
+	[S_GAME_ERROR]      = { "The game ended with an error" RU("Игра закрылась с ошибкой") },
+	[S_GAME_NOT_STARTED] = { "The game did not start" RU("Игра не запустилась") },
+	[S_GAME_ERR_CRASH_FMT] = { "The game crashed (signal %d)." RU("Игра упала (сигнал %d).") },
+	[S_GAME_ERR_KILLED] = { "The game was stopped from outside (signal 9): the system does so when "
+				"memory runs out, for one."
+				RU("Игру принудительно остановили (сигнал 9). Так система поступает, "
+				   "например, когда не хватает памяти.") },
+	[S_GAME_ERR_EXIT_FMT] = { "The game ended with error code %d."
+				  RU("Игра закрылась с кодом ошибки %d.") },
+	[S_GAME_ERR_PROGRAM] = { "The game's program could not be started."
+				 RU("Программу игры не удалось запустить.") },
+	[S_GAME_ERR_MORE]   = { "Its launch log (X) tells more." RU("Подробности есть в журнале запуска (X).") },
+	[S_GAME_EXPLAIN]    = { "Explanation" RU("Описание") },
+	[S_GAME_ERR_ADVICE] = { "Start it again. If it happens again, its launch log (X) tells more."
+				RU("Попробуйте запустить её ещё раз. Если ошибка повторится, подробности "
+				   "есть в журнале запуска (X).") },
+	[S_GAME_ERR_SIGNAL_FMT] = { "signal %d" RU("сигнал %d") },
+	[S_GAME_ERR_STATUS_FMT] = { "exit status %d" RU("код выхода %d") },
+	[S_GAME_LOG_AT_FMT] = { "Log: %s" RU("Журнал: %s") },
+	[S_GAME_RETRY]      = { "Start again" RU("Запустить снова") },
+	[S_GAME_LOG]        = { "Log" RU("Журнал") },
+	[S_GAME_LOG_NONE]   = { "The log could not be read." RU("Журнал прочитать не удалось.") },
 	[S_VOLUME]          = { "Volume" RU("Громкость") },
 	[S_OUTPUT]          = { "Output" RU("Вывод звука") },
 	[S_OUT_AUTO]        = { "Auto" RU("Авто") },

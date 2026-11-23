@@ -50,3 +50,12 @@ void game_log_close(struct game_log *l, int status, bool stopped);
 /* <dir>/<name>/<n>.log into buf (n 1 the last launch); false if it does
  * not fit or there is none */
 bool game_log_path(const char *dir, const char *name, int n, char *buf, size_t size);
+
+/* The log game_log_open() started last, "" none since game_log_forget():
+ * whether a launch that failed got as far as a log of its own */
+const char *game_log_last(void);
+void game_log_forget(void);
+
+/* The end of a log for a screen: the last size - 1 bytes of what the game
+ * printed and the foot, from a line on; false if it cannot be read */
+bool game_log_tail(const char *path, char *buf, size_t size);

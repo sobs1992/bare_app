@@ -4,12 +4,14 @@
  * is held), says on stderr what it gets, ends with status 0 on B and 3 on
  * X, and when bare_app goes away. Y makes one frame 150 ms late (a hitch
  * for the frame time graph). L1 prints 2000 lines (400 KB: more than a
- * launch log keeps), R1 crashes (SIGSEGV). While bare_app wants the game's own picture
+ * launch log keeps), R1 crashes (SIGSEGV), Select says what Wine says of
+ * a crash and ends with 0 (as a Wine game does). While bare_app wants the game's own picture
  * (its stream plays) it gives one twice the frame's size.
  */
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
+#include <sys/prctl.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -83,7 +85,12 @@ int main(void)
 			else if (m.code == GP_L1 && m.pressed)
 				for (int i = 0; i < 2000; i++)
 					fprintf(stderr, "fake: line %04d %0180d\n", i, 0);
-			else if (m.code == GP_R1 && m.pressed) {
+			else if (m.code == GP_SELECT && m.pressed) {
+				fprintf(stderr, "wine: Unhandled page fault on read access to 00000000 at "
+						"address 004A1234 (thread 0024), starting debugger...\n");
+				return 0;
+			} else if (m.code == GP_R1 && m.pressed) {
+				prctl(PR_SET_DUMPABLE, 0);	/* at once: no core dump */
 				signal(SIGSEGV, SIG_DFL);
 				raise(SIGSEGV);
 			}
