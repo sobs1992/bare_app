@@ -90,6 +90,50 @@ lv_obj_t *ui_icon_create(lv_obj_t *parent, const lv_font_t *font, const char *sy
 	return l;
 }
 
+/* Font Awesome's widest symbols (the batteries, Wi-Fi, USB) are 1.25 em */
+int32_t ui_icon_slot_w(const lv_font_t *font)
+{
+	return ui_icon_w(font, LV_SYMBOL_BATTERY_FULL);
+}
+
+int32_t ui_icon_gap(void)
+{
+	return ui_px(8);
+}
+
+lv_obj_t *ui_icon_slot_create(lv_obj_t *parent, const lv_font_t *font, const char *symbol)
+{
+	lv_obj_t *l = lv_label_create(parent);
+
+	lv_obj_set_style_text_font(l, font, 0);
+	lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+	lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_CLIP);
+	lv_obj_set_size(l, ui_icon_slot_w(font), lv_font_get_line_height(font));
+	lv_label_set_text(l, symbol ? symbol : "");
+	return l;
+}
+
+lv_obj_t *ui_icon_line_create(lv_obj_t *parent, const lv_font_t *font, const char *symbol,
+			      const char *str, lv_obj_t **text)
+{
+	lv_obj_t *row = lv_obj_create(parent), *l;
+
+	lv_obj_remove_style_all(row);
+	lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(row, ui_icon_gap(), 0);
+	lv_obj_set_scrollable(row, false);
+	lv_obj_set_clickable(row, false);
+	ui_icon_slot_create(row, font, symbol);
+	l = lv_label_create(row);
+	lv_obj_set_style_text_font(l, font, 0);
+	lv_label_set_text(l, str ? str : "");
+	if (text)
+		*text = l;
+	return row;
+}
+
 /*
  * The volume icon, drawn as the desktop's (GNOME's Yaru): a loudspeaker and
  * two arcs on a grid of 16 units, the icon 14 units high, as high as the

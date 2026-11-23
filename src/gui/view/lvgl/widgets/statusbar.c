@@ -1,6 +1,7 @@
 /*
  * Status bar, the header of every screen (widgets/console.c): the screen's
- * title on the left, the time in the middle; on the right one USB icon
+ * title on the left (its icon in a slot of the grid, ui_icon_slot_create:
+ * the titles of all screens start at one x), the time in the middle; on the right one USB icon
  * while a keyboard, a mouse or the motion sensor is plugged in (CTX_INPUT),
  * volume (CTX_AUDIO), Wi-Fi (CTX_WIFI) and battery (CTX_POWER). Should a
  * long title or the icons reach the time (a narrow screen) it moves right of
@@ -17,7 +18,7 @@
 #define GAP_PX 8		/* between the icons on the right (ui_px()) */
 
 struct statusbar {
-	lv_obj_t *title, *devices, *volume, *wifi, *clock;
+	lv_obj_t *title_icon, *title, *devices, *volume, *wifi, *clock;
 	lv_obj_t *battery, *bat_bolt, *bat_icon;
 	lv_timer_t *tick;
 	int shown_minute;	/* minutes since the epoch, -1 none */
@@ -29,6 +30,7 @@ struct statusbar {
 	lv_obj_t *right;	/* the icons */
 	int32_t fit_right, fit_clock_w, fit_title_w;	/* fit() placed them for these */
 	int32_t title_w;	/* the whole title's width (the label's text is cut) */
+	int32_t title_x;	/* the label's: after the icon's slot, or 0 */
 };
 
 /* The title, the time and the icons in a row (the file's comment) */
@@ -58,7 +60,7 @@ static void fit(struct statusbar *s)
 		lv_obj_align(s->clock, LV_ALIGN_LEFT_MID, x1 - box.x1, 0);
 		limit = x1;
 	}
-	lv_obj_set_style_max_width(s->title, LV_MAX(limit - gap - box.x1, 0), 0);
+	lv_obj_set_style_max_width(s->title, LV_MAX(limit - gap - box.x1 - s->title_x, 0), 0);
 }
 
 /* The icon (widgets/battery.c); with the level unknown, a bolt on the charger */
@@ -138,6 +140,8 @@ static void *statusbar_init(lv_obj_t *parent, lv_obj_t **root)
 	lv_obj_set_style_pad_hor(bar, ui_edge(), 0);
 	lv_obj_set_scrollable(bar, false);
 
+	s->title_icon = ui_icon_slot_create(bar, UI_FONT_MID, NULL);
+	lv_obj_align(s->title_icon, LV_ALIGN_LEFT_MID, 0, 0);
 	s->title = lv_label_create(bar);
 	lv_obj_set_style_text_font(s->title, UI_FONT_MID, 0);
 	lv_obj_align(s->title, LV_ALIGN_LEFT_MID, 0, 0);
@@ -254,14 +258,16 @@ void statusbar_set_title(lv_obj_t *bar, const char *symbol, const char *title)
 
 	if (!s)
 		return;
+	lv_obj_set_hidden(s->title_icon, !symbol);
 	if (symbol)
-		lv_label_set_text_fmt(s->title, "%s  %s", symbol, title);
-	else
-		lv_label_set_text(s->title, title);
+		lv_label_set_text(s->title_icon, symbol);
+	s->title_x = symbol ? ui_icon_slot_w(UI_FONT_MID) + ui_icon_gap() : 0;
+	lv_obj_align(s->title, LV_ALIGN_LEFT_MID, s->title_x, 0);
+	lv_label_set_text(s->title, title);
 	/* measured now: once cut, the label's text ends in the dots */
 	lv_text_get_size(&size, lv_label_get_text(s->title), lv_obj_get_style_text_font(s->title, 0),
 			 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-	s->title_w = size.x;
+	s->title_w = s->title_x + size.x;
 	fit(s);
 }
 

@@ -138,7 +138,13 @@ enum str_id {
 	S_POWER, S_POWER_MENU, S_POWER_SLEEP, S_POWER_RESTART, S_POWER_OFF, S_POWER_PICK,
 	S_LOCK_SCREEN, S_LOCK_HINT,
 	S_SYSMON, S_SYSMON_FULL, S_SYSMON_FRAMES,	/* the quick menu's monitor row */
-	S_BATT_FROM, S_BATT_INTO, S_BATT_CAPACITY, S_BATT_OFF_CHARGER,
+	/* under the battery's big numbers: the current out of it, into it */
+	S_BATT_DRAWING, S_BATT_CHARGING_CUR, S_BATT_CURRENT, S_BATT_VOLTAGE, S_BATT_POWER,
+	S_BATT_CAPACITY, S_BATT_OFF_CHARGER,
+	/* the level graph's zoom (gui/view/core/battgraph.h) */
+	S_BATT_ZOOM, S_BATT_ZOOM_FMT,	/* "%s": the zoom's name */
+	S_BATT_ZOOM_SINCE, S_BATT_ZOOM_ALL_FMT,	/* "%s": a time */
+	S_BATT_TIME,
 	S_BATT_TO_FULL_FMT,	/* "%s": a time */
 	S_AUTO_SLEEP, S_AUTO_SLEEP_FMT,	/* "%d": minutes */
 	S_LOCK_DATE_FMT,	/* "%s %d %s": the weekday, the day, the month */

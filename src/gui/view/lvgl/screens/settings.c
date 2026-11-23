@@ -761,7 +761,7 @@ static lv_obj_t *cat_new(struct settings *s, lv_obj_t *parent, int i)
 	lv_obj_set_flex_flow(o, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(o, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_style_pad_left(o, ui_cell() / 2, 0);
-	lv_obj_set_style_pad_column(o, ui_px(8), 0);
+	lv_obj_set_style_pad_column(o, ui_icon_gap(), 0);
 	lv_obj_set_scrollable(o, false);
 	lv_obj_set_style_text_font(o, UI_FONT_MID, 0);
 	lv_obj_set_style_text_color(o, lv_color_white(), 0);
@@ -772,10 +772,8 @@ static lv_obj_t *cat_new(struct settings *s, lv_obj_t *parent, int i)
 	lv_obj_set_style_border_color(o, UI_COLOR_ACCENT, LV_STATE_CHECKED);
 	console_focus_box(o);
 
-	label = lv_label_create(o);
-	lv_obj_set_width(label, ui_cell());
-	lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
-	lv_label_set_text(label, categories[i].symbol);
+	/* the icon in a slot of the grid: the names start at one x */
+	ui_icon_slot_create(o, UI_FONT_MID, categories[i].symbol);
 	label = lv_label_create(o);
 	lv_obj_set_flex_grow(label, 1);
 	lv_obj_set_height(label, lv_font_get_line_height(UI_FONT_MID));	/* one line, else "..." */

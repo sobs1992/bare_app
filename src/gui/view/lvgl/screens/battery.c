@@ -1,14 +1,20 @@
 /*
  * The battery (CTX_BATTERY): its history kept by ctl_battery
- * (services/battlog.h), as Android shows it. At the top the level, what
- * it does (discharging and the time left at the recent rate, charging),
- * the current, the voltage and the power now; under it one of three tabs:
+ * (services/battlog.h), as Android shows it. At the top the level and,
+ * big, the current (which way it flows in words under it: charge,
+ * discharge), the voltage, the power and the capacity; under them what it
+ * does (discharging and the time left at the recent rate, charging) and
+ * the tabs:
  *
- *   Charge   the level since the last full charge as a graph: blue off
- *            the charger, green on it, the time asleep or off shaded and
- *            its line dashed, the time left as a dashed line to empty;
- *            under it strips of when the screen was on, a game ran, the
- *            charger was in; the totals under them.
+ *   Charge   the level as a graph: blue off the charger, green on it, the
+ *            time asleep or off shaded and its line dashed, the time left
+ *            as a dashed line to empty; under it strips of when the screen
+ *            was on, a game ran, the charger was in; the totals since the
+ *            full charge under them. Since the last full charge first; up
+ *            and down zoom in and out (gui/view/core/battgraph.h: all of
+ *            the history kept, since the charge, 24 h ... 1 h), left and
+ *            right move a fixed span along the history; the line above
+ *            the graph says which.
  *   Current  what the battery gives over the last LIVE_SPAN_MS, a reading
  *            a second while the screen is open (every 5 s before), with
  *            the means over a minute and five, the least and the most.
@@ -17,8 +23,8 @@
  *            then the processes, an estimate (the share of the CPU time
  *            of what was drawn above the floor; the floor is "idle").
  *
- * Left and right, L1 and R1 switch the tabs; up and down scroll the
- * usage; B goes back.
+ * L1 and R1 switch the tabs, left and right too (but on a fixed span of
+ * the graph: they move it); up and down scroll the usage; B goes back.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,6 +34,7 @@
 #include "../widget.h"
 #include "games/game.h"
 #include "gui/action.h"
+#include "gui/view/core/battgraph.h"
 
 #define FONT ui_font(UI_TEXT_COMPACT)
 #define GRAPH_MAX_W 1024
@@ -42,6 +49,10 @@
 #define ROWS (BATTLOG_USES + BATTLOG_PROCS + 4)	/* two titles, "nothing", idle */
 
 enum tab { TAB_LEVEL, TAB_CURRENT, TAB_USE, TAB_COUNT };
+/* the big numbers at the top */
+enum stat { ST_CURRENT, ST_VOLTAGE, ST_POWER, ST_CAPACITY, ST_COUNT };
+/* what the footer says (set_footer) */
+enum hints { HINTS_NONE, HINTS_TABS, HINTS_ZOOM, HINTS_PAN, HINTS_USE };
 
 static const enum str_id tab_names[TAB_COUNT] = { S_BATT_TAB_LEVEL, S_BATT_TAB_CURRENT,
 						  S_BATT_TAB_USE };
@@ -53,9 +64,13 @@ struct row {
 struct battery_view {
 	enum tab tab;
 	lv_obj_t *footer, *body;
-	lv_obj_t *icon, *level, *status, *tabs[TAB_COUNT], *numbers;
+	lv_obj_t *icon, *level, *status, *tabs[TAB_COUNT];
+	lv_obj_t *stats[ST_COUNT], *values[ST_COUNT], *captions[ST_COUNT];
 	lv_obj_t *pages[TAB_COUNT];
-	lv_obj_t *graph, *summary;	/* TAB_LEVEL */
+	lv_obj_t *graph, *summary, *zoom_name, *zoom_range;	/* TAB_LEVEL */
+	struct battgraph zoom;
+	enum hints hints;
+	bool no_capacity;	/* no room for it in the line (a narrow screen) */
 	lv_obj_t *live, *live_text;	/* TAB_CURRENT */
 	lv_obj_t *list;			/* TAB_USE */
 	struct row rows[ROWS];
@@ -178,7 +193,7 @@ static int to_full_min(const struct battlog_info *in)
 
 static void show_top(struct battery_view *v, const struct battlog_info *in)
 {
-	char buf[160], a[32], b[32], d[32];
+	char buf[160], a[64], b[96];	/* Cyrillic: two bytes a letter */
 	int full_min = to_full_min(in);
 
 	snprintf(buf, sizeof(buf), "%d %%", in->capacity);
@@ -202,16 +217,21 @@ static void show_top(struct battery_view *v, const struct battlog_info *in)
 										: S_BATT_ON_CHARGER));
 	}
 	ui_set_text(v->status, buf);
-	/* which way it flows in words, not a sign: "out of the battery 201 mA" */
+	/* which way it flows in words under it, not a sign; into it green */
+	snprintf(buf, sizeof(buf), "%d %s", abs(in->ma), tr(S_UNIT_MA));
+	ui_set_text(v->values[ST_CURRENT], buf);
+	set_color(v->values[ST_CURRENT], in->ma > 0 ? COLOR_CHARGE : lv_color_white());
+	ui_set_text(v->captions[ST_CURRENT], tr(in->ma > 0 ? S_BATT_CHARGING_CUR : in->ma < 0 ? S_BATT_DRAWING
+										: S_BATT_CURRENT));
 	fmt_milli(a, sizeof(a), in->mv, 2);
-	fmt_milli(b, sizeof(b), abs(in->mw), 1);
-	snprintf(d, sizeof(d), "%d", abs(in->ma));
-	snprintf(buf, sizeof(buf), "%s %s %s   %s %s   %s %s", tr(in->ma > 0 ? S_BATT_INTO : S_BATT_FROM),
-		 d, tr(S_UNIT_MA), a, tr(S_UNIT_V), b, tr(S_UNIT_W));
-	if (in->full_mah > 0)
-		snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), "   %s %d %s", tr(S_BATT_CAPACITY),
-			 in->full_mah, tr(S_UNIT_MAH));
-	ui_set_text(v->numbers, buf);
+	snprintf(buf, sizeof(buf), "%s %s", a, tr(S_UNIT_V));
+	ui_set_text(v->values[ST_VOLTAGE], buf);
+	fmt_milli(a, sizeof(a), abs(in->mw), 1);
+	snprintf(buf, sizeof(buf), "%s %s", a, tr(S_UNIT_W));
+	ui_set_text(v->values[ST_POWER], buf);
+	lv_obj_set_hidden(v->stats[ST_CAPACITY], in->full_mah <= 0 || v->no_capacity);
+	snprintf(buf, sizeof(buf), "%d %s", in->full_mah, tr(S_UNIT_MAH));
+	ui_set_text(v->values[ST_CAPACITY], buf);
 }
 
 static void show_tabs(struct battery_view *v)
@@ -302,7 +322,7 @@ static void draw_text(lv_layer_t *layer, const char *text, int32_t x1, int32_t y
 /* Time labels: a step at least min_w pixels apart */
 static uint32_t time_step(uint32_t span, int32_t w, int32_t min_w)
 {
-	static const uint32_t steps[] = { 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400 };
+	static const uint32_t steps[] = { 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400 };
 	unsigned i;
 
 	for (i = 0; i + 1 < sizeof(steps) / sizeof(steps[0]); i++)
@@ -311,6 +331,24 @@ static uint32_t time_step(uint32_t span, int32_t w, int32_t min_w)
 	return steps[i];
 }
 
+/* A time on the axis: "14:30", at midnight the day: "23.11" */
+static void fmt_tick(char *buf, size_t size, uint32_t t)
+{
+	time_t tt = (time_t)t;
+	struct tm tm;
+
+	localtime_r(&tt, &tm);
+	if (!tm.tm_hour && !tm.tm_min)
+		snprintf(buf, size, "%d.%02d", tm.tm_mday, tm.tm_mon + 1);
+	else
+		snprintf(buf, size, "%02d:%02d", tm.tm_hour, tm.tm_min);
+}
+
+/*
+ * The level over the window of v->zoom (battgraph_window): the points
+ * from the one before it to the one after it, drawn clipped to the plot,
+ * so a line runs in from its edges.
+ */
 static void level_draw(lv_event_t *e)
 {
 	static uint8_t col[GRAPH_MAX_W];
@@ -324,8 +362,10 @@ static void level_draw(lv_event_t *e)
 	const struct battlog_info *in = &v->info;
 	lv_layer_t *layer = lv_event_get_layer(e);
 	int32_t lh = lv_font_get_line_height(FONT), gutter, w, ph, strip_h, x, y0, y1, px0, i, k;
-	uint32_t t0, t1, pred = 0, step, t;
-	lv_area_t c;
+	int32_t first, end;
+	uint32_t t0, t1, step, t;
+	struct battgraph_win win;
+	lv_area_t c, plot, clip;
 	char buf[16];
 	long off;
 	int n;
@@ -348,13 +388,21 @@ static void level_draw(lv_event_t *e)
 	if (w < 20 || ph < 20)
 		return;
 
-	/* the time: the window, and the time left after it as long again at most */
-	t0 = in->from_t;
-	if (in->remain_min > 0)
-		pred = LV_MIN((uint32_t)in->remain_min * 60, LV_MAX(in->now_t - t0, 3600u));
-	t1 = LV_MAX(in->now_t + pred, t0 + 3600);
-#define X(tt) (px0 + (int32_t)((int64_t)((tt) < t0 ? 0 : (tt) - t0) * (w - 1) / (int64_t)(t1 - t0)))
+	battgraph_window(&v->zoom, in, &win);
+	t0 = win.t0;
+	t1 = win.t1;
+	if (t1 <= t0)
+		return;
+	/* past the window's ends too: the lines run to its edges, clipped */
+#define X(tt) (px0 + (int32_t)(((int64_t)(tt) - (int64_t)t0) * (w - 1) / (int64_t)(t1 - t0)))
 #define Y(cap) (y1 - (int32_t)(cap) * ph / 100)
+	/* the points shown: the last one ending before the window to the
+	 * first one ending after it */
+	for (first = 0; first + 1 < in->npoints && in->points[first + 1].t <= t0; first++)
+		;
+	for (end = first; end < in->npoints && in->points[end].t < t1; end++)
+		;
+	end = LV_MIN(end + 1, in->npoints);
 
 	/* the scale: 0, 50, 100 % */
 	for (i = 0; i <= 2; i++) {
@@ -369,7 +417,7 @@ static void level_draw(lv_event_t *e)
 	/* each column's time */
 	memset(col, 0, (size_t)w);
 	memset(fill_y, 0xff, (size_t)w * sizeof(fill_y[0]));
-	for (i = 0; i < in->npoints; i++) {
+	for (i = first; i < end; i++) {
 		const struct battlog_point *p = &in->points[i];
 		uint8_t bits = (p->state == BATTLOG_MENU || p->state == BATTLOG_GAME ? COL_SCREEN : 0) |
 			       (p->state == BATTLOG_GAME ? COL_GAME : 0) |
@@ -392,8 +440,22 @@ static void level_draw(lv_event_t *e)
 		draw_fill(layer, px0 + x0, y0, px0 + x - 1, y1, lv_color_white(), LV_OPA_10);
 	}
 
+	/* the lines kept to the plot (and the width of a line above and under it) */
+	plot.x1 = px0;
+	plot.x2 = px0 + w - 1;
+	plot.y1 = c.y1;
+	plot.y2 = y1 + 1;
+	clip = layer->_clip_area;
+	layer->_clip_area.x1 = LV_MAX(clip.x1, plot.x1);
+	layer->_clip_area.y1 = LV_MAX(clip.y1, plot.y1);
+	layer->_clip_area.x2 = LV_MIN(clip.x2, plot.x2);
+	layer->_clip_area.y2 = LV_MIN(clip.y2, plot.y2);
+	if (layer->_clip_area.x1 > layer->_clip_area.x2 || layer->_clip_area.y1 > layer->_clip_area.y2) {
+		layer->_clip_area = clip;
+		goto labels;
+	}
 	/* the level: a line per stretch of one kind (off, on the charger, a gap) */
-	for (i = 0; i < in->npoints;) {
+	for (i = first; i < end;) {
 		const struct battlog_point *p = &in->points[i];
 		bool charge = p->flags & BATTLOG_F_ONLINE,
 		     gap = p->state == BATTLOG_SLEEP || p->state == BATTLOG_OFF;
@@ -410,7 +472,7 @@ static void level_draw(lv_event_t *e)
 			pts[n].x = X(p->t - LV_MIN(p->dur_s, p->t));
 			pts[n++].y = Y(p->cap);
 		}
-		for (; i < in->npoints && n < (int)(sizeof(pts) / sizeof(pts[0])); i++) {
+		for (; i < end && n < (int)(sizeof(pts) / sizeof(pts[0])); i++) {
 			const struct battlog_point *q = &in->points[i];
 			int32_t qx = X(q->t), qy = Y(q->cap);
 
@@ -455,16 +517,18 @@ static void level_draw(lv_event_t *e)
 			  LV_OPA_20);
 	}
 
-	/* the time left: to empty along a dashed line */
-	if (pred && in->capacity > 0) {
+	/* the time left (the zooms to now): to empty along a dashed line */
+	if (win.now && !win.fixed && t1 > in->now_t && in->remain_min > 0 && in->capacity > 0) {
 		int32_t cap_end = (int32_t)(in->capacity - (int64_t)in->capacity * (t1 - in->now_t) /
 						      ((int64_t)in->remain_min * 60));
 
 		draw_line(layer, X(in->now_t), Y(in->capacity), X(t1), Y(LV_MAX(cap_end, 0)),
 			  lv_color_white(), LV_OPA_50, 2, true);
 	}
+	layer->_clip_area = clip;
 
-	/* the time of day under it */
+labels:
+	/* the time of day under it, the day at midnight */
 	off = 0;
 	{
 		time_t tt = (time_t)t0;
@@ -480,7 +544,9 @@ static void level_draw(lv_event_t *e)
 		int32_t half = text_w("00:00") / 2 + 1, lx = LV_MIN(LV_MAX(tx, px0 + half), c.x2 - half);
 
 		draw_line(layer, tx, y0, tx, y1, lv_color_white(), LV_OPA_10, 1, false);
-		fmt_clock(buf, sizeof(buf), t);
+		if (LV_ABS(lx - tx) > half / 2)
+			continue;	/* pushed in off the edge: on the next one's place */
+		fmt_tick(buf, sizeof(buf), t);
 		draw_text(layer, buf, lx - half - 4, c.y2 - lh, lx + half + 4, LV_TEXT_ALIGN_CENTER, LV_OPA_60);
 	}
 
@@ -749,14 +815,92 @@ static void show_uses(struct battery_view *v, const struct battlog_info *in)
 			lv_obj_set_hidden(v->rows[r].obj, true);
 }
 
+/* The window of the graph shown: fixed spans move with left and right */
+static bool graph_fixed(struct battery_view *v)
+{
+	struct battgraph_win w;
+
+	if (!v->have)
+		return false;
+	battgraph_window(&v->zoom, &v->info, &w);
+	return w.fixed;
+}
+
 static void set_footer(struct battery_view *v)
 {
-	if (v->tab == TAB_USE)
+	enum hints h = v->tab == TAB_USE ? HINTS_USE
+		     : v->tab != TAB_LEVEL || !v->have ? HINTS_TABS
+		     : graph_fixed(v) ? HINTS_PAN : HINTS_ZOOM;
+
+	if (h == v->hints)
+		return;	/* built again only when it changes */
+	v->hints = h;
+	switch (h) {
+	case HINTS_USE:
 		footer_set(v->footer, LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, tr(S_BATT_TABS),
 			   LV_SYMBOL_UP LV_SYMBOL_DOWN, tr(S_TASKS_SCROLL), "B", tr(S_BACK), NULL);
-	else
+		break;
+	case HINTS_ZOOM:
+		footer_set(v->footer, LV_SYMBOL_UP LV_SYMBOL_DOWN, tr(S_BATT_ZOOM),
+			   LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, tr(S_BATT_TABS), "B", tr(S_BACK), NULL);
+		break;
+	case HINTS_PAN:
+		footer_set(v->footer, LV_SYMBOL_UP LV_SYMBOL_DOWN, tr(S_BATT_ZOOM),
+			   LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, tr(S_BATT_TIME), "L1 R1", tr(S_BATT_TABS),
+			   "B", tr(S_BACK), NULL);
+		break;
+	default:
 		footer_set(v->footer, LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, tr(S_BATT_TABS), "B", tr(S_BACK),
 			   NULL);
+		break;
+	}
+}
+
+/* "14:30", another day "22.11 14:30" */
+static void fmt_when(char *buf, size_t size, uint32_t t, uint32_t now)
+{
+	time_t tt = (time_t)t, tn = (time_t)now;
+	struct tm tm, tmn;
+
+	localtime_r(&tt, &tm);
+	localtime_r(&tn, &tmn);
+	if (tm.tm_yday == tmn.tm_yday && tm.tm_year == tmn.tm_year)
+		snprintf(buf, size, "%02d:%02d", tm.tm_hour, tm.tm_min);
+	else
+		snprintf(buf, size, "%d.%02d %02d:%02d", tm.tm_mday, tm.tm_mon + 1, tm.tm_hour, tm.tm_min);
+}
+
+/* Above the graph: the zoom, and for a fixed span its times */
+static void show_zoom(struct battery_view *v)
+{
+	struct battgraph_win w;
+	char zoom[64], name[96], a[32], b[32], buf[96];
+
+	battgraph_window(&v->zoom, &v->info, &w);
+	if (w.fixed) {
+		snprintf(zoom, sizeof(zoom), "%u %s", w.span / 3600, tr(S_UNIT_H));
+		fmt_when(a, sizeof(a), w.t0, v->info.now_t);
+		fmt_when(b, sizeof(b), w.t1, v->info.now_t);
+		snprintf(buf, sizeof(buf), "%s \xe2\x80\x93 %s", a, b);
+	} else if (w.t0 == v->info.hist_from_t) {
+		fmt_dur(a, sizeof(a), w.span);
+		snprintf(zoom, sizeof(zoom), tr(S_BATT_ZOOM_ALL_FMT), a);
+		buf[0] = '\0';
+	} else {
+		snprintf(zoom, sizeof(zoom), "%s", tr(S_BATT_ZOOM_SINCE));
+		buf[0] = '\0';
+	}
+	snprintf(name, sizeof(name), tr(S_BATT_ZOOM_FMT), zoom);
+	ui_set_text(v->zoom_name, name);
+	ui_set_text(v->zoom_range, buf);
+}
+
+/* The zoom or the place changed: what says it and the graph */
+static void graph_moved(struct battery_view *v)
+{
+	show_zoom(v);
+	set_footer(v);
+	lv_obj_invalidate(v->graph);
 }
 
 static void show(struct battery_view *v, const struct gui_ctx *c)
@@ -773,12 +917,14 @@ static void show(struct battery_view *v, const struct gui_ctx *c)
 		return;
 	}
 	v->info = *in;
+	if (!v->have)
+		battgraph_reset(&v->zoom, in);	/* since the full charge, or all of it */
 	v->have = true;
 	show_top(v, in);
 	show_summary(v, in);
 	show_live_text(v, in);
 	show_uses(v, in);
-	lv_obj_invalidate(v->graph);
+	graph_moved(v);	/* a zoom may have gone (charged full again) */
 	lv_obj_invalidate(v->live);
 }
 
@@ -799,20 +945,28 @@ static void on_input(const struct gp_event *ev, void *ud)
 		return;
 	switch (ev->code) {
 	case GP_LEFT:
-	case GP_L1:
-		if (!ev->repeat)
-			switch_tab(v, -1);
-		break;
 	case GP_RIGHT:
+		/* a fixed span of the graph: along the history (held: on and on) */
+		if (v->tab == TAB_LEVEL && graph_fixed(v)) {
+			if (battgraph_pan(&v->zoom, &v->info, ev->code == GP_RIGHT ? 1 : -1))
+				graph_moved(v);
+		} else if (!ev->repeat) {
+			switch_tab(v, ev->code == GP_RIGHT ? 1 : -1);
+		}
+		break;
+	case GP_L1:
 	case GP_R1:
 		if (!ev->repeat)
-			switch_tab(v, 1);
+			switch_tab(v, ev->code == GP_R1 ? 1 : -1);
 		break;
 	case GP_UP:
 	case GP_DOWN:
 		if (v->tab == TAB_USE)
 			lv_obj_scroll_by_bounded(v->list, 0, ev->code == GP_UP ? v->row_h : -v->row_h,
 						 LV_ANIM_OFF);
+		else if (v->tab == TAB_LEVEL && v->have && !ev->repeat &&
+			 battgraph_zoom(&v->zoom, &v->info, ev->code == GP_UP ? 1 : -1))
+			graph_moved(v);	/* up: closer */
 		break;
 	case GP_B:
 		if (!ev->repeat)
@@ -876,6 +1030,32 @@ static void build_rows(struct battery_view *v)
 	}
 }
 
+/*
+ * The big numbers' line: on a small screen without the words under them
+ * (the graph needs the height), the capacity only if the widest numbers
+ * leave room for it.
+ */
+static void fit_stats(struct battery_view *v, lv_obj_t *line)
+{
+	static const char *const widest[ST_COUNT] = { "3000 mA", "4.35 V", "13.0 W", "4000 mAh" };
+	lv_area_t box, cap;
+	int i;
+
+	for (i = 0; i < ST_COUNT; i++) {
+		lv_obj_set_hidden(v->captions[i], !ui_big());
+		lv_label_set_text(v->values[i], widest[i]);
+	}
+	lv_label_set_text(v->level, "100 %");
+	lv_obj_update_layout(line);
+	lv_obj_get_content_coords(line, &box);
+	lv_obj_get_coords(v->stats[ST_CAPACITY], &cap);
+	v->no_capacity = cap.x2 > box.x2;
+	for (i = 0; i < ST_COUNT; i++)
+		lv_label_set_text(v->values[i], "");
+	lv_label_set_text(v->level, "");
+	lv_obj_set_hidden(v->stats[ST_CAPACITY], true);
+}
+
 static void *battery_init(lv_obj_t *parent, lv_obj_t **root)
 {
 	struct battery_view *v = calloc(1, sizeof(*v));
@@ -890,16 +1070,36 @@ static void *battery_init(lv_obj_t *parent, lv_obj_t **root)
 	v->body = screen_body(scr);
 	lv_obj_set_style_pad_row(v->body, 3, 0);
 
+	/* the level, then the numbers big with what they are under them */
 	top = line_new(v->body, ui_px(8));
 	v->icon = battery_icon_create(top);
 	v->level = text_new(top, UI_FONT_MID, 0, false);
 	lv_obj_set_flex_grow(v->level, 0);
 	lv_obj_set_width(v->level, LV_SIZE_CONTENT);
-	v->status = text_new(top, UI_FONT_SMALL, 0, false);
-	/* the numbers, the tabs at their right: the status has the whole line */
+	lv_obj_set_style_margin_right(v->level, ui_px(10), 0);
+	for (i = 0; i < ST_COUNT; i++) {
+		lv_obj_t *st = v->stats[i] = lv_obj_create(top);
+
+		lv_obj_remove_style_all(st);
+		lv_obj_set_size(st, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+		lv_obj_set_flex_flow(st, LV_FLEX_FLOW_COLUMN);
+		lv_obj_set_style_margin_left(st, ui_px(8), 0);
+		lv_obj_set_scrollable(st, false);
+		v->values[i] = text_new(st, UI_FONT_MID, 0, false);
+		lv_obj_set_flex_grow(v->values[i], 0);
+		lv_obj_set_width(v->values[i], LV_SIZE_CONTENT);
+		v->captions[i] = text_new(st, FONT, 0, false);
+		lv_obj_set_flex_grow(v->captions[i], 0);
+		lv_obj_set_width(v->captions[i], LV_SIZE_CONTENT);
+		set_color(v->captions[i], UI_COLOR_DIM);
+	}
+	lv_label_set_text(v->captions[ST_VOLTAGE], tr(S_BATT_VOLTAGE));
+	lv_label_set_text(v->captions[ST_POWER], tr(S_BATT_POWER));
+	lv_label_set_text(v->captions[ST_CAPACITY], tr(S_BATT_CAPACITY));
+	fit_stats(v, top);
+	/* what it does, the tabs at its right */
 	top = line_new(v->body, ui_px(10));
-	v->numbers = text_new(top, FONT, 0, false);
-	set_color(v->numbers, UI_COLOR_DIM);
+	v->status = text_new(top, UI_FONT_SMALL, 0, false);
 	for (i = 0; i < TAB_COUNT; i++) {
 		v->tabs[i] = text_new(top, UI_FONT_SMALL, 0, false);
 		lv_obj_set_flex_grow(v->tabs[i], 0);
@@ -912,6 +1112,13 @@ static void *battery_init(lv_obj_t *parent, lv_obj_t **root)
 
 	for (i = 0; i < TAB_COUNT; i++)
 		v->pages[i] = page_new(v->body);
+	top = line_new(v->pages[TAB_LEVEL], ui_px(10));
+	v->zoom_name = text_new(top, FONT, 0, false);
+	v->zoom_range = text_new(top, FONT, 0, true);
+	lv_obj_set_flex_grow(v->zoom_range, 0);
+	lv_obj_set_width(v->zoom_range, LV_SIZE_CONTENT);
+	set_color(v->zoom_name, UI_COLOR_DIM);
+	set_color(v->zoom_range, UI_COLOR_DIM);
 	v->graph = drawing_new(v->pages[TAB_LEVEL], level_draw, v);
 	v->summary = text_new(v->pages[TAB_LEVEL], FONT, 0, false);
 	lv_obj_set_flex_grow(v->summary, 0);

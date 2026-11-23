@@ -40,7 +40,8 @@
 #define BATTLOG_NAME 16		/* a process's comm and its end */
 #define BATTLOG_KEEP_S (48 * 3600)
 #define BATTLOG_REC_S 60
-#define BATTLOG_POINTS 3072	/* records of a window in battlog_info */
+#define BATTLOG_RECS 4096	/* records kept at most: 48 h a minute apart, and the changes */
+#define BATTLOG_POINTS (BATTLOG_RECS + 1)	/* in battlog_info: all of them and the open one */
 #define BATTLOG_USES 16
 #define BATTLOG_PROCS 24
 #define BATTLOG_LIVE 256	/* the latest readings */
@@ -108,13 +109,15 @@ struct battlog_info {
 	int nlive;
 	struct battlog_sample live[BATTLOG_LIVE];	/* oldest first */
 	/*
-	 * The window: from the end of the last full charge the battery
-	 * was taken off the charger after (since_full), or from the oldest
-	 * record kept. Its last point is the interval still open.
+	 * The points: every record kept, oldest first, from hist_from_t;
+	 * the last one is the interval still open, ending at now_t. The
+	 * window (the totals below) is points[window...] from from_t: from
+	 * the end of the last full charge the battery was taken off the
+	 * charger after (since_full), or from the oldest record kept.
 	 */
-	uint32_t from_t, now_t;
+	uint32_t hist_from_t, from_t, now_t;
 	bool since_full;
-	int npoints;
+	int npoints, window;
 	struct battlog_point points[BATTLOG_POINTS];
 	/* in the window, off the charger */
 	uint32_t drained_uah;

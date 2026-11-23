@@ -26,7 +26,6 @@
 
 #define TAG "battlog"
 #define PATH_LEN 512
-#define MAX_RECS 4096		/* kept: 48 h a minute apart, and the changes */
 #define GAP_MS 3000		/* asleep between two ticks */
 #define REAL_GAP_MS 30000
 #define OFF_GAP_S 90		/* not running between the last record and now */
@@ -347,15 +346,15 @@ static void procs_load(struct battlog *b)
 	fclose(f);
 }
 
-/* The records older than BATTLOG_KEEP_S, or past MAX_RECS, out */
+/* The records older than BATTLOG_KEEP_S, or past BATTLOG_RECS, out */
 static void trim(struct battlog *b, uint32_t now_s)
 {
 	int drop = 0;
 
 	while (drop < b->n && now_s > BATTLOG_KEEP_S && b->recs[drop].t < now_s - BATTLOG_KEEP_S)
 		drop++;
-	if (b->n - drop > MAX_RECS)
-		drop = b->n - MAX_RECS;
+	if (b->n - drop > BATTLOG_RECS)
+		drop = b->n - BATTLOG_RECS;
 	b->since_trim = 0;
 	if (!drop)
 		return;
@@ -548,7 +547,7 @@ static void add_record(struct battlog *b, const struct battlog_rec *r, uint64_t 
 	count_procs(b, r, boot_ms);
 	if (++b->unsaved >= SAVE_EVERY)
 		procs_save(b);
-	if (++b->since_trim >= TRIM_EVERY || b->n > MAX_RECS)
+	if (++b->since_trim >= TRIM_EVERY || b->n > BATTLOG_RECS)
 		trim(b, r->t);
 }
 
@@ -929,13 +928,16 @@ void battlog_summary(const struct battlog *b, struct battlog_info *out)
 		return;
 
 	first = window_start(b, &out->since_full);
-	if (b->n - first > BATTLOG_POINTS - 1)
-		first = b->n - (BATTLOG_POINTS - 1);
+	/* trim() keeps b->n at BATTLOG_RECS (all of them fit); the newest if not */
+	k = MAX(b->n - BATTLOG_RECS, 0);
+	first = MAX(first, k);
 	out->from_t = first < b->n ? b->recs[first].t - b->recs[first].dur_s : open.t - open.dur_s;
 	if (out->since_full && first > 0)
 		out->from_t = b->recs[first - 1].t;
 	out->now_t = open.t;
-	for (i = first; i <= b->n; i++) {
+	out->hist_from_t = k < b->n ? b->recs[k].t - b->recs[k].dur_s : open.t - open.dur_s;
+	out->window = first - k;
+	for (i = k; i <= b->n; i++) {
 		const struct battlog_rec *r = i == b->n ? &open : &b->recs[i];
 		struct battlog_point *p = &out->points[out->npoints++];
 
@@ -944,7 +946,7 @@ void battlog_summary(const struct battlog *b, struct battlog_info *out)
 		p->cap = r->cap;
 		p->state = r->state;
 		p->flags = r->flags;
-		if (r->flags & BATTLOG_F_ONLINE)
+		if (i < first || (r->flags & BATTLOG_F_ONLINE))
 			continue;
 		add_use(out, r);
 		if (r->uah < 0)

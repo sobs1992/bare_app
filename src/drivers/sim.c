@@ -105,9 +105,12 @@ static int find(const char *ssid)
 
 static void *wsim_open(const void *params)
 {
-	struct wsim *s = calloc(1, sizeof(*s));
+	struct wsim *s;
 
 	(void)params;
+	if (getenv("BARE_APP_SIM_NO_WIFI"))
+		return NULL;	/* no adapter: as the GO Ultra without its USB one */
+	s = calloc(1, sizeof(*s));
 	if (!s)
 		return NULL;
 	s->tfd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);

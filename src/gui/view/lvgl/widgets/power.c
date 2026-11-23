@@ -20,6 +20,8 @@
 #include "hal/platform.h"
 
 #define BOX_CELLS 18	/* the box's width */
+/* the icons of the title and the choices, one above the other */
+#define ICON_X (ui_cell() / 2)
 
 enum choice { P_SLEEP, P_RESTART, P_OFF, P_COUNT };
 
@@ -72,12 +74,11 @@ static void choice_new(struct power *p, lv_obj_t *parent, enum choice c, const c
 	lv_obj_set_style_bg_color(btn, UI_COLOR_LINE, 0);
 	lv_obj_set_style_bg_color(btn, lv_color_lighten(UI_COLOR_LINE, LV_OPA_20), LV_STATE_FOCUSED);
 	lv_obj_set_style_shadow_width(btn, 0, 0);
+	lv_obj_set_style_pad_hor(btn, 0, 0);	/* the icon at ICON_X, as the title's */
 	ui_focus_style(btn);
 	lv_obj_add_event_cb(btn, on_click, LV_EVENT_CLICKED, (void *)(intptr_t)c);
-	label = lv_label_create(btn);
-	lv_obj_set_style_text_font(label, UI_FONT_MID, 0);
-	lv_label_set_text_fmt(label, "%s   %s", symbol, tr(text));
-	lv_obj_align(label, LV_ALIGN_LEFT_MID, ui_cell() / 2, 0);
+	label = ui_icon_line_create(btn, UI_FONT_MID, symbol, tr(text), NULL);
+	lv_obj_align(label, LV_ALIGN_LEFT_MID, ICON_X, 0);
 	lv_group_add_obj(p->group, btn);
 }
 
@@ -116,9 +117,8 @@ static void *power_init(lv_obj_t *parent, lv_obj_t **root)
 	lv_obj_set_scrollable(box, false);
 	lv_obj_center(box);
 
-	title = lv_label_create(box);
-	lv_obj_set_style_text_font(title, UI_FONT_MID, 0);
-	lv_label_set_text_fmt(title, LV_SYMBOL_POWER "  %s", tr(S_POWER_MENU));
+	title = ui_icon_line_create(box, UI_FONT_MID, LV_SYMBOL_POWER, tr(S_POWER_MENU), NULL);
+	lv_obj_set_style_margin_left(title, ICON_X, 0);
 
 	/* sleep is a short press of the power key: there with a suspend command
 	 * (the screen goes dark anyway) */

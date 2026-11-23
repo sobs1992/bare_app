@@ -490,7 +490,9 @@ static void panel_create(struct files *f, int which, lv_area_t *a)
 		lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 		/* the icon apart: a long name runs, the icon stays */
 		p->icons[r] = text(row, UI_FONT_SMALL, lv_color_white());
-		lv_obj_set_width(p->icons[r], ui_icon_w(UI_FONT_SMALL, LV_SYMBOL_DIRECTORY) + ui_px(6));
+		lv_obj_set_width(p->icons[r], ui_icon_slot_w(UI_FONT_SMALL));
+		lv_obj_set_style_text_align(p->icons[r], LV_TEXT_ALIGN_CENTER, 0);
+		lv_obj_set_style_margin_right(p->icons[r], ui_px(6), 0);
 		p->names[r] = text(row, UI_FONT_SMALL, lv_color_white());
 		one_line(p->names[r]);
 		lv_obj_set_flex_grow(p->names[r], 1);

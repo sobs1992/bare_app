@@ -85,9 +85,14 @@ void ui_body_area(lv_area_t *a)
 	a->y2 = screen_h() - footer_height() - ui_cell() / 2 - 1;
 }
 
+bool ui_big(void)
+{
+	return ui_cell() >= BIG_CELL;
+}
+
 const lv_font_t *ui_font(enum ui_text size)
 {
-	bool big = ui_cell() >= BIG_CELL;
+	bool big = ui_big();
 
 #ifdef CONFIG_UI_FONT_CYRILLIC
 	if (size == UI_TEXT_COMPACT)

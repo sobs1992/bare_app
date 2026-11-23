@@ -27,6 +27,7 @@
 #ifdef CONFIG_SCREEN_BATTERY
 #include <sys/stat.h>
 #include "services/battlog.h"
+#include "gui/view/core/battgraph.h"
 #endif
 #ifdef CONFIG_SYSMON
 #include <sys/stat.h>
@@ -4164,6 +4165,7 @@ static void test_battlog(void)
 	CHECK(in->battery && in->capacity == 78 && in->ma == -1600 && in->full_mah == 4000);
 	CHECK(!in->since_full && in->from_t == 1700000000 && in->now_t == 1700000720);
 	CHECK(in->npoints == 4 && in->points[3].dur_s == 0);	/* the interval just opened */
+	CHECK(in->hist_from_t == 1700000000 && in->window == 0);
 	CHECK(in->drained_uah == 120000 && in->awake_s == 120 && in->screen_s == 120 &&
 	      in->sleep_s == 600);
 	CHECK(in->nuses == 3 && in->uses[0].state == BATTLOG_SLEEP && in->uses[0].uah == 80000 &&
@@ -4211,8 +4213,11 @@ static void test_battlog(void)
 	r = battlog_records(b, &nr);
 	CHECK(!r[nr - 1].flags && r[nr - 1].uah == -15000 && r[nr - 1].dur_s == 60);
 	battlog_summary(b, in);
+	/* the points: all of the history; the totals: the window only */
 	CHECK(in->since_full && in->from_t == r[nr - 2].t && in->drained_uah == 15000 &&
-	      in->npoints == 2 && in->nuses == 1);
+	      in->npoints == nr + 1 && in->window == nr - 1 && in->nuses == 1);
+	CHECK(in->hist_from_t == r[0].t - r[0].dur_s && in->points[0].t == r[0].t &&
+	      in->points[in->window].t == r[nr - 1].t);
 	CHECK(in->procs_from_t == r[nr - 2].t && ABOUT(in->idle_uah, 13333));
 	CHECK(in->nprocs == 1 && !strcmp(in->procs[0].name, "unzip") && in->procs[0].cpu_s == 30 &&
 	      ABOUT(in->procs[0].uah, 1667));
@@ -4241,6 +4246,174 @@ static int blines(const char *path, char *first, size_t size)
 			snprintf(first, size, "%s", line);
 	fclose(f);
 	return n;
+}
+
+/*
+ * The level graph's window (gui/view/core/battgraph.c) over histories:
+ * every zoom offered is inside the history, the ladder goes one way by
+ * span, fixed spans move along it by halves and come back to now.
+ */
+#define BG_MAX(a, b) ((a) > (b) ? (a) : (b))
+#define BG_MIN(a, b) ((a) < (b) ? (a) : (b))
+
+static void bg_info(struct battlog_info *in, uint32_t kept_s, uint32_t since_s, bool full, int remain)
+{
+	memset(in, 0, sizeof(*in));
+	in->battery = true;
+	in->now_t = 1800000000;
+	in->hist_from_t = in->now_t - kept_s;
+	in->from_t = full ? in->now_t - since_s : in->hist_from_t;
+	in->since_full = full;
+	in->remain_min = remain;
+	in->npoints = 1;
+}
+
+static void test_battgraph(void)
+{
+	static const struct {
+		uint32_t kept, since;
+		bool full;
+		int remain;
+		int nzooms;		/* offered */
+		enum battgraph_zoom def, nearest;
+	} cases[] = {
+		{ 47 * 3600, 3 * 3600, true, 120, 7, BG_SINCE, BG_1H },	/* all of them */
+		{ 47 * 3600, 3 * 3600, true, -1, 7, BG_SINCE, BG_1H },
+		{ 1800, 1800, false, 40, 1, BG_ALL, BG_ALL },		/* half an hour: everything only */
+		{ 2 * 3600, 2 * 3600, false, -1, 2, BG_ALL, BG_1H },	/* no charge: no "since" */
+		{ 10 * 3600, 7 * 3600, true, 600, 5, BG_SINCE, BG_1H },	/* 24 h and 12 h longer than kept */
+		{ 3 * 3600, 600, true, 40, 3, BG_SINCE, BG_SINCE },	/* "since" shorter than an hour */
+		{ 5 * 3600, 5 * 3600, true, -1, 3, BG_ALL, BG_1H },	/* since == everything: one of them */
+		{ 6 * 3600, 6 * 3600 - 1, true, -1, 4, BG_SINCE, BG_1H },	/* a tie with 6 h: the fixed one after it */
+	};
+	struct battlog_info *in = malloc(sizeof(*in));
+	unsigned c;
+
+	if (!in) {
+		CHECK(0);
+		return;
+	}
+	for (c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+		struct battgraph g, back;
+		struct battgraph_win w, w2;
+		uint32_t prev_span = UINT32_MAX;
+		int n = 1, steps;
+
+		bg_info(in, cases[c].kept, cases[c].since, cases[c].full, cases[c].remain);
+		battgraph_reset(&g, in);
+		CHECK(g.zoom == cases[c].def && g.end_t == 0);
+		/* farthest first: from the default out to everything */
+		while (battgraph_zoom(&g, in, -1))
+			;
+		CHECK(g.zoom == BG_ALL);
+		CHECK(!battgraph_zoom(&g, in, -1));
+		/* then closer and closer: each zoom inside the history, spans down */
+		for (;;) {
+			uint32_t span;
+
+			battgraph_window(&g, in, &w);
+			span = w.fixed ? w.t1 - w.t0 : in->now_t - w.t0;
+			CHECK(w.t0 >= in->hist_from_t && w.t0 < w.t1);
+			CHECK(span <= prev_span && (span < prev_span || g.zoom != BG_ALL));
+			CHECK(w.now && g.end_t == 0);		/* zooming from now stays at now */
+			if (w.fixed) {
+				CHECK(w.t1 == in->now_t && w.span == battgraph_fixed_span(g.zoom) &&
+				      w.span < cases[c].kept);
+			} else {
+				uint32_t pred = in->remain_min > 0 ? (uint32_t)in->remain_min * 60 : 0,
+					 most = BG_MAX(span, 3600);
+
+				CHECK(w.t0 == (g.zoom == BG_ALL ? in->hist_from_t : in->from_t));
+				CHECK(w.t1 == BG_MAX(in->now_t + BG_MIN(pred, most), w.t0 + 3600));
+			}
+			CHECK(g.zoom != BG_SINCE || (in->since_full && in->from_t > in->hist_from_t));
+			prev_span = span;
+			if (!battgraph_zoom(&g, in, 1))
+				break;
+			n++;
+		}
+		CHECK(n == cases[c].nzooms);
+		CHECK(g.zoom == cases[c].nearest);
+
+		/* the fixed spans move by halves, back to now and no further */
+		for (int z = BG_24H; z <= BG_1H; z++) {
+			g.zoom = (enum battgraph_zoom)z;
+			g.end_t = 0;
+			battgraph_window(&g, in, &w);
+			if (battgraph_fixed_span(g.zoom) >= cases[c].kept) {
+				CHECK(!w.fixed);	/* not offered: the default's window */
+				CHECK(!battgraph_pan(&g, in, -1));
+				continue;
+			}
+			CHECK(w.fixed && w.now && w.span == battgraph_fixed_span(g.zoom));
+			CHECK(!battgraph_pan(&g, in, 1) && g.end_t == 0);	/* not past now */
+			CHECK(battgraph_pan(&g, in, -1));
+			battgraph_window(&g, in, &w2);
+			CHECK(!w2.now && w2.span == w.span &&
+			      (w2.t0 == in->hist_from_t || w2.t1 == w.t1 - w.span / 2));
+			back = g;
+			CHECK(battgraph_pan(&back, in, 1) && back.end_t == 0);	/* back to now */
+			for (steps = 0; battgraph_pan(&g, in, -1) && steps < 200; steps++)
+				;
+			battgraph_window(&g, in, &w2);
+			CHECK(steps < 200 && w2.t0 == in->hist_from_t && w2.t1 - w2.t0 == w.span);
+			CHECK(!battgraph_pan(&g, in, -1));
+			for (steps = 0; battgraph_pan(&g, in, 1) && steps < 200; steps++)
+				;
+			CHECK(steps < 200 && g.end_t == 0);
+		}
+		battgraph_reset(&g, in);
+		CHECK(!battgraph_pan(&g, in, -1) && !battgraph_pan(&g, in, 1));	/* not a fixed span */
+	}
+
+	/* zooming in keeps the middle of what was shown; out too, within the history */
+	{
+		static const enum battgraph_zoom order[] = { BG_ALL, BG_24H, BG_12H, BG_6H, BG_SINCE,
+							     BG_3H, BG_1H };
+		struct battgraph g = { BG_ALL, 0 };
+		struct battgraph_win w, w2;
+		unsigned k;
+
+		/* the ladder, "since" (3 h) before the fixed 3 h of a tie */
+		bg_info(in, 47 * 3600, 3 * 3600, true, 120);
+		for (k = 1; k < sizeof(order) / sizeof(order[0]); k++)
+			CHECK(battgraph_zoom(&g, in, 1) && g.zoom == order[k]);
+		g.zoom = BG_6H;
+		g.end_t = 0;
+		g.end_t = in->now_t - 10 * 3600;
+		battgraph_window(&g, in, &w);
+		CHECK(battgraph_zoom(&g, in, 1) && g.zoom == BG_3H);
+		battgraph_window(&g, in, &w2);
+		CHECK(w2.t0 + (w2.t1 - w2.t0) / 2 == w.t0 + (w.t1 - w.t0) / 2);
+		CHECK(battgraph_zoom(&g, in, -1) && battgraph_zoom(&g, in, -1) && g.zoom == BG_12H);
+		battgraph_window(&g, in, &w2);
+		CHECK(w2.t0 + (w2.t1 - w2.t0) / 2 == w.t0 + (w.t1 - w.t0) / 2);
+		/* near the start: kept inside */
+		g.zoom = BG_6H;
+		g.end_t = in->hist_from_t + 6 * 3600;
+		CHECK(battgraph_zoom(&g, in, -1) && g.zoom == BG_12H);
+		battgraph_window(&g, in, &w2);
+		CHECK(w2.t0 == in->hist_from_t && w2.t1 == in->hist_from_t + 12 * 3600);
+		/* near now: following it */
+		g.zoom = BG_1H;
+		g.end_t = in->now_t - 600;
+		CHECK(battgraph_zoom(&g, in, -1) && g.zoom == BG_3H && g.end_t == 0);
+		/* a window left behind stays where it was as the time goes on */
+		g.zoom = BG_3H;
+		g.end_t = in->now_t - 5 * 3600;
+		in->now_t += 600;
+		battgraph_window(&g, in, &w2);
+		CHECK(w2.t1 == in->now_t - 600 - 5 * 3600 && !w2.now);
+		/* the zoom chosen gone (charged again: no "since"): the default's window */
+		g.zoom = BG_SINCE;
+		g.end_t = 0;
+		in->since_full = false;
+		in->from_t = in->hist_from_t;
+		battgraph_window(&g, in, &w2);
+		CHECK(w2.t0 == in->hist_from_t && !w2.fixed);
+		CHECK(battgraph_zoom(&g, in, 1) && g.zoom == BG_24H);
+	}
+	free(in);
 }
 
 /*
@@ -4372,6 +4545,7 @@ int main(void)
 #ifdef CONFIG_SCREEN_BATTERY
 	test_battlog();
 	test_battlog_raw();
+	test_battgraph();
 #endif
 #if defined(CONFIG_WIFI) && defined(CONFIG_PLATFORM_OGA)
 	test_wpa();

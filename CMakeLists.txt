@@ -113,7 +113,8 @@ add_if(CONFIG_SCREEN_MEDIA      src/games/media.c)
 add_if(CONFIG_SYSMON            src/services/sysmon.c src/gui/control/ctl_sysmon.c)
 add_if(CONFIG_SCREEN_FILES      src/services/files.c src/gui/control/ctl_files.c)
 add_if(CONFIG_SCREEN_TASKS      src/services/tasks.c src/gui/control/ctl_tasks.c)
-add_if(CONFIG_SCREEN_BATTERY    src/services/battlog.c src/gui/control/ctl_battery.c)
+add_if(CONFIG_SCREEN_BATTERY    src/services/battlog.c src/gui/control/ctl_battery.c
+				src/gui/view/core/battgraph.c)
 if(CONFIG_SCREEN_TASKS AND NOT CONFIG_SYSMON)
 	list(APPEND CORE_SOURCES src/services/sysmon.c)	# its readings of the cores, memory...
 endif()

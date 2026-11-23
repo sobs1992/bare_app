@@ -38,6 +38,7 @@ const lv_font_t *ui_font(enum ui_text size);
  */
 #define UI_ROWS 16
 int32_t ui_cell(void);		/* side of a cell, pixels */
+bool ui_big(void);		/* a big screen (the GO Ultra's): the bigger fonts, room for more lines */
 int32_t ui_px(int32_t px);	/* a size of the 480x320 layout (cell 20) on this screen */
 int32_t ui_margin(void);	/* left and right of the body */
 int32_t ui_edge(void);		/* left and right of the header and the footer: near the edges */
@@ -89,6 +90,17 @@ const char *ui_volume_symbol(int percent);
  * wide at every level: nothing moves when it changes */
 int32_t ui_icon_w(const lv_font_t *font, const char *symbol);
 lv_obj_t *ui_icon_create(lv_obj_t *parent, const lv_font_t *font, const char *symbol);
+/* The icons before texts (menus, lists, titles) on one grid: each in a
+ * slot as wide as the widest symbol of the font (1.25 em), centred in it,
+ * the text ui_icon_gap() after it, so the texts of rows start at one x
+ * whatever their icons. ui_icon_slot_create(): the slot (a label, NULL
+ * symbol: empty); ui_icon_line_create(): a row of a slot and a label,
+ * the label in *text (the row as wide as its content) */
+int32_t ui_icon_slot_w(const lv_font_t *font);
+int32_t ui_icon_gap(void);
+lv_obj_t *ui_icon_slot_create(lv_obj_t *parent, const lv_font_t *font, const char *symbol);
+lv_obj_t *ui_icon_line_create(lv_obj_t *parent, const lv_font_t *font, const char *symbol,
+			      const char *str, lv_obj_t **text);
 lv_obj_t *ui_volume_icon_create(lv_obj_t *parent, const lv_font_t *font);
 void ui_volume_icon_set(lv_obj_t *icon, int percent);
 /* How far a focus frame reaches out of its object: keep that much free */

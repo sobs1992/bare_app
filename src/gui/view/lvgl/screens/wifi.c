@@ -18,7 +18,7 @@
 
 struct wifi_screen {
 	lv_obj_t *sw, *status, *header, *empty, *footer;
-	lv_obj_t *rows[WIFI_MAX_NETS], *names[WIFI_MAX_NETS], *infos[WIFI_MAX_NETS];
+	lv_obj_t *rows[WIFI_MAX_NETS], *marks[WIFI_MAX_NETS], *names[WIFI_MAX_NETS], *infos[WIFI_MAX_NETS];
 	struct wifi_net nets[WIFI_MAX_NETS];	/* what the rows show */
 	bool current[WIFI_MAX_NETS];		/* ...and which one is joined */
 	enum wifi_link shown_link;
@@ -151,6 +151,8 @@ static void *wifi_init(lv_obj_t *parent, lv_obj_t **root)
 		lv_obj_add_event_cb(r, on_click, LV_EVENT_CLICKED, w);
 		lv_obj_add_event_cb(r, on_key, LV_EVENT_KEY, w);
 		lv_obj_add_event_cb(r, on_focused, LV_EVENT_FOCUSED, w);
+		/* the icons on the grid: the names start at one x */
+		w->marks[i] = ui_icon_slot_create(r, UI_FONT_MID, LV_SYMBOL_WIFI);
 		label = w->names[i] = lv_label_create(r);
 		lv_obj_set_flex_grow(label, 1);
 		lv_obj_set_style_text_font(label, UI_FONT_MID, 0);
@@ -178,9 +180,15 @@ static void show_row(struct wifi_screen *w, int i, const struct wifi_net *n)
 		return;
 	w->nets[i] = *n;
 	w->current[i] = is_current(w, n);
-	lv_label_set_text_fmt(w->names[i], "%s%s",
-			      is_current(w, n) && w->link == WIFI_CONNECTED ? LV_SYMBOL_OK "  " : "",
-			      n->ssid);
+	/* the one it is in: a tick in the accent colour, the others Wi-Fi dim */
+	if (is_current(w, n) && w->link == WIFI_CONNECTED) {
+		lv_label_set_text(w->marks[i], LV_SYMBOL_OK);
+		lv_obj_set_style_text_color(w->marks[i], UI_COLOR_ACCENT, 0);
+	} else {
+		lv_label_set_text(w->marks[i], LV_SYMBOL_WIFI);
+		lv_obj_set_style_text_color(w->marks[i], UI_COLOR_DIM, 0);
+	}
+	lv_label_set_text(w->names[i], n->ssid);
 	lv_snprintf(info, sizeof(info), "%s%s%d%%", n->saved ? tr(S_SAVED) : !n->secured ? tr(S_OPEN) : "",
 		    n->saved || !n->secured ? "   " : "", n->signal);
 	lv_label_set_text(w->infos[i], info);

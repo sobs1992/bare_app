@@ -13,8 +13,10 @@
  *               minimised first)
  *   power       A: the power menu (sleep, restart, turn off)
  *
- * A row the device has not got is hidden; Wi-Fi without its adapter (the
- * GO Ultra's is on USB) says it is not there. More settings are more rows
+ * A row the device cannot do now is hidden: no backlight, no mixer, an
+ * output that cannot be chosen, Wi-Fi without its adapter (the GO Ultra's
+ * is on USB) or daemon, no battery. The icons stand on one grid
+ * (ui_icon_slot_create): the names start at one x. More settings are more rows
  * (enum row_id, rows[]). Up and Down go along the rows (its own focus
  * group, round), Left and Right change, A changes a choice; B or F6 again
  * close it. It goes by itself when the screen changes (screens.c): what
@@ -26,7 +28,7 @@
 #include "../widget.h"
 #include "gui/action.h"
 
-#define PANEL_CELLS 16	/* the panel's width */
+#define PANEL_CELLS 16	/* the panel's width, and the icons' column */
 #define STEP 5		/* percent per slider step */
 #define BRIGHT_MIN 5	/* the backlight never quite off */
 
@@ -201,7 +203,7 @@ static lv_obj_t *label_new(lv_obj_t *parent, lv_color_t color)
 static void row_new(struct quick *q, lv_obj_t *parent, int id)
 {
 	struct qrow *r = &q->rows[id];
-	lv_obj_t *o = lv_obj_create(parent), *label;
+	lv_obj_t *o = lv_obj_create(parent);
 
 	r->obj = o;
 	lv_obj_remove_style_all(o);
@@ -210,7 +212,7 @@ static void row_new(struct quick *q, lv_obj_t *parent, int id)
 	lv_obj_set_style_pad_hor(o, ui_cell() / 2, 0);
 	lv_obj_set_style_pad_ver(o, ui_px(8), 0);
 	lv_obj_set_style_pad_row(o, ui_px(10), 0);
-	lv_obj_set_style_pad_column(o, ui_px(8), 0);
+	lv_obj_set_style_pad_column(o, ui_icon_gap(), 0);
 	lv_obj_set_style_border_side(o, LV_BORDER_SIDE_BOTTOM, 0);
 	lv_obj_set_style_border_width(o, 1, 0);
 	lv_obj_set_style_border_color(o, UI_COLOR_LINE, 0);
@@ -219,8 +221,8 @@ static void row_new(struct quick *q, lv_obj_t *parent, int id)
 	lv_obj_set_scrollable(o, false);
 	console_focus_box(o);
 
-	label = label_new(o, lv_color_white());
-	lv_label_set_text_fmt(label, "%s  %s", rows[id].symbol, tr(rows[id].name));
+	/* the icon in its slot and the name: one item, a long value goes under it */
+	ui_icon_line_create(o, UI_FONT_MID, rows[id].symbol, tr(rows[id].name), NULL);
 	r->value = label_new(o, rows[id].slider ? UI_COLOR_DIM : UI_COLOR_ACCENT);
 	lv_obj_set_style_max_width(r->value, LV_PCT(100), 0);
 	lv_label_set_long_mode(r->value, LV_LABEL_LONG_MODE_DOTS);
@@ -250,15 +252,16 @@ static void row_new(struct quick *q, lv_obj_t *parent, int id)
 }
 
 /*
- * On lv_layer_top: the screen dimmed, the panel PANEL_CELLS wide at the
- * right edge, the screen's height: the title in the header's rows, the
+ * On lv_layer_top: the screen dimmed, the panel PANEL_CELLS and the icons'
+ * column wide at the right edge, the screen's height: the title in the header's rows, the
  * rows, the hints at the bottom in the footer's.
  */
 static void *quick_init(lv_obj_t *parent, lv_obj_t **root)
 {
 	struct quick *q = calloc(1, sizeof(*q));
 	int32_t w = lv_display_get_horizontal_resolution(lv_display_get_default());
-	int32_t pw = LV_MIN(PANEL_CELLS * ui_cell(), w - 2 * ui_margin());
+	int32_t pw = LV_MIN(PANEL_CELLS * ui_cell() + ui_icon_slot_w(UI_FONT_MID) + ui_icon_gap(),
+			    w - 2 * ui_margin());
 	lv_obj_t *back, *panel, *title, *list;
 
 	if (!q)
@@ -290,9 +293,8 @@ static void *quick_init(lv_obj_t *parent, lv_obj_t **root)
 	lv_obj_set_style_text_color(panel, lv_color_white(), 0);
 	lv_obj_set_scrollable(panel, false);
 
-	title = lv_label_create(panel);
-	lv_obj_set_style_text_font(title, UI_FONT_MID, 0);
-	lv_label_set_text_fmt(title, LV_SYMBOL_SETTINGS "  %s", tr(S_QUICK));
+	/* its icon over the rows' icons */
+	title = ui_icon_line_create(panel, UI_FONT_MID, LV_SYMBOL_SETTINGS, tr(S_QUICK), NULL);
 	lv_obj_align(title, LV_ALIGN_TOP_LEFT, ui_cell() / 2 + ui_px(8),
 		     (ui_header_h() - lv_font_get_line_height(UI_FONT_MID)) / 2);
 
@@ -349,20 +351,22 @@ static void update_audio(struct quick *q, const struct gui_ctx *c)
 }
 
 /* On or off; on: the network it is in, or that it is not in one. Not
- * there (the GO Ultra's USB adapter taken out): said so, A does nothing */
+ * there (the GO Ultra's USB adapter taken out, no daemon): no row. Off
+ * keeps the daemon: the row stays to turn it on again */
 static void update_wifi(struct quick *q, const struct gui_ctx *c)
 {
 	struct qrow *r = &q->rows[Q_WIFI];
+	bool there = c->wifi.available;
 	const char *text;
 
 #ifndef CONFIG_WIFI
-	lv_obj_set_hidden(r->obj, true);
+	there = false;
 #endif
+	lv_obj_set_hidden(r->obj, !there);
 	q->wifi_on = c->wifi.enabled && c->wifi.link != WIFI_OFF;
-	lv_obj_set_style_text_color(r->value, c->wifi.available ? UI_COLOR_ACCENT : UI_COLOR_DIM, 0);
-	if (!c->wifi.available)
-		text = tr(S_WIFI_UNAVAILABLE);
-	else if (!q->wifi_on)
+	if (!there)
+		return;
+	if (!q->wifi_on)
 		text = tr(S_WIFI_OFF);
 	else if (c->wifi.link == WIFI_CONNECTED)
 		text = c->wifi.ssid;
@@ -384,7 +388,8 @@ static void update_sysmon(struct quick *q, const struct gui_ctx *c)
 				 : q->sysmon == SYSMON_FRAMES ? S_SYSMON_FRAMES : S_SYSMON_FULL));
 }
 
-/* The level, a bolt on the charger; A opens the battery's screen */
+/* The level, a bolt on the charger; A opens the battery's screen: there
+ * with a battery the screen reads (a PC without one: no row) */
 static void update_battery(struct quick *q, const struct gui_ctx *c)
 {
 	struct qrow *r = &q->rows[Q_BATTERY];
@@ -394,7 +399,7 @@ static void update_battery(struct quick *q, const struct gui_ctx *c)
 	lv_obj_set_hidden(r->obj, true);
 	return;
 #endif
-	lv_obj_set_hidden(r->obj, !c->power.available);
+	lv_obj_set_hidden(r->obj, !c->power.available || !c->battery.available);
 	if (c->power.capacity >= 0)
 		snprintf(text, sizeof(text), "%s%d%%  " LV_SYMBOL_RIGHT,
 			 c->power.charging ? LV_SYMBOL_CHARGE " " : "", c->power.capacity);
@@ -426,7 +431,7 @@ static void quick_update(void *self, const struct gui_ctx *c, uint32_t changed)
 		update_wifi(q, c);
 	if (changed & CTX_SYSMON)
 		update_sysmon(q, c);
-	if (changed & CTX_POWER)
+	if (changed & (CTX_POWER | CTX_BATTERY))
 		update_battery(q, c);
 	if (changed == CTX_ALL)
 		ui_set_text(q->rows[Q_POWER].value, LV_SYMBOL_RIGHT);
@@ -457,7 +462,7 @@ static void quick_deinit(void *self)
 
 static const struct widget_ops quick_widget = {
 	.name = "quick",
-	.deps = CTX_DISPLAY | CTX_AUDIO | CTX_WIFI | CTX_SYSMON | CTX_POWER,
+	.deps = CTX_DISPLAY | CTX_AUDIO | CTX_WIFI | CTX_SYSMON | CTX_POWER | CTX_BATTERY,
 	.init = quick_init,
 	.update = quick_update,
 	.deinit = quick_deinit,
