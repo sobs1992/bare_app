@@ -7,8 +7,8 @@
  *                   game is closed first, a game in front is refused
  *   quit-game       end the game in front, or the minimised one
  *   back            what B does on a screen: back one screen
- *   open SCREEN     open settings, wifi, bluetooth, battery, files or tasks
- *                   over the one shown
+ *   open SCREEN     open settings, wifi, bluetooth, battery, files, tasks or
+ *                   input (the input test) over the one shown
  *   press NAME      a button of the device held down, as its driver
  *   release NAME    reports it (gp_button_name(): a, l2, f1, up...): a
  *                   test's press for exactly as long as it wants (writing
@@ -69,6 +69,7 @@ static int screen_by_name(const char *name)
 	static const struct { const char *name; enum screen_id id; } screens[] = {
 		{ "settings", SCREEN_SETTINGS }, { "wifi", SCREEN_WIFI }, { "bluetooth", SCREEN_BLUETOOTH },
 		{ "battery", SCREEN_BATTERY }, { "files", SCREEN_FILES }, { "tasks", SCREEN_TASKS },
+		{ "input", SCREEN_INPUT_TEST },
 	};
 	size_t i;
 

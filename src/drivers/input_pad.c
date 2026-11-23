@@ -64,7 +64,8 @@ struct pad {
 	int fd;			/* -1: free slot */
 	int node;
 	struct {
-		uint16_t code;	/* 0: the device has none */
+		bool has;	/* the device has it (ABS_X is code 0) */
+		uint16_t code;
 		int min, max, value;
 	} axis[R_ROLES];
 	uint32_t keys;		/* GP_BIT() of the keys held */
@@ -114,7 +115,7 @@ static bool trigger(const struct pad *d, enum role r, bool was)
 {
 	float t = travel(d, r);
 
-	return d->axis[r].code && (was ? t >= TRIGGER_RELEASE : t > TRIGGER_PRESS);
+	return d->axis[r].has && (was ? t >= TRIGGER_RELEASE : t > TRIGGER_PRESS);
 }
 
 static void report(struct pad *d)
@@ -123,13 +124,13 @@ static void report(struct pad *d)
 	uint32_t buttons = d->keys;
 	int hx = d->axis[R_HAT_X].value, hy = d->axis[R_HAT_Y].value;
 
-	if (d->axis[R_LX].code)
+	if (d->axis[R_LX].has && d->axis[R_LY].has)
 		pad_stick(d->axis[R_LX].value, d->axis[R_LX].min, d->axis[R_LX].max, d->axis[R_LY].value,
 			  d->axis[R_LY].min, d->axis[R_LY].max, &axes[GP_AXIS_LX], &axes[GP_AXIS_LY]);
-	if (d->axis[R_RX].code)
+	if (d->axis[R_RX].has && d->axis[R_RY].has)
 		pad_stick(d->axis[R_RX].value, d->axis[R_RX].min, d->axis[R_RX].max, d->axis[R_RY].value,
 			  d->axis[R_RY].min, d->axis[R_RY].max, &axes[GP_AXIS_RX], &axes[GP_AXIS_RY]);
-	if (d->axis[R_HAT_X].code)
+	if (d->axis[R_HAT_X].has || d->axis[R_HAT_Y].has)
 		buttons |= (hx < 0 ? GP_BIT(GP_LEFT) : 0) | (hx > 0 ? GP_BIT(GP_RIGHT) : 0) |
 			   (hy < 0 ? GP_BIT(GP_UP) : 0) | (hy > 0 ? GP_BIT(GP_DOWN) : 0);
 	d->l2 = trigger(d, R_L2, d->l2);
@@ -162,7 +163,7 @@ static void read_state(struct pad *d)
 			if (has_bit(keys, k->code))
 				d->keys |= GP_BIT(k->button);
 	for (r = 0; r < R_ROLES; r++)
-		if (d->axis[r].code && ioctl(d->fd, EVIOCGABS(d->axis[r].code), &ai) >= 0)
+		if (d->axis[r].has && ioctl(d->fd, EVIOCGABS(d->axis[r].code), &ai) >= 0)
 			d->axis[r].value = ai.value;
 }
 
@@ -201,7 +202,7 @@ static void handle(struct pad *d, const struct input_event *e)
 		}
 	} else if (e->type == EV_ABS) {
 		for (r = 0; r < R_ROLES; r++)
-			if (d->axis[r].code == e->code)
+			if (d->axis[r].has && d->axis[r].code == e->code)
 				d->axis[r].value = e->value;
 	} else if (e->type == EV_SYN && e->code == SYN_DROPPED) {
 		d->dropped = true;
@@ -251,21 +252,65 @@ static bool external(int node)
 	return bus == BUS_USB || bus == BUS_BLUETOOTH;
 }
 
-static void setup_axis(struct pad *d, enum role r, uint16_t code, const uint8_t *abs)
+/* What a device has: its key, axis and property bits, its axes' ranges
+ * (absinfo: per ABS code, NULL: asked of the device) */
+struct caps {
+	const uint8_t *keys, *abs, *props;
+	const struct input_absinfo *absinfo;
+};
+
+/* The gamepad's buttons and a stick; not a pad's motion sensors or touchpad */
+static bool is_pad(const struct caps *c)
+{
+	return has_bit(c->keys, BTN_SOUTH) && has_bit(c->abs, ABS_X) && has_bit(c->abs, ABS_Y) &&
+	       !has_bit(c->props, INPUT_PROP_ACCELEROMETER) && !has_bit(c->props, INPUT_PROP_POINTER);
+}
+
+static void setup_axis(struct pad *d, const struct caps *c, enum role r, uint16_t code)
 {
 	struct input_absinfo ai;
 
-	if (!has_bit(abs, code) || ioctl(d->fd, EVIOCGABS(code), &ai) < 0 || ai.maximum <= ai.minimum)
+	if (!has_bit(c->abs, code))
 		return;
+	if (c->absinfo)
+		ai = c->absinfo[code];
+	else if (ioctl(d->fd, EVIOCGABS(code), &ai) < 0)
+		return;
+	if (ai.maximum <= ai.minimum)
+		return;
+	d->axis[r].has = true;
 	d->axis[r].code = code;
 	d->axis[r].min = ai.minimum;
 	d->axis[r].max = ai.maximum;
 	d->axis[r].value = ai.value;
 }
 
+/* Which axis is what (the file's comment) */
+static void setup(struct pad *d, const struct caps *c)
+{
+	setup_axis(d, c, R_LX, ABS_X);
+	setup_axis(d, c, R_LY, ABS_Y);
+	if (has_bit(c->abs, ABS_RX) && has_bit(c->abs, ABS_RY)) {
+		setup_axis(d, c, R_RX, ABS_RX);
+		setup_axis(d, c, R_RY, ABS_RY);
+		setup_axis(d, c, R_L2, ABS_Z);
+		setup_axis(d, c, R_R2, ABS_RZ);
+	} else if (has_bit(c->abs, ABS_Z) && has_bit(c->abs, ABS_RZ)) {
+		setup_axis(d, c, R_RX, ABS_Z);
+		setup_axis(d, c, R_RY, ABS_RZ);
+	}
+	if (!d->axis[R_L2].has) {
+		setup_axis(d, c, R_L2, ABS_BRAKE);
+		setup_axis(d, c, R_R2, ABS_GAS);
+	}
+	setup_axis(d, c, R_HAT_X, ABS_HAT0X);
+	setup_axis(d, c, R_HAT_Y, ABS_HAT0Y);
+}
+
 static bool open_node(struct pads *p, int node)
 {
 	uint8_t keys[KEY_MAX / 8 + 1] = { 0 }, abs[ABS_MAX / 8 + 1] = { 0 }, props[INPUT_PROP_MAX / 8 + 1] = { 0 };
+	struct caps c = { keys, abs, props, NULL };
 	struct pad *d = NULL;
 	char path[32], name[128] = "";
 	int fd, i;
@@ -285,8 +330,7 @@ static bool open_node(struct pads *p, int node)
 	ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys);
 	ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(abs)), abs);
 	ioctl(fd, EVIOCGPROP(sizeof(props)), props);
-	if (!has_bit(keys, BTN_SOUTH) || !has_bit(abs, ABS_X) || !has_bit(abs, ABS_Y) ||
-	    has_bit(props, INPUT_PROP_ACCELEROMETER) || has_bit(props, INPUT_PROP_POINTER)) {
+	if (!is_pad(&c)) {
 		close(fd);
 		return false;
 	}
@@ -294,23 +338,7 @@ static bool open_node(struct pads *p, int node)
 	d->p = p;
 	d->fd = fd;
 	d->node = node;
-	setup_axis(d, R_LX, ABS_X, abs);
-	setup_axis(d, R_LY, ABS_Y, abs);
-	if (has_bit(abs, ABS_RX) && has_bit(abs, ABS_RY)) {
-		setup_axis(d, R_RX, ABS_RX, abs);
-		setup_axis(d, R_RY, ABS_RY, abs);
-		setup_axis(d, R_L2, ABS_Z, abs);
-		setup_axis(d, R_R2, ABS_RZ, abs);
-	} else if (has_bit(abs, ABS_Z) && has_bit(abs, ABS_RZ)) {
-		setup_axis(d, R_RX, ABS_Z, abs);
-		setup_axis(d, R_RY, ABS_RZ, abs);
-	}
-	if (!d->axis[R_L2].code) {
-		setup_axis(d, R_L2, ABS_BRAKE, abs);
-		setup_axis(d, R_R2, ABS_GAS, abs);
-	}
-	setup_axis(d, R_HAT_X, ABS_HAT0X, abs);
-	setup_axis(d, R_HAT_Y, ABS_HAT0Y, abs);
+	setup(d, &c);
 	ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name);
 	if (ioctl(fd, EVIOCGRAB, 1) < 0)
 		LOGW(TAG, "%s: not grabbed: %s", path, strerror(errno));
@@ -319,8 +347,34 @@ static bool open_node(struct pads *p, int node)
 	report(d);
 	report_devices(p);
 	LOGI(TAG, "%s: \"%s\" as pad %d, right stick %s, triggers %s", path, name, (int)(d - p->pad),
-	     d->axis[R_RX].code == ABS_RX ? "RX/RY" : d->axis[R_RX].code ? "Z/RZ" : "none",
-	     d->axis[R_L2].code == ABS_Z ? "Z/RZ" : d->axis[R_L2].code ? "brake/gas" : "buttons");
+	     !d->axis[R_RX].has ? "none" : d->axis[R_RX].code == ABS_RX ? "RX/RY" : "Z/RZ",
+	     !d->axis[R_L2].has ? "buttons" : d->axis[R_L2].code == ABS_Z ? "Z/RZ" : "brake/gas");
+	return true;
+}
+
+bool pad_test(const struct pad_params *params, const uint8_t *keys, const uint8_t *abs, const uint8_t *props,
+	      const struct input_absinfo *absinfo, const struct input_event *ev, int n)
+{
+	static struct pads p;
+	struct caps c = { keys, abs, props, absinfo };
+	struct pad *d = &p.pad[0];
+	int i;
+
+	if (!keys) {		/* the same pad goes on */
+		for (i = 0; i < n; i++)
+			handle(d, &ev[i]);
+		return true;
+	}
+	memset(&p, 0, sizeof(p));
+	p.keys = params && params->keys ? params->keys : pad_keys_default;
+	d->p = &p;
+	d->fd = -1;
+	if (!is_pad(&c))
+		return false;
+	setup(d, &c);
+	report(d);
+	for (i = 0; i < n; i++)
+		handle(d, &ev[i]);
 	return true;
 }
 

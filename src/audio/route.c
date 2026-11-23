@@ -19,6 +19,11 @@
  * An output that fails (the device busy: a game plays to it itself; the
  * headphones gone) is tried again RETRY_MS later; meanwhile the sound goes
  * to the device if it can.
+ *
+ * Sound comes while the loopback's playback side runs (its substream 0,
+ * the one the capture side hears: /proc/asound/cardN/pcm0p/sub0/status).
+ * The capture side gives silence in time whether anybody plays or not,
+ * so what it gives tells nothing.
  */
 #include "route.h"
 
@@ -62,6 +67,7 @@ static struct {
 	char play[32], capture[32];
 	char device[64];
 	void *cap;
+	int status_fd;		/* the playback side's status in procfs, -1 none */
 	route_listener cb;
 	void *cb_ud;
 	route_opener opener;
@@ -69,7 +75,8 @@ static struct {
 	int hp_rate, hp_channels;
 	unsigned hp_seq;	/* changes with every route_set_headphones() */
 	atomic_int volume;
-} rt = { .lock = PTHREAD_MUTEX_INITIALIZER, .cb_lock = PTHREAD_MUTEX_INITIALIZER, .volume = 100 };
+} rt = { .lock = PTHREAD_MUTEX_INITIALIZER, .cb_lock = PTHREAD_MUTEX_INITIALIZER, .status_fd = -1,
+	 .volume = 100 };
 
 /* The output, the route thread's */
 struct out {
@@ -336,6 +343,21 @@ static void out_write(struct out *o, const int16_t *buf, int n)
 	dev_write(o, buf, n);
 }
 
+/* Somebody plays into the loopback now (no status: as if so) */
+static bool playing(void)
+{
+	char buf[32];
+	ssize_t n;
+
+	if (rt.status_fd < 0 || lseek(rt.status_fd, 0, SEEK_SET) < 0)
+		return true;
+	n = read(rt.status_fd, buf, sizeof(buf) - 1);
+	if (n <= 0)
+		return true;
+	buf[n] = '\0';
+	return !strncmp(buf, "state: RUNNING", 14) || !strncmp(buf, "state: DRAINING", 15);
+}
+
 /* ---- the thread ------------------------------------------------------------- */
 
 static void *route_thread(void *ud)
@@ -351,7 +373,8 @@ static void *route_thread(void *ud)
 	o.dev_params.lead = PASS_LEAD;
 	while (atomic_load(&rt.running)) {
 		if (pcm_alsa.read(rt.cap, buf, CHUNK) == 0) {
-			last_sound = now_ms();
+			if (playing())
+				last_sound = now_ms();
 		} else {
 			/* nothing plays into the loopback: silence goes on in time */
 			memset(buf, 0, sizeof(buf));
@@ -374,11 +397,16 @@ static void *route_thread(void *ud)
 static bool start(void)
 {
 	struct pcm_alsa_params cap = { 0 };
-	int rate = ROUTE_RATE;
+	char status[64];
+	int rate = ROUTE_RATE, card;
 
 	if (route_loopback(rt.play, rt.capture, sizeof(rt.play)) < 0) {
 		LOGW(TAG, "no loopback (snd-aloop)");
 		return false;
+	}
+	if (sscanf(rt.play, "/dev/snd/pcmC%dD0p", &card) == 1) {
+		snprintf(status, sizeof(status), "/proc/asound/card%d/pcm0p/sub0/status", card);
+		rt.status_fd = open(status, O_RDONLY | O_CLOEXEC);
 	}
 	cap.device = rt.capture;
 	rt.cap = pcm_alsa.open(&cap, &rate);
@@ -388,6 +416,9 @@ static bool start(void)
 	}
 	if (!rt.cap) {
 		LOGW(TAG, "%s does not open", rt.capture);
+		if (rt.status_fd >= 0)
+			close(rt.status_fd);
+		rt.status_fd = -1;
 		return false;
 	}
 	atomic_store(&rt.running, true);
@@ -395,6 +426,9 @@ static bool start(void)
 		atomic_store(&rt.running, false);
 		pcm_alsa.close(rt.cap);
 		rt.cap = NULL;
+		if (rt.status_fd >= 0)
+			close(rt.status_fd);
+		rt.status_fd = -1;
 		return false;
 	}
 	rt.thread_on = true;
@@ -409,6 +443,9 @@ static void stop(void)
 	rt.thread_on = false;
 	pcm_alsa.close(rt.cap);
 	rt.cap = NULL;
+	if (rt.status_fd >= 0)
+		close(rt.status_fd);
+	rt.status_fd = -1;
 	LOGI(TAG, "stopped");
 }
 

@@ -23,3 +23,11 @@ extern const struct hal_input_ops input_pad;
 /* Exposed for the unit tests: a stick's position in -1..1 from its two
  * axes' values and ranges, with a round dead zone */
 void pad_stick(int x, int xmin, int xmax, int y, int ymin, int ymax, float *ox, float *oy);
+/* A device of these capabilities without a device (absinfo: per ABS code,
+ * ABS_CNT of them), fed events as it would send them; it reports to
+ * core/input as pad 0. keys NULL: the last one goes on with ev. false: it
+ * is no pad */
+struct input_absinfo;
+struct input_event;
+bool pad_test(const struct pad_params *params, const uint8_t *keys, const uint8_t *abs, const uint8_t *props,
+	      const struct input_absinfo *absinfo, const struct input_event *ev, int n);

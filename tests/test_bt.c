@@ -23,6 +23,7 @@
  * from a pad.
  */
 #include <dbus/dbus.h>
+#include <linux/input.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1109,6 +1110,114 @@ static void on_pad_input(const struct gp_event *e, void *ud)
 	}
 }
 
+static void bit(uint8_t *bits, unsigned n)
+{
+	bits[n / 8] |= (uint8_t)(1u << (n % 8));
+}
+
+static void ev(struct input_event *e, int *n, int type, int code, int value)
+{
+	e[*n] = (struct input_event){ .type = (uint16_t)type, .code = (uint16_t)code, .value = value };
+	(*n)++;
+	if (type != EV_SYN) {
+		e[*n] = (struct input_event){ .type = EV_SYN, .code = SYN_REPORT };
+		(*n)++;
+	}
+}
+
+/* The driver on devices as the kernel's drivers give them, through core/input */
+static void test_pad_driver(void)
+{
+	static const struct evdev_key_map keys_ogu[] = {
+		{ BTN_EAST, GP_A }, { BTN_SOUTH, GP_B }, { BTN_MODE, GP_F6 }, { BTN_START, GP_F1 }, { 0 }
+	};
+	const struct pad_params params = { .keys = keys_ogu };
+	struct input_config cfg = { .repeat_delay_ms = 400, .repeat_period_ms = 120,
+				    .stick_press = 0.5f, .stick_release = 0.3f, .stick_deadzone = 0.15f };
+	uint8_t keys[KEY_MAX / 8 + 1], abs[ABS_MAX / 8 + 1], props[INPUT_PROP_MAX / 8 + 1];
+	struct input_absinfo ai[ABS_CNT];
+	struct input_event e[32];
+	struct mainloop *ml = mainloop_new("pad");
+	int n = 0;
+
+	input_init(ml, &cfg, NULL, NULL);
+	/* an Xbox pad over Bluetooth LE through hid-generic */
+	memset(keys, 0, sizeof(keys));
+	memset(abs, 0, sizeof(abs));
+	memset(props, 0, sizeof(props));
+	memset(ai, 0, sizeof(ai));
+	bit(keys, BTN_SOUTH), bit(keys, BTN_EAST), bit(keys, BTN_MODE), bit(keys, BTN_START);
+	for (int a = ABS_X; a <= ABS_RZ; a++)
+		if (a != ABS_RX && a != ABS_RY) {
+			bit(abs, (unsigned)a);
+			ai[a] = (struct input_absinfo){ .minimum = 0, .maximum = 65535, .value = 32768 };
+		}
+	bit(abs, ABS_BRAKE), bit(abs, ABS_GAS), bit(abs, ABS_HAT0X), bit(abs, ABS_HAT0Y);
+	ai[ABS_BRAKE] = ai[ABS_GAS] = (struct input_absinfo){ .minimum = 0, .maximum = 1023 };
+	ai[ABS_HAT0X] = ai[ABS_HAT0Y] = (struct input_absinfo){ .minimum = -1, .maximum = 1 };
+	ev(e, &n, EV_ABS, ABS_X, 65535);		/* ABS_X is code 0: still the left stick */
+	ev(e, &n, EV_ABS, ABS_Z, 0);		/* the right stick left */
+	ev(e, &n, EV_ABS, ABS_GAS, 1023);	/* R2 */
+	ev(e, &n, EV_ABS, ABS_HAT0Y, 1);	/* down */
+	ev(e, &n, EV_KEY, BTN_EAST, 1);		/* A by its place */
+	ev(e, &n, EV_KEY, BTN_MODE, 1);		/* Home: F6 */
+	CHECK(pad_test(&params, keys, abs, props, ai, e, n));
+	CHECK(NEAR(input_axis(GP_AXIS_LX), 1) && NEAR(input_axis(GP_AXIS_RX), -1));
+	CHECK(NEAR(input_axis(GP_AXIS_LY), 0) && NEAR(input_axis(GP_AXIS_RY), 0));
+	CHECK(input_buttons_physical() == (GP_BIT(GP_R2) | GP_BIT(GP_DOWN) | GP_BIT(GP_A) | GP_BIT(GP_F6)));
+	/* let go: the trigger under 30 % of its way, the rest at rest */
+	n = 0;
+	ev(e, &n, EV_ABS, ABS_X, 32768);
+	ev(e, &n, EV_ABS, ABS_Z, 32768);
+	ev(e, &n, EV_ABS, ABS_GAS, 400);		/* 39 %: still held */
+	ev(e, &n, EV_ABS, ABS_HAT0Y, 0);
+	ev(e, &n, EV_KEY, BTN_EAST, 0);
+	ev(e, &n, EV_KEY, BTN_MODE, 0);
+	ev(e, &n, EV_ABS, ABS_X, 65535);
+	CHECK(pad_test(NULL, NULL, NULL, NULL, NULL, e, n));
+	CHECK(input_buttons_physical() == GP_BIT(GP_R2) && NEAR(input_axis(GP_AXIS_LX), 1));
+	n = 0;
+	ev(e, &n, EV_ABS, ABS_GAS, 200);		/* 20 %: let go */
+	ev(e, &n, EV_ABS, ABS_X, 32768);
+	CHECK(pad_test(NULL, NULL, NULL, NULL, NULL, e, n));
+	CHECK(input_buttons_physical() == 0 && NEAR(input_axis(GP_AXIS_LX), 0));
+
+	/* a DualSense (hid-playstation): RX/RY the right stick, Z/RZ the triggers */
+	memset(abs, 0, sizeof(abs));
+	memset(ai, 0, sizeof(ai));
+	for (int a = ABS_X; a <= ABS_RZ; a++) {
+		bit(abs, (unsigned)a);
+		ai[a] = (struct input_absinfo){ .minimum = 0, .maximum = 255,
+						.value = a == ABS_Z || a == ABS_RZ ? 0 : 128 };
+	}
+	n = 0;
+	ev(e, &n, EV_ABS, ABS_RY, 255);		/* the right stick down */
+	ev(e, &n, EV_ABS, ABS_Z, 255);		/* L2, not the right stick */
+	CHECK(pad_test(NULL, keys, abs, props, ai, e, n));
+	/* 8 bits: the middle is 127.5, 128 is off by 0.004 */
+	CHECK(fabsf(input_axis(GP_AXIS_RY) - 1) < 0.01f && fabsf(input_axis(GP_AXIS_RX)) < 0.01f);
+	CHECK(input_buttons_physical() == GP_BIT(GP_L2));
+	n = 0;
+	ev(e, &n, EV_ABS, ABS_Z, 0);
+	CHECK(pad_test(NULL, NULL, NULL, NULL, NULL, e, n));
+	CHECK(input_buttons_physical() == 0);
+
+	/* its motion sensors and touchpad are no pads */
+	bit(props, INPUT_PROP_ACCELEROMETER);
+	CHECK(!pad_test(NULL, keys, abs, props, ai, e, 0));
+	memset(props, 0, sizeof(props));
+	bit(props, INPUT_PROP_POINTER);
+	CHECK(!pad_test(NULL, keys, abs, props, ai, e, 0));
+	/* nor what has no gamepad buttons */
+	memset(props, 0, sizeof(props));
+	memset(keys, 0, sizeof(keys));
+	bit(keys, BTN_LEFT);
+	CHECK(!pad_test(NULL, keys, abs, props, ai, e, 0));
+	input_report_pad(0, 0, NULL);
+	input_deinit();
+	mainloop_free(ml);
+}
+
 static void test_pads(void)
 {
 	struct input_config cfg = { .repeat_delay_ms = 400, .repeat_period_ms = 120,
@@ -1188,6 +1297,7 @@ int main(void)
 	test_resample();
 	test_model_pcm();
 	test_pad_battery();
+	test_pad_driver();
 	test_pads();
 	test_kind_error();
 	test_model();
