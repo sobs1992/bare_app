@@ -56,18 +56,16 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				RU("Л. стик  ходьба (до упора — бег)    R1  огонь    A  открыть    B  бег (крестовиной)    L2/R2  оружие    Y  карта\n"
 				   "F1  меню    F2  загрузка    F3  сохранение (A на слоте — имя само)    F5  свернуть\n"
 				   "F5 (держать)  монитор системы    F6 (держать)  выйти") },
+	[S_DOOM_HINT_ONE]   = { "Stick  turn, walk (all the way: run)    D-pad  walk, strafe    R1  fire    A  use    B  run (D-pad)    L2/R2  weapon\n"
+				"Y  map    F1  menu    F2  quick load    F3  quick save (A on a slot: named for you)    F5  minimise\n"
+				"F5 (hold)  system monitor    F6 (hold)  quit"
+				RU("Стик  поворот, ходьба (до упора — бег)    крестовина  ходьба, шаг вбок    R1  огонь    A  открыть    B  бег (крестовиной)    L2/R2  оружие\n"
+				   "Y  карта    F1  меню    F2  загрузка    F3  сохранение (A на слоте — имя само)    F5  свернуть\n"
+				   "F5 (держать)  монитор системы    F6 (держать)  выйти") },
 	[S_DOOM_NO_WAD_FMT] = { "No Doom IWAD file:\n%s\nB  back"
 				RU("Нет IWAD-файла Doom:\n%s\nB  назад") },
 	[S_HOMM3]           = { "Heroes III" RU("Герои III") },
-	[S_HOMM3_HINT]      = { "A  click    Y  right click    B  cancel    X  accept    L1  zoom\n"
-				"F1  options    F2  Ctrl    F3  Shift    F4  end turn    L2 R2  volume\n"
-				"F5  minimise    F6 (hold)  quit\n"
-				"F5 (hold)  system monitor"
-				RU("A  клик    Y  правый клик    B  отмена    X  да    L1  масштаб\n"
-				   "F1  меню    F2  Ctrl    F3  Shift    F4  конец хода    L2 R2  громкость\n"
-				   "F5  свернуть    F6 (держать)  выйти\n"
-				   "F5 (держать)  монитор системы") },
-	[S_HOMM3_HINT_OGU]  = { "A  click    Y  right click    B  cancel    X  accept    L1  zoom    R1  next hero\n"
+	[S_HOMM3_HINT]      = { "A  click    Y  right click    B  cancel    X  accept    L1  zoom    R1  next hero\n"
 				"L2  wait, next town    R2  spells    D-pad  in lists: the row    F1  options (save, load)\n"
 				"F2  Ctrl (one off)    F3  Shift (split)    F4  end turn\n"
 				"F5  minimise    F6 (hold)  quit    F5 (hold)  system monitor"
@@ -76,11 +74,11 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				   "F2  Ctrl (одного)    F3  Shift (поровну)    F4  конец хода\n"
 				   "F5  свернуть    F6 (держать)  выйти    F5 (держать)  монитор системы") },
 	[S_HALFLIFE]        = { "Half-Life" },
-	[S_HALFLIFE_HINT]   = { "Stick  look    D-pad  walk    R1  fire    A  use    B  jump    X  duck    Y  flashlight    L1  reload    L2/R2  weapon\n"
-				"F1  menu (again: back to the game)    F2  quick load    F3  quick save    F4  secondary fire\n"
+	[S_HALFLIFE_HINT]   = { "Stick  look    D-pad  walk    R1  fire    L1  secondary fire    A  use    B  jump    X  duck    Y  flashlight    L2/R2  weapon\n"
+				"F1  menu (again: back to the game)    F2  quick load    F3  quick save    F4  reload\n"
 				"F5  minimise    F6 (hold)  quit    F5 (hold)  system monitor"
-				RU("Стик  обзор    крестовина  ходьба    R1  огонь    A  действие    B  прыжок    X  присесть    Y  фонарик    L1  перезарядка    L2/R2  оружие\n"
-				   "F1  меню (ещё раз — в игру)    F2  загрузка    F3  быстрое сохранение    F4  второй режим огня\n"
+				RU("Стик  обзор    крестовина  ходьба    R1  огонь    L1  второй режим огня    A  действие    B  прыжок    X  присесть    Y  фонарик    L2/R2  оружие\n"
+				   "F1  меню (ещё раз — в игру)    F2  загрузка    F3  быстрое сохранение    F4  перезарядка\n"
 				   "F5  свернуть    F6 (держать)  выйти    F5 (держать)  монитор системы") },
 	[S_HALFLIFE_HINT_OGU] = { "R1  fire    L1  secondary fire    A  use    B  jump    X  duck    Y  flashlight    L2/R2  weapon\n"
 				"D-pad  up reload, down last weapon, left walk slowly, right spray\n"

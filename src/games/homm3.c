@@ -3,8 +3,8 @@
  * vcmi, GPLv2) built with its bare_app link. VCMI draws in software into
  * an SDL window kept in memory (dummy video driver) and sends it fitted to
  * the frame as the platform's "homm3.view" says, or a 1:1 part of it around
- * the cursor; the gamepad drives it as an SDL game controller, with the F
- * keys "homm3.keys" names (platform game_opts).
+ * the cursor; the gamepad drives it as an SDL game controller, laid out
+ * alike on every board (homm3_label()).
  */
 #include <errno.h>
 #include <limits.h>
@@ -28,11 +28,6 @@
  *           windows need; the frame is the part the cursor points at
  *   fit     the same screen whole in the frame, each axis by itself
  *           (854x480: 854x600 squashed down only), L1 a 1:1 magnifier
- * homm3.keys, Heroes III's F keys:
- *   oga     (default) F1, F2 held: Ctrl, Shift; F3 cancel, F4 options,
- *           F5 minimise
- *   ogu     F1 minimise, F2, F3 held: Ctrl, Shift; F4 accept, F5 cancel or
- *           end the turn; the right stick as the D-pad
  */
 static bool opt_is(const struct platform *pf, const char *key, const char *value)
 {
@@ -110,8 +105,11 @@ static struct game_proc *homm3_start(int entry, const struct game_env *ge)
 		game_vars_add(&env, "BARE_APP_VCMI_NATIVE=1");
 	else if (opt_is(ge->pf, "homm3.view", "fit"))
 		game_vars_add(&env, "BARE_APP_VCMI_FIT=1");
-	if (opt_is(ge->pf, "homm3.keys", "ogu"))
-		game_vars_add(&env, "BARE_APP_VCMI_KEYS=ogu");
+	/* VCMI's keys of a handheld (patches 0010, 0018; named after the GO
+	 * Ultra, the first to have them): L2 and R2 the game's, a right stick
+	 * the D-pad. The volume is the quick menu's (F6) where the device has
+	 * no keys for it (the GO Advance) */
+	game_vars_add(&env, "BARE_APP_VCMI_KEYS=ogu");
 	struct game_spawn s = { .path = CONFIG_GAME_HOMM3_PROGRAM, .argv = argv, .env = env.v,
 				.dir = homm3_data(), .width = ge->width, .height = ge->height,
 				/* a USB keyboard and mouse as they are (VCMI patch 0012) */
@@ -122,18 +120,6 @@ static struct game_proc *homm3_start(int entry, const struct game_env *ge)
 	return game_proc_start(&s);
 }
 
-static enum str_id homm3_hint(const struct platform *pf)
-{
-	return opt_is(pf, "homm3.keys", "ogu") ? S_HOMM3_HINT_OGU : S_HOMM3_HINT;
-}
-
-/* L2 and R2 the volume on the GO Advance; the GO Ultra has volume keys, and
- * its L2 and R2 are the game's (VCMI 0018: wait, cast a spell) */
-static bool homm3_trigger_volume(const struct platform *pf)
-{
-	return !opt_is(pf, "homm3.keys", "ogu");
-}
-
 /* F5, as in every game (F1 is the game's options) */
 static enum gp_button homm3_minimize(const struct platform *pf)
 {
@@ -142,16 +128,17 @@ static enum gp_button homm3_minimize(const struct platform *pf)
 }
 
 /* What its buttons do: VCMI's bare_app platform (package vcmi, patches 0001,
- * 0016, 0017, 0018): the row of F keys alike on both boards (F1 the game's
- * options, as in every game), the right stick scrolls as the D-pad, whose
- * Up and Down choose a list's row; on the GO Ultra L2 waits, R2 casts */
+ * 0016, 0017, 0018), alike on every board: the row of F keys (F1 the game's
+ * options, as in every game), L2 waits, R2 casts, a right stick scrolls as
+ * the D-pad, whose Up and Down choose a list's row */
 static const char *homm3_label(int entry, int c, const struct platform *pf)
 {
 	static const enum str_id common[GAME_CONTROLS] = {
 		[GP_UP] = S_H3_SCROLL_ROWS, [GP_DOWN] = S_H3_SCROLL_ROWS, [GP_LEFT] = S_CTL_SCROLL,
 		[GP_RIGHT] = S_CTL_SCROLL, [GP_A] = S_CTL_LCLICK, [GP_Y] = S_H3_RCLICK,
 		[GP_B] = S_H3_CANCEL, [GP_X] = S_H3_HERO_OK, [GP_R1] = S_H3_NEXT_HERO,
-		[GP_L1] = S_CTL_MAGNIFY, [GP_SELECT] = S_H3_CANCEL, [GP_START] = S_H3_OPTIONS,
+		[GP_L1] = S_CTL_MAGNIFY, [GP_L2] = S_H3_WAIT, [GP_R2] = S_H3_SPELL,
+		[GP_SELECT] = S_H3_CANCEL, [GP_START] = S_H3_OPTIONS,
 		[GAME_STICK_LEFT] = S_CTL_CURSOR, [GAME_STICK_RIGHT] = S_CTL_SCROLL,
 	};
 	static const enum str_id f_row[GP_F6 - GP_F1 + 1] = {
@@ -160,14 +147,11 @@ static const char *homm3_label(int entry, int c, const struct platform *pf)
 	enum str_id s = 0;
 
 	(void)entry;
+	(void)pf;
 	if (c < 0 || c >= GAME_CONTROLS)
 		return NULL;
 	if (c >= GP_F1 && c <= GP_F6)
 		s = f_row[c - GP_F1];
-	else if (c == GP_L2 && opt_is(pf, "homm3.keys", "ogu"))
-		s = S_H3_WAIT;		/* the GO Ultra's are the game's (VCMI 0018) */
-	else if (c == GP_R2 && opt_is(pf, "homm3.keys", "ogu"))
-		s = S_H3_SPELL;
 	else
 		s = common[c];
 	/* 0 is a string too: only the ones set above */
@@ -187,15 +171,14 @@ const struct game_def game_homm3 = {
 	.id = "homm3",
 	.title = S_HOMM3,
 	.hint = S_HOMM3_HINT,
-	.trigger_volume = true,
+	/* L2 and R2 are the game's (wait, cast a spell) */
+	.trigger_volume = false,
 	/* a game of turns: the map scrolls as well at 30 */
 	.fps_limit = 30,
 	.info = homm3_info,
 	.missing = homm3_missing,
 	.watch = homm3_game,
 	.start = homm3_start,
-	.hint_for = homm3_hint,
 	.minimize_for = homm3_minimize,
-	.trigger_volume_for = homm3_trigger_volume,
 	.label = homm3_label,
 };
