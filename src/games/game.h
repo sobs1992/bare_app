@@ -13,6 +13,7 @@
  */
 #pragma once
 
+#include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -44,6 +45,20 @@ struct game_info {
 	float gyro_counts;
 	int fps_limit;		/* as game_def.fps_limit */
 	bool gpu_top;		/* as game_def.gpu_top */
+};
+
+/*
+ * Where an entry keeps what is its own (game_def.storage): its files on the
+ * games card, a directory deleting the game removes (its saved games stay),
+ * and the directories of its saved games and settings, which deleting
+ * starts it afresh (what it needs there it makes again, as on its first
+ * start).
+ */
+#define GAME_DATA_MAX 6
+struct game_storage {
+	char files[PATH_MAX];			/* "" none: its files are in the image */
+	char data[GAME_DATA_MAX][PATH_MAX];
+	int n_data;
 };
 
 struct game_def {
@@ -104,6 +119,9 @@ struct game_def {
 	 * may change with the next call.
 	 */
 	const char *(*label)(int entry, int c, const struct platform *pf);
+	/* Optional: where the entry's files and saved games are; NULL: not known
+	 * (its options offer no deleting) */
+	void (*storage)(int entry, struct game_storage *st);
 };
 
 /* game_def.label(): the sticks after the buttons */
@@ -174,6 +192,11 @@ bool game_gpu_parse(const char *value, const char *who);
 /* The entry WHAT names: its directory's name (monkey1), its title, its
  * game_key() or, for a game of its own, its id (heroes3); false if none */
 bool game_find(const char *what, struct game_ref *out);
+/* Its storage (game_def.storage), *st zeroed first; false if not known */
+bool game_storage(struct game_ref g, struct game_storage *st);
+/* One more data directory into st (the game's storage callback), cut ones
+ * and those past GAME_DATA_MAX left out */
+void game_storage_add(struct game_storage *st, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 /* Why it cannot start into buf; false if nothing is missing */
 bool game_missing_text(struct game_ref g, char *buf, size_t size);
 /* Nothing it needs is missing: its files are there (the menu shows only these) */

@@ -2,6 +2,7 @@
 #include "game.h"
 
 #include <limits.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -106,6 +107,29 @@ const char *game_key(struct game_ref g, char buf[GAME_KEY_SIZE])
 	}
 	snprintf(buf, GAME_KEY_SIZE, "%08x", (unsigned)h);
 	return buf;
+}
+
+bool game_storage(struct game_ref g, struct game_storage *st)
+{
+	memset(st, 0, sizeof(*st));
+	if (!g.def || !g.def->storage)
+		return false;
+	g.def->storage(g.entry, st);
+	return true;
+}
+
+void game_storage_add(struct game_storage *st, const char *fmt, ...)
+{
+	va_list ap;
+	int n;
+
+	if (st->n_data == GAME_DATA_MAX)
+		return;
+	va_start(ap, fmt);
+	n = vsnprintf(st->data[st->n_data], sizeof(st->data[0]), fmt, ap);
+	va_end(ap);
+	if (n > 0 && (size_t)n < sizeof(st->data[0]))
+		st->n_data++;
 }
 
 const char *game_log_name(struct game_ref g, char *buf, size_t size)

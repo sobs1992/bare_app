@@ -9,6 +9,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <limits.h>
+#include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +26,8 @@
  * ones depends on the order the directory lists them). 16 were all of
  * them by 2026-11-19, with Fallout 1 and 2, Shade and NFSU */
 #define WINE_MAX_GAMES 64
+/* "saves" lines of a wine.ini (game_def.storage: two more of its own) */
+#define WINE_SAVES_MAX (GAME_DATA_MAX - 2)
 
 struct wine_game {
 	char dir[PATH_MAX];
@@ -36,6 +39,10 @@ struct wine_game {
 	bool trigger_volume;		/* "volume = triggers": L2, R2 */
 	int fps_limit;			/* "fps_limit": frames a second, 0 none */
 	bool gpu_top;			/* "gpu = top": the GPU at its top clock (game_def.gpu_top) */
+	/* "saves": its saved games and settings in the Windows user's profile
+	 * (C:\users\<user>), relative to it, "/" between the parts */
+	char saves[WINE_SAVES_MAX][160];
+	int n_saves;
 	/* [keys] as written: a control's action or a stick's use, "" not
 	 * given; the D-pad's use, the sticks' direction keys ([0] stick_up..,
 	 * [1] rstick_up..) */
@@ -69,6 +76,30 @@ static void section_value(struct wine_game *g, const char *section, const char *
 		i = !strcasecmp(section, "labels.ru");
 		snprintf(g->labels[i][c], sizeof(g->labels[i][c]), "%s", value);
 	}
+}
+
+/* A "saves" path: in the profile, "/" between its parts, never above it */
+static void add_saves(struct wine_game *g, const char *value)
+{
+	char path[160], *p;
+
+	if (g->n_saves == WINE_SAVES_MAX) {
+		LOGW(TAG, "%s: more than %d \"saves\", %s left out", g->dir, WINE_SAVES_MAX, value);
+		return;
+	}
+	snprintf(path, sizeof(path), "%s", value);
+	for (p = path; *p; p++)
+		if (*p == '\\')
+			*p = '/';
+	while (path[0] && path[strlen(path) - 1] == '/')
+		path[strlen(path) - 1] = '\0';
+	if (!path[0] || path[0] == '/' || strstr(path, ":") || !strcmp(path, "..") ||
+	    !strncmp(path, "../", 3) || strstr(path, "/../") ||
+	    (strlen(path) >= 3 && !strcmp(path + strlen(path) - 3, "/.."))) {
+		LOGW(TAG, "%s: saves = %s? (a path in the profile, not above it)", g->dir, value);
+		return;
+	}
+	snprintf(g->saves[g->n_saves++], sizeof(g->saves[0]), "%s", path);
 }
 
 /* name, exe and hint of wine.ini before its first [section], then the
@@ -106,6 +137,8 @@ static bool ini_value(const char *section, const char *key, const char *value, v
 		g->fps_limit = game_fps_limit_parse(value, g->dir);
 	else if (!strcasecmp(key, "gpu"))
 		g->gpu_top = game_gpu_parse(value, g->dir);
+	else if (!strcasecmp(key, "saves"))
+		add_saves(g, value);
 	return true;
 }
 
@@ -155,6 +188,8 @@ static int wine_scan(void)
 		g->minimize = -1;
 		g->trigger_volume = false;
 		g->fps_limit = 0;
+		g->gpu_top = false;
+		g->n_saves = 0;
 		if (!read_ini(g))
 			continue;
 		if (g->cover[0] != '/') {	/* relative to the game, cover.png by default */
@@ -398,6 +433,30 @@ static struct game_proc *wine_start(int i, const struct game_env *ge)
 
 /* L2 and R2 are the game's (wine.ini [keys]) unless "volume = triggers"; F5
  * minimises unless "minimize" names another F key */
+/*
+ * Its files: its directory on /games. Its saved games and settings: the
+ * tree bare_app_wine keeps beside the prefix (<prefix's directory>/games/
+ * <its directory's name>: what "writable" names, made again from the card
+ * on the next start) and the "saves" of wine.ini in the Windows user's
+ * profile in the prefix (drive_c/users/<user>: Wine's user is ours).
+ */
+static void wine_storage(int i, struct game_storage *st)
+{
+	const struct wine_game *g = i >= 0 && i < count ? &found[i] : NULL;
+	const char *prefix = game_setting("BARE_APP_WINE_PREFIX", CONFIG_GAME_WINE_PREFIX);
+	const char *slash = strrchr(prefix, '/'), *base;
+	const struct passwd *pw = getpwuid(geteuid());
+
+	if (!g)
+		return;
+	base = strrchr(g->dir, '/');
+	snprintf(st->files, sizeof(st->files), "%s", g->dir);
+	game_storage_add(st, "%.*s/games/%s", slash ? (int)(slash - prefix) : 0, prefix,
+			 base ? base + 1 : g->dir);
+	for (int k = 0; k < g->n_saves && pw; k++)
+		game_storage_add(st, "%s/drive_c/users/%s/%s", prefix, pw->pw_name, g->saves[k]);
+}
+
 const struct game_def game_wine = {
 	.id = "wine",
 	.hint = S_WINE_HINT,
@@ -407,4 +466,5 @@ const struct game_def game_wine = {
 	.watch = wine_games,
 	.start = wine_start,
 	.label = wine_label,
+	.storage = wine_storage,
 };

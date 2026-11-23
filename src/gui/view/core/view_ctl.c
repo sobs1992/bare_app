@@ -6,6 +6,8 @@
  *                   name such as monkey2, a title, a key); a minimised
  *                   game is closed first, a game in front is refused
  *   quit-game       end the game in front, or the minimised one
+ *   options WHAT    open the options of the game WHAT names (as Y on its
+ *                   tile)
  *   back            what B does on a screen: back one screen
  *   open SCREEN     open settings, wifi, bluetooth, battery, files, tasks or
  *                   input (the input test) over the one shown
@@ -63,6 +65,26 @@ static void launch(const char *what)
 #endif
 }
 
+static void options(const char *what)
+{
+#ifdef CONFIG_GAMES
+	struct game_ref g;
+
+	if (!game_find(what, &g)) {
+		LOGW(TAG, "options %s: no such game", what);
+		return;
+	}
+	if (view_game_in_front()) {
+		LOGW(TAG, "options %s: a game is in front", what);
+		return;
+	}
+	view_game_select(g);
+	gui_action_post(ACT_OPEN_SCREEN, SCREEN_OPTIONS);
+#else
+	LOGW(TAG, "options %s: no games in this build", what);
+#endif
+}
+
 /* A screen "open" names, -1 if none */
 static int screen_by_name(const char *name)
 {
@@ -98,6 +120,8 @@ static void line(char *l)
 		*arg++ = '\0';
 	if (!strcmp(l, "launch") && arg && *arg) {
 		launch(arg);
+	} else if (!strcmp(l, "options") && arg && *arg) {
+		options(arg);
 	} else if (!strcmp(l, "quit-game")) {
 		if (view_game_in_front())
 			view_game_quit();

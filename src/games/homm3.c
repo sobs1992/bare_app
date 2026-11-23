@@ -167,6 +167,17 @@ static void homm3_info(int entry, struct game_info *gi)
 	gi->cover = game_cover_in(cover, sizeof(cover), homm3_game());
 }
 
+/* Its files: the game's directory; VCMI's saved games, settings and cache
+ * under its XDG directories (homm3_start()) */
+static void homm3_storage(int entry, struct game_storage *st)
+{
+	(void)entry;
+	snprintf(st->files, sizeof(st->files), "%s", homm3_game());
+	game_storage_add(st, "%s/vcmi", homm3_data());
+	game_storage_add(st, "%s/config/vcmi", homm3_data());
+	game_storage_add(st, "%s/cache/vcmi", homm3_data());
+}
+
 const struct game_def game_homm3 = {
 	.id = "homm3",
 	.title = S_HOMM3,
@@ -181,4 +192,5 @@ const struct game_def game_homm3 = {
 	.start = homm3_start,
 	.minimize_for = homm3_minimize,
 	.label = homm3_label,
+	.storage = homm3_storage,
 };

@@ -414,6 +414,19 @@ static struct game_proc *native_start(int i, const struct game_env *ge)
 	return game_proc_start(&s);
 }
 
+/* Its files: the ini's directory unless it is in the image (/usr); its
+ * saved games and settings: its data directory (HOME) */
+static void native_storage(int i, struct game_storage *st)
+{
+	const struct native_game *g = i >= 0 && i < count ? &found[i] : NULL;
+
+	if (!g)
+		return;
+	if (strncmp(g->dir, "/usr/", 5))
+		snprintf(st->files, sizeof(st->files), "%s", g->dir);
+	game_storage_add(st, "%s/%s", game_setting("BARE_APP_NATIVE_DATA", CONFIG_GAME_NATIVE_DATA), g->id);
+}
+
 const struct game_def game_native = {
 	.id = "native",
 	.hint = S_NATIVE_HINT,
@@ -423,4 +436,5 @@ const struct game_def game_native = {
 	.watch = native_dirs,
 	.start = native_start,
 	.label = native_label,
+	.storage = native_storage,
 };

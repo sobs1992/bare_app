@@ -134,6 +134,32 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				  RU("Отчёт сохранён в памяти приставки (карты игр сейчас нет):") },
 	[S_GAME_ERR_REPORT] = { "To tell of the error, save a report (Y) and send it."
 				RU("Чтобы сообщить об ошибке, сохраните отчёт (Y) и отправьте его.") },
+	[S_OPT_DATA]        = { "The game's data" RU("Данные игры") },
+	[S_OPT_FILES]       = { "The game on the card" RU("Игра на карте") },
+	[S_OPT_SAVES]       = { "Saved games and settings" RU("Сохранения и настройки") },
+	[S_OPT_COUNTING]    = { "counting..." RU("считаю...") },
+	[S_OPT_NONE]        = { "none" RU("нет") },
+	[S_OPT_DEL_DATA]    = { "Delete saved games and settings" RU("Удалить сохранения и настройки") },
+	[S_OPT_DEL_GAME]    = { "Delete the game" RU("Удалить игру") },
+	[S_OPT_DEL_GAME_ASK_FMT] = { "Delete \"%s\" from the games card (%s)? Its saved games stay in the "
+				     "device's memory: they come back if the game is put on the card again."
+				     RU("Удалить игру «%s» с карты игр (%s)? Сохранения останутся в памяти "
+					"приставки и вернутся, если поставить игру снова.") },
+	[S_OPT_FREES]       = { "It frees" RU("Освободится") },
+	[S_OPT_DEL_DATA_ASK_FMT] = { "Delete the saved games and settings of \"%s\"? The game starts "
+				     "afresh, as at its first start. Deleted:"
+				     RU("Удалить сохранения и настройки игры «%s»? Игра начнётся заново, как "
+					"при первом запуске. Будут удалены:") },
+	[S_OPT_CLOSES_GAME] = { "The game, minimised now, is closed." RU("Свёрнутая игра будет закрыта.") },
+	[S_OPT_DELETING]    = { "deleting..." RU("удаляю...") },
+	[S_OPT_GAME_DELETED_FMT] = { "\"%s\" deleted" RU("Игра «%s» удалена") },
+	[S_OPT_DATA_DELETED] = { "Saved games and settings deleted" RU("Сохранения и настройки удалены") },
+	[S_OPT_DELETE_FAILED] = { "Could not delete all of it" RU("Не всё удалось удалить") },
+	[S_UNIT_B]          = { "B" RU("Б") },
+	[S_UNIT_KB]         = { "KB" RU("КБ") },
+	[S_UNIT_MB]         = { "MB" RU("МБ") },
+	[S_UNIT_GB]         = { "GB" RU("ГБ") },
+	[S_UNIT_TB]         = { "TB" RU("ТБ") },
 	[S_REPORT_FAILED]   = { "The report could not be saved" RU("Не удалось сохранить отчёт") },
 	[S_GAME_LOG_NONE]   = { "The log could not be read." RU("Журнал прочитать не удалось.") },
 	[S_VOLUME]          = { "Volume" RU("Громкость") },

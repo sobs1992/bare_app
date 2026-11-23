@@ -25,6 +25,10 @@
 #include "games/game_errors.h"
 #endif
 #include "gui/action.h"
+#ifdef CONFIG_GAME_WINE
+#include <pwd.h>
+#include <sys/stat.h>
+#endif
 #include "gui/control/control.h"
 #include "gui/ctx.h"
 #include "services/config.h"
@@ -4660,6 +4664,67 @@ static void test_game_errors(void)
 }
 #endif
 
+#ifdef CONFIG_GAME_WINE
+/*
+ * game_storage() of a Windows game: its directory on the games card, the
+ * tree beside the prefix, each "saves" in the Windows user's profile ("\"
+ * made "/", a trailing "/" dropped); what would leave the profile (a
+ * "..", an absolute path, a drive) is left out, as are "saves" past the
+ * room.
+ */
+static void test_wine_storage(void)
+{
+	extern const struct game_def game_wine;
+	char root[] = "/tmp/bare_app_test_wsXXXXXX", path[256], want[512];
+	struct game_ref g = { &game_wine, 0 };
+	const struct passwd *pw = getpwuid(geteuid());
+	struct game_storage st;
+	FILE *f;
+
+	CHECK(mkdtemp(root) != NULL && pw != NULL);
+	if (!pw)
+		return;
+	snprintf(path, sizeof(path), "%s/monkey1", root);
+	CHECK(mkdir(path, 0755) == 0);
+	snprintf(path, sizeof(path), "%s/monkey1/wine.ini", root);
+	f = fopen(path, "w");
+	CHECK(f != NULL);
+	if (!f)
+		return;
+	fputs("name = Monkey\nexe = m.exe\n"
+	      "saves = Documents\\Telltale Games\\monkey1\\\n"
+	      "saves = ../../etc\nsaves = Documents/../../x\nsaves = /etc\nsaves = C:/windows\n"
+	      "saves = AppData/Local/inXile entertainment/The Bard's Tale\n"
+	      "saves = a\nsaves = b\nsaves = c\n", f);
+	fclose(f);
+	setenv("BARE_APP_WINE_GAMES", root, 1);
+	setenv("BARE_APP_WINE_PREFIX", "/data/wine/prefix", 1);
+	CHECK(game_entries(&game_wine, true) == 1);
+	CHECK(game_storage(g, &st));
+	snprintf(want, sizeof(want), "%s/monkey1", root);
+	CHECK(!strcmp(st.files, want));
+	CHECK(st.n_data == 5);	/* the tree and 4 "saves": c past the room */
+	CHECK(!strcmp(st.data[0], "/data/wine/games/monkey1"));
+	snprintf(want, sizeof(want), "/data/wine/prefix/drive_c/users/%s/Documents/Telltale Games/monkey1",
+		 pw->pw_name);
+	CHECK(!strcmp(st.data[1], want));
+	snprintf(want, sizeof(want),
+		 "/data/wine/prefix/drive_c/users/%s/AppData/Local/inXile entertainment/The Bard's Tale",
+		 pw->pw_name);
+	CHECK(!strcmp(st.data[2], want));
+	CHECK(strstr(st.data[3], "/a") && strstr(st.data[4], "/b"));
+	for (int i = 0; i < st.n_data; i++)
+		CHECK(!strstr(st.data[i], "..") && !strstr(st.data[i], "/etc") && !strstr(st.data[i], ":"));
+	unsetenv("BARE_APP_WINE_PREFIX");
+	unsetenv("BARE_APP_WINE_GAMES");
+	unlink(path);
+	snprintf(path, sizeof(path), "%s/monkey1", root);
+	rmdir(path);
+	rmdir(root);
+	game_entries(&game_wine, true);
+}
+#endif
+
 int main(void)
 {
 	test_joystick();
@@ -4694,6 +4759,7 @@ int main(void)
 #endif
 #ifdef CONFIG_GAME_WINE
 	test_game_labels();
+	test_wine_storage();
 #ifdef CONFIG_GAME_HALFLIFE
 	test_halflife_labels();
 #endif

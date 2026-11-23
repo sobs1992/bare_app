@@ -510,6 +510,15 @@ static enum str_id halflife_hint(const struct platform *pf)
 	return preset && !strcmp(preset, "odroid_go_ultra_2") ? S_HALFLIFE_HINT_OGU : S_HALFLIFE_HINT;
 }
 
+/* Its files: the game's directory (valve and the rest); its saved games
+ * and settings: Xash3D's data directory */
+static void halflife_storage(int entry, struct game_storage *st)
+{
+	(void)entry;
+	snprintf(st->files, sizeof(st->files), "%s", halflife_game());
+	game_storage_add(st, "%s", halflife_data());
+}
+
 const struct game_def game_halflife = {
 	.id = "halflife",
 	.title = S_HALFLIFE,
@@ -526,4 +535,5 @@ const struct game_def game_halflife = {
 	.start = halflife_start,
 	.label = halflife_label,
 	.hint_for = halflife_hint,
+	.storage = halflife_storage,
 };

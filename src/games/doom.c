@@ -125,6 +125,19 @@ static enum str_id doom_hint(const struct platform *pf)
 	return sticks && !strcmp(sticks, "one") ? S_DOOM_HINT_ONE : S_DOOM_HINT;
 }
 
+/* Its IWAD is in the image (or BARE_APP_DOOM_WAD's): no files to delete;
+ * its saved games and settings in its directory */
+static void doom_storage(int entry, struct game_storage *st)
+{
+	const char *home = getenv("HOME");
+
+	(void)entry;
+	if (!strncmp(CONFIG_GAME_DOOM_DIR, "~/", 2))
+		game_storage_add(st, "%s/%s", home && *home ? home : "/tmp", CONFIG_GAME_DOOM_DIR + 2);
+	else
+		game_storage_add(st, "%s", CONFIG_GAME_DOOM_DIR);
+}
+
 const struct game_def game_doom = {
 	.id = "doom",
 	.title = S_DOOM,
@@ -144,4 +157,5 @@ const struct game_def game_doom = {
 	.start = doom_start,
 	.hint_for = doom_hint,
 	.label = doom_label,
+	.storage = doom_storage,
 };
