@@ -61,6 +61,24 @@ enum str_id {
 	S_UPD_FAILED_FMT,	/* "%s": what went wrong */
 	S_UPD_STEP_CHECK, S_UPD_STEP_VERIFY, S_UPD_STEP_FORMAT, S_UPD_STEP_UNPACK, S_UPD_STEP_KEEP,
 	S_UPD_STEP_BOOT,
+	/* installing games (screens/install.c) */
+	S_INSTALL_GAMES, S_INST_HOW, S_INST_FOUND, S_INST_EMPTY, S_INST_RESCAN,
+	S_INST_NEW, S_INST_THERE, S_INST_UNKNOWN, S_INST_INSTALLER_SHORT, S_INST_INSTALLER, S_INST_NO_PROGRAM,
+	S_INST_ASK_FMT,		/* "%s": the game */
+	S_INST_REPLACE_FMT,	/* "%s": the game */
+	S_INST_UNKNOWN_ASK_FMT,	/* "%s %s": the folder, the program */
+	S_INST_PICK_FMT,	/* "%s": the folder */
+	S_INST_RUNNING_FMT,	/* "%s %d %d %s": the game, step, steps, what it does */
+	S_INST_RUNNING_NOTE,
+	S_INST_DONE_FMT,	/* "%s": the game */
+	S_INST_SKIPPED_FMT,	/* "%s": what was left out */
+	S_INST_FAILED_FMT,	/* "%s": what went wrong */
+	S_INST_ERR_GONE, S_INST_ERR_UNKNOWN,
+	S_INST_ERR_EXISTS_FMT,	/* "%s": the card's folder */
+	S_INST_ERR_ROOM_FMT,	/* "%s": MiB */
+	S_INST_ERR_CARD,
+	S_INST_STEP_FIND, S_INST_STEP_FILES, S_INST_STEP_EXTRAS, S_INST_STEP_COVER, S_INST_STEP_PREPARE,
+	S_INST_STEP_DATA, S_INST_STEP_FINISH,
 	S_VOLUME, S_OUTPUT, S_OUT_AUTO, S_OUT_SPEAKER, S_OUT_HEADPHONES,
 	S_OUT_AUTO_NOW_FMT,	/* "%s": S_NOW_* */
 	S_NOW_SPEAKER, S_NOW_HEADPHONES,

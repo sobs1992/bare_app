@@ -50,6 +50,7 @@ static const struct widget_ops *const screen_ops[SCREEN_COUNT] = {
 #endif
 #ifdef CONFIG_SCREEN_SETTINGS
 	[SCREEN_UPDATE] = &update_screen,
+	[SCREEN_INSTALL] = &install_screen,
 #endif
 #ifdef CONFIG_SCREEN_WIFI
 	[SCREEN_WIFI] = &wifi_screen,

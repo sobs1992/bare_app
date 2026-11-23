@@ -78,6 +78,9 @@ struct platform {
 	 * NULL: no updates. */
 	const char *ab_state;
 	const char *system_update;
+	/* Installs the games copied onto the card: "<cmd> scan", "<cmd>
+	 * install PATH ..." (the SDK's /usr/bin/game-install). NULL: none. */
+	const char *game_install;
 	/* settings file ("~/" = $HOME), NULL: nothing is kept between runs */
 	const char *config_path;
 	/* the battery's history ("~/" = $HOME): "<path>.hist", "<path>.procs"

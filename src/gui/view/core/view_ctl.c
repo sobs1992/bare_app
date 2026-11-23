@@ -92,7 +92,7 @@ static int screen_by_name(const char *name)
 	static const struct { const char *name; enum screen_id id; } screens[] = {
 		{ "settings", SCREEN_SETTINGS }, { "wifi", SCREEN_WIFI }, { "bluetooth", SCREEN_BLUETOOTH },
 		{ "battery", SCREEN_BATTERY }, { "files", SCREEN_FILES }, { "tasks", SCREEN_TASKS },
-		{ "input", SCREEN_INPUT_TEST }, { "update", SCREEN_UPDATE },
+		{ "input", SCREEN_INPUT_TEST }, { "update", SCREEN_UPDATE }, { "install", SCREEN_INSTALL },
 	};
 	size_t i;
 

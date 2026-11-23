@@ -193,6 +193,61 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_UPD_STEP_UNPACK] = { "unpacking the system" RU("распаковка системы") },
 	[S_UPD_STEP_KEEP]   = { "carrying the settings over" RU("перенос настроек") },
 	[S_UPD_STEP_BOOT]   = { "the last steps" RU("последние шаги") },
+	[S_INSTALL_GAMES]   = { "Install games" RU("Установка игр") },
+	[S_INST_HOW]        = { "Copy the game's folder from a computer into the install folder of the games card "
+				"(USB disk), then pick it here."
+				RU("Скопируйте папку игры с компьютера в папку install на карте игр (через "
+				   "«USB-диск»), затем выберите её здесь.") },
+	[S_INST_FOUND]      = { "In the install folder" RU("В папке install") },
+	[S_INST_EMPTY]      = { "The install folder of the games card is empty, or there is none."
+				RU("Папка install на карте игр пуста или её нет.") },
+	[S_INST_RESCAN]     = { "Look again" RU("Обновить") },
+	[S_INST_NEW]        = { "install" RU("установить") },
+	[S_INST_THERE]      = { "installed" RU("уже есть") },
+	[S_INST_UNKNOWN]    = { "unknown" RU("неизвестная") },
+	[S_INST_INSTALLER_SHORT] = { "installer" RU("установщик") },
+	[S_INST_INSTALLER]  = { "An installer is not run on the device: install the game on a computer and copy "
+				"its folder." RU("Установщики на приставке не запускаются: установите игру на "
+				"компьютере и скопируйте её папку.") },
+	[S_INST_NO_PROGRAM] = { "No Windows program (.exe) in this folder" RU("В этой папке нет программы Windows (.exe)") },
+	[S_INST_ASK_FMT]    = { "Install \"%s\"? Its folder is moved from install into the games, with the "
+				"device's settings for it."
+				RU("Установить «%s»? Папка игры переедет из install к остальным играм, "
+				   "с настройками для приставки.") },
+	[S_INST_REPLACE_FMT] = { "\"%s\" is on the card already. Install it again? Its folder on the card is "
+				 "replaced by this one; its saved games stay."
+				 RU("«%s» уже есть на карте. Установить заново? Её папка на карте будет заменена "
+				    "этой, сохранения останутся.") },
+	[S_INST_UNKNOWN_ASK_FMT] = { "The device has no settings for \"%s\": it is installed as a Windows game "
+				     "that starts %s. It may not work, or need its controls set."
+				     RU("Для игры «%s» у приставки нет готовых настроек. Она будет установлена как "
+					"Windows-игра, запускающая %s. Она может не заработать или потребовать "
+					"настройки управления.") },
+	[S_INST_PICK_FMT]   = { "The program that starts \"%s\":" RU("Программа, которая запускает «%s»:") },
+	[S_INST_RUNNING_FMT] = { "Installing \"%s\", step %d of %d: %s" RU("Устанавливаю «%s», шаг %d из %d: %s") },
+	[S_INST_RUNNING_NOTE] = { "Do not turn the device off until it is done." RU("Не выключайте приставку, пока установка не закончится.") },
+	[S_INST_DONE_FMT]   = { "The game \"%s\" is installed and is on the home screen now."
+				RU("Игра «%s» установлена и появилась на главном экране.") },
+	[S_INST_SKIPPED_FMT] = { "Left out (the recipe takes them from a computer): %s"
+				 RU("Не сделано (рецепт берёт это с компьютера): %s") },
+	[S_INST_FAILED_FMT] = { "The game could not be installed: %s" RU("Не удалось установить игру: %s") },
+	[S_INST_ERR_GONE]   = { "its folder or its program is not in the install folder any more."
+				RU("её папки или программы больше нет в папке install.") },
+	[S_INST_ERR_UNKNOWN] = { "the device does not know this game: choose its program."
+				 RU("приставка не знает эту игру, выберите её программу.") },
+	[S_INST_ERR_EXISTS_FMT] = { "the card has the folder %s already (another game, or an old copy of this one)."
+				    RU("на карте уже есть папка %s (другая игра или старая копия этой).") },
+	[S_INST_ERR_ROOM_FMT] = { "the games card has not enough room: the game needs %s MB."
+				  RU("на карте игр не хватает места, игре нужно %s МБ.") },
+	[S_INST_ERR_CARD]   = { "the games card cannot be written. It may be damaged: check it on a computer."
+				RU("на карту игр не удаётся записать. Возможно, она повреждена: проверьте её на компьютере.") },
+	[S_INST_STEP_FIND]  = { "finding the game" RU("поиск игры") },
+	[S_INST_STEP_FILES] = { "moving its files" RU("перенос файлов") },
+	[S_INST_STEP_EXTRAS] = { "the device's settings" RU("настройки для приставки") },
+	[S_INST_STEP_COVER] = { "its cover" RU("обложка") },
+	[S_INST_STEP_PREPARE] = { "preparing the game" RU("подготовка игры") },
+	[S_INST_STEP_DATA]  = { "its files in the memory" RU("файлы в памяти приставки") },
+	[S_INST_STEP_FINISH] = { "the last steps" RU("последние шаги") },
 	[S_UNIT_B]          = { "B" RU("Б") },
 	[S_UNIT_KB]         = { "KB" RU("КБ") },
 	[S_UNIT_MB]         = { "MB" RU("МБ") },

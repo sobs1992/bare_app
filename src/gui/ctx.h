@@ -39,6 +39,7 @@ enum screen_id {
 	SCREEN_BATTERY,		/* the battery: its history, the current, what drew it */
 	SCREEN_BLUETOOTH,	/* Bluetooth: devices paired and nearby, pairing */
 	SCREEN_UPDATE,		/* the system's version, updates into the other A/B slot */
+	SCREEN_INSTALL,		/* games copied onto the card installed (game-install) */
 	SCREEN_COUNT
 };
 
@@ -58,6 +59,7 @@ enum ctx_section {
 	CTX_BATTERY	= 1u << 12,
 	CTX_BT		= 1u << 13,
 	CTX_UPDATE	= 1u << 14,
+	CTX_INSTALL	= 1u << 15,
 	CTX_ALL		= 0xffffffffu,
 };
 
@@ -70,6 +72,34 @@ struct update_file {
 	char version[48];	/* its update.ini's VERSION: "<built> <SDK commit>" */
 };
 enum update_state { UPDATE_IDLE, UPDATE_RUNNING, UPDATE_DONE, UPDATE_FAILED };
+
+/* What the card's install folder holds (ctl_install, game-install scan) */
+#define INSTALL_ENTRIES_MAX 16
+#define INSTALL_EXES_MAX 8
+enum install_entry_state {
+	INSTALL_NEW,		/* a game of a recipe, not on the card yet */
+	INSTALL_THERE,		/* ...on the card already: replaced if asked */
+	INSTALL_UNKNOWN,	/* no recipe: a Windows game, its program chosen */
+	INSTALL_INSTALLER,	/* an installer (.exe): not installed on the device */
+};
+struct install_entry {
+	char path[256];			/* the folder (or file) in the install folder */
+	char recipe[32];		/* its games.manifest section, "" none */
+	char title[64];			/* the game's name, or the folder's */
+	enum install_entry_state state;
+	int n_exes;			/* UNKNOWN: its programs, the likeliest first */
+	char exes[INSTALL_EXES_MAX][96];
+};
+enum install_state { INSTALL_IDLE, INSTALL_RUNNING, INSTALL_DONE, INSTALL_FAILED };
+/* why an install failed (game-install's "fail CODE ARG"; result: ARG) */
+enum install_fail {
+	INSTALL_FAIL_OTHER,	/* result: game-install's own words */
+	INSTALL_FAIL_GONE,	/* the folder or its program left the install folder */
+	INSTALL_FAIL_UNKNOWN,	/* no recipe, no program chosen */
+	INSTALL_FAIL_EXISTS,	/* result: the card's folder that is taken */
+	INSTALL_FAIL_ROOM,	/* result: the MiB the game needs */
+	INSTALL_FAIL_CARD,	/* the card cannot be written */
+};
 #define WIFI_SSID_MAX 32
 #define WIFI_MAX_NETS 16
 #define RECENT_MAX 16		/* games the home screen remembers the order of */
@@ -251,6 +281,19 @@ struct gui_ctx {
 		int percent;		/* of the unpacking, -1 none */
 		char result[160];	/* the version installed, or what went wrong */
 	} update;
+	struct {
+		bool available;		/* the platform installs games (game_install) */
+		int n;			/* entries of the install folder */
+		struct install_entry entries[INSTALL_ENTRIES_MAX];
+		unsigned seq;		/* scans done (ACT_INSTALL_SCAN) */
+		enum install_state state;	/* of the install */
+		int step, steps;
+		char step_name[16];	/* find, files, extras, cover, prepare, data, finish */
+		char result[160];	/* the game's name, or what went wrong */
+		enum install_fail fail;	/* FAILED: why */
+		int n_skipped;		/* what its recipe names and was not there */
+		char skipped[256];
+	} install;
 	struct {
 		bool available;		/* in this build */
 		bool shown;		/* the monitor is over the screen (F5 held) */

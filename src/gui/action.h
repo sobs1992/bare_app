@@ -62,6 +62,8 @@ enum gui_action_type {
 	ACT_UPDATE_SCAN,	/* the slots' versions and the update files again (ctl_update) */
 	ACT_UPDATE_INSTALL,	/* arg = update.files[] index: install it into the other slot */
 	ACT_UPDATE_ROLLBACK,	/* the other slot from the next start, then restart */
+	ACT_INSTALL_SCAN,	/* what the card's install folder holds again (ctl_install) */
+	ACT_INSTALL_GAME,	/* arg = INSTALL_ARG(entry, program or -1, replace) */
 };
 
 /* ACT_SET_CONTROL: button of the device, enum gp_button it is for the game (GP_NONE: none) */
@@ -82,6 +84,13 @@ enum gui_action_type {
 #define ACT_STICK_SENS_ARG(stick, percent) ((stick) | (percent) << 8)
 #define ACT_STICK_SENS_STICK(arg) ((arg) & 0xff)
 #define ACT_STICK_SENS_PERCENT(arg) (((arg) >> 8) & 0xffff)
+
+/* ACT_INSTALL_GAME: install.entries[entry], its exes[exe] for a game without a
+ * recipe (-1 none), the game on the card replaced or not */
+#define INSTALL_ARG(entry, exe, replace) ((entry) | ((exe) + 1) << 8 | !!(replace) << 16)
+#define INSTALL_ARG_ENTRY(arg) ((arg) & 0xff)
+#define INSTALL_ARG_EXE(arg) ((((arg) >> 8) & 0xff) - 1)
+#define INSTALL_ARG_REPLACE(arg) (((arg) >> 16) & 1)
 
 struct gui_action {
 	enum gui_action_type type;

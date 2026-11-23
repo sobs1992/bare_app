@@ -162,4 +162,5 @@ const struct platform platform_ogu = {
 	.report = "/usr/sbin/bare-report",
 	.ab_state = "/usr/sbin/ab-state",
 	.system_update = "/usr/sbin/system-update",
+	.game_install = "/usr/bin/game-install",
 };

@@ -39,6 +39,8 @@ static void toast_done(lv_timer_t *t)
 void ui_toast(const char *text)
 {
 	lv_obj_t *box = lv_label_create(lv_layer_top());
+	int32_t max = lv_obj_get_width(lv_layer_top()) - 2 * ui_margin();
+	lv_point_t size;
 	lv_timer_t *t;
 
 	lv_obj_set_style_bg_opa(box, LV_OPA_90, 0);
@@ -46,8 +48,12 @@ void ui_toast(const char *text)
 	lv_obj_set_style_radius(box, ui_px(8), 0);
 	lv_obj_set_style_pad_all(box, ui_px(10), 0);
 	lv_obj_set_style_text_font(box, UI_FONT_MID, 0);
-	/* a long one in lines within the screen's margins */
-	lv_obj_set_style_max_width(box, lv_obj_get_width(lv_layer_top()) - 2 * ui_margin(), 0);
+	/* a long one in lines within the screen's margins: the width set, so
+	 * that the height is the lines' (a max_width alone sized it for the
+	 * unwrapped text and cut the third line off) */
+	lv_text_get_size(&size, text, UI_FONT_MID, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+	if (size.x + 2 * ui_px(10) > max)
+		lv_obj_set_width(box, max);
 	lv_obj_set_style_text_align(box, LV_TEXT_ALIGN_CENTER, 0);
 	lv_label_set_text(box, text);
 	lv_obj_align(box, LV_ALIGN_BOTTOM_MID, 0, -footer_height());

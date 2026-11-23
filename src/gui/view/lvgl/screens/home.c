@@ -67,6 +67,10 @@ static const struct entry entries[] = {
 #ifdef CONFIG_SCREEN_USB_DISK
 	{ LV_SYMBOL_USB, S_USB_DISK, ACT_OPEN_SCREEN, SCREEN_USB_DISK, VIDEO_NONE, true, { 0 }, false },
 #endif
+#ifdef CONFIG_SCREEN_SETTINGS
+	/* the games copied onto the card installed: where the platform does */
+	{ LV_SYMBOL_PLUS, S_INSTALL_GAMES, ACT_OPEN_SCREEN, SCREEN_INSTALL, VIDEO_NONE, false, { 0 }, false },
+#endif
 #ifdef CONFIG_SCREEN_FILES
 	{ LV_SYMBOL_DIRECTORY, S_FILES, ACT_OPEN_SCREEN, SCREEN_FILES, VIDEO_NONE, false, { 0 }, false },
 #endif
@@ -171,8 +175,14 @@ static void build_menu(void)
 #endif
 	n_games = n_menu;
 	sort_games();
-	for (i = 0; i < N_ENTRIES; i++)
+	for (i = 0; i < N_ENTRIES; i++) {
+		const struct gui_ctx *c = view_ctx();
+
+		if (entries[i].action == ACT_OPEN_SCREEN && entries[i].arg == SCREEN_INSTALL &&
+		    !(c && c->install.available))
+			continue;
 		menu[n_menu++] = entries[i];
+	}
 }
 
 static const char *entry_text(const struct entry *en)
