@@ -16,7 +16,9 @@
  * buttons 1.5 cells from row 12, the footer from row 14.
  *
  * X on a game opens its controls (screens/controls.c), Y its options
- * (screens/options.c).
+ * (screens/options.c). Built again on the way back, home and the library
+ * give the focus back to what had it (focus_remember()); back from the
+ * library, to "All games".
  *
  * A minimised game has a pause mark; picking another entry that needs
  * the video layer (another game) or the games partition (the USB disk)
@@ -253,6 +255,46 @@ struct home {
 static struct home *home;	/* one home screen at a time */
 static lv_obj_t *library_scr;	/* the library's screen while it is there */
 
+/*
+ * What had the focus on home or in the library last (focus_changed()). Built
+ * again, back from a screen it opened (a round button's, a game's controls
+ * or options, a game played), the screen gives the focus back to it if it
+ * shows it. An entry is found by what it is, menu[] being built anew: a
+ * game by its key, a round button by what it does.
+ */
+static struct {
+	bool set;
+	bool library;			/* the "All games" tile */
+	char game[GAME_KEY_SIZE];	/* a game's tile: its key; "" none */
+	enum gui_action_type action;	/* else a round button's */
+	int arg;
+	bool power;
+} focused;
+
+static void focus_remember(const struct entry *en)
+{
+	focused.set = true;
+	focused.library = en == &library_entry;
+	if (en->game.def)
+		game_key(en->game, focused.game);
+	else
+		focused.game[0] = '\0';
+	focused.action = en->action;
+	focused.arg = en->arg;
+	focused.power = en->power;
+}
+
+static bool focus_remembered(const struct entry *en)
+{
+	char key[GAME_KEY_SIZE];
+
+	if (!focused.set || focused.library != (en == &library_entry))
+		return false;
+	if (en->game.def || focused.game[0])
+		return en->game.def && focused.game[0] && !strcmp(game_key(en->game, key), focused.game);
+	return en->action == focused.action && en->arg == focused.arg && en->power == focused.power;
+}
+
 /* A colour of its own for a game without a cover, from its title */
 static lv_color_t title_color(const char *title)
 {
@@ -296,6 +338,7 @@ static void focus_changed(lv_obj_t *obj, const struct entry *en)
 	} else if ((i = index_of(home->buttons, home->n_buttons, obj)) >= 0) {
 		home->last_button = i;
 	}
+	focus_remember(en);
 	lv_label_set_text(home->title, entry_text(en));
 	set_action(en);
 }
@@ -555,8 +598,8 @@ static void *screen_init(lv_obj_t **root, bool library)
 	int32_t w = lv_display_get_horizontal_resolution(disp);
 	int32_t u = ui_cell(), round = ROUND_HALVES * u / 2;
 	int32_t frame = focus_reach(), margin = ui_margin();
-	lv_obj_t *scr, *focus = NULL, *lib_tile = NULL;
-	int shown = 0;
+	lv_obj_t *scr, *focus = NULL, *lib_tile = NULL, *minimized_tile = NULL;
+	int shown = 0, t;
 	size_t i;
 
 	home = calloc(1, sizeof(*home));
@@ -624,7 +667,7 @@ static void *screen_init(lv_obj_t **root, bool library)
 			home->tile_entry[home->n_tiles] = &menu[i];
 			home->tiles[home->n_tiles++] = o;
 			if (minimized)
-				focus = o;
+				minimized_tile = o;
 		} else if (!library) {
 			if (n_games && !home->n_buttons) {	/* the row ends in "All games" */
 				o = lib_tile = tile_new(home->row, &library_entry, false);
@@ -646,13 +689,22 @@ static void *screen_init(lv_obj_t **root, bool library)
 	if (library)
 		library_scr = scr;
 	/* back from the library (still the screen shown while this one is
-	 * built): its tile; else the game that is minimised, else the first */
+	 * built): its tile; else what had the focus last, if it is here; else
+	 * the game that is minimised, else the first */
 	if (lib_tile && library_scr && lv_screen_active() == library_scr)
 		focus = lib_tile;
+	for (t = 0; !focus && t < home->n_tiles; t++)
+		if (focus_remembered(home->tile_entry[t]))
+			focus = home->tiles[t];
+	for (t = 0; !focus && t < home->n_buttons; t++)
+		if (focus_remembered(home->button_entry[t]))
+			focus = home->buttons[t];
+	if (!focus)
+		focus = minimized_tile;
 	if (!focus)
 		focus = home->n_tiles ? home->tiles[0] : home->n_buttons ? home->buttons[0] : NULL;
 	if (focus) {
-		int t = index_of(home->tiles, home->n_tiles, focus);
+		t = index_of(home->tiles, home->n_tiles, focus);
 
 		/* the group focused its first object before it had our events */
 		lv_group_focus_obj(focus);
