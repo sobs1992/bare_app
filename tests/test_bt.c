@@ -1,5 +1,5 @@
 /*
- * Bluetooth: the BlueZ driver's mirror of bluetoothd fed with the D-Bus
+ * Bluetooth and gamepads. Bluetooth: the BlueZ driver's mirror of bluetoothd fed with the D-Bus
  * messages bluetoothd sends (built here), and the service's policies with
  * a driver of the test's own, through the service's and ctl_bt's real
  * entries (actions in, events and notifications out):
@@ -11,6 +11,11 @@
  *   - toasts: a paired device that comes or goes by itself, never one
  *     being paired or connected, nothing for the first list; a pairing
  *     the user cancelled is no failure
+ * Gamepads (drivers/input_pad.c, core/input.c): a pad's stick with its
+ * round dead zone; a pad and the device's own controls as sources side by
+ * side: a button held by either is held, a stick is where the one pushed
+ * furthest puts it, the device's stick jittering at rest never takes it
+ * from a pad.
  */
 #include <dbus/dbus.h>
 #include <stdio.h>
@@ -19,9 +24,13 @@
 #include <sys/eventfd.h>
 #include <unistd.h>
 
+#include <math.h>
+
 #include "core/bus.h"
+#include "core/input.h"
 #include "core/mainloop.h"
 #include "drivers/bt_bluez.h"
+#include "drivers/input_pad.h"
 #include "gui/action.h"
 #include "gui/control/control.h"
 #include "gui/ctx.h"
@@ -815,8 +824,105 @@ static void test_service(void)
 	close(fk.efd);
 }
 
+/* ---- gamepads -------------------------------------------------------------- */
+
+#define NEAR(a, b) (fabsf((a) - (b)) < 1e-3f)
+
+static struct {
+	int down[GP_COUNT], up[GP_COUNT];
+	bool stick[GP_COUNT];	/* the last press came from the stick */
+} pev;
+
+static void on_pad_input(const struct gp_event *e, void *ud)
+{
+	(void)ud;
+	if (e->type != GP_EV_BUTTON || e->repeat)
+		return;
+	if (e->pressed) {
+		pev.down[e->code]++;
+		pev.stick[e->code] = e->stick;
+	} else {
+		pev.up[e->code]++;
+	}
+}
+
+static void test_pads(void)
+{
+	struct input_config cfg = { .repeat_delay_ms = 400, .repeat_period_ms = 120,
+				    .stick_press = 0.5f, .stick_release = 0.3f, .stick_deadzone = 0.15f };
+	struct mainloop *ml = mainloop_new("pads");
+	float x, y, axes[GP_AXIS_COUNT] = { 0 };
+
+	/* the stick: centre, inside the dead zone, the edges, a corner, a
+	 * range of 0..255 with no middle value */
+	pad_stick(0, -32768, 32767, 0, -32768, 32767, &x, &y);
+	CHECK(NEAR(x, 0) && NEAR(y, 0));
+	pad_stick(2500, -32768, 32767, -2500, -32768, 32767, &x, &y);	/* r 0.108 */
+	CHECK(x == 0 && y == 0);
+	pad_stick(32767, -32768, 32767, 0, -32768, 32767, &x, &y);
+	CHECK(NEAR(x, 1) && NEAR(y, 0));
+	pad_stick(-32768, -32768, 32767, 0, -32768, 32767, &x, &y);
+	CHECK(NEAR(x, -1));
+	pad_stick(32767, -32768, 32767, -32768, -32768, 32767, &x, &y);
+	CHECK(NEAR(hypotf(x, y), 1) && NEAR(x, -y));
+	pad_stick(128, 0, 255, 255, 0, 255, &x, &y);
+	CHECK(fabsf(x) < 0.01f && NEAR(y, 1));
+	pad_stick(0, 0, 0, 0, 0, 0, &x, &y);		/* no range: nothing */
+	CHECK(x == 0 && y == 0);
+
+	input_init(ml, &cfg, on_pad_input, NULL);
+	memset(&pev, 0, sizeof(pev));
+	/* the device's left stick at rest (its rest position 0.1) */
+	input_report_rest(GP_AXIS_LX, 0.1f);
+	input_report_rest(GP_AXIS_LY, 0);
+	/* a pad pushes it right: the pad's */
+	axes[GP_AXIS_LX] = 0.8f;
+	input_report_pad(0, 0, axes);
+	CHECK(NEAR(input_axis(GP_AXIS_LX), 0.8f));
+	CHECK(pev.down[GP_RIGHT] == 1 && pev.stick[GP_RIGHT]);	/* the stick's D-pad */
+	/* the device's stick jitters at rest: still the pad's */
+	input_report_axis(GP_AXIS_LX, 0.12f);
+	input_report_axis(GP_AXIS_LX, 0.1f);
+	CHECK(NEAR(input_axis(GP_AXIS_LX), 0.8f));
+	/* the device's stick pushed further left: its own; let go: the pad's */
+	input_report_axis(GP_AXIS_LX, -1);
+	CHECK(input_axis(GP_AXIS_LX) < -0.9f && pev.down[GP_LEFT] == 1);
+	input_report_axis(GP_AXIS_LX, 0.1f);
+	CHECK(NEAR(input_axis(GP_AXIS_LX), 0.8f) && pev.down[GP_RIGHT] == 2);
+	/* the right stick from another pad */
+	axes[GP_AXIS_LX] = 0;
+	axes[GP_AXIS_RY] = -0.5f;
+	input_report_pad(2, 0, axes);
+	CHECK(NEAR(input_axis(GP_AXIS_RY), -0.5f) && NEAR(input_axis(GP_AXIS_LX), 0.8f));
+
+	/* A held on the device and on the pad: one press, one release when
+	 * both have let go */
+	input_report_button(GP_A, true);
+	axes[GP_AXIS_RY] = 0;
+	input_report_pad(2, GP_BIT(GP_A), axes);
+	CHECK(pev.down[GP_A] == 1 && !pev.stick[GP_A]);
+	input_report_button(GP_A, false);
+	CHECK(pev.up[GP_A] == 0 && (input_buttons_physical() & GP_BIT(GP_A)));
+	input_report_pad(2, 0, axes);
+	CHECK(pev.up[GP_A] == 1 && !(input_buttons() & GP_BIT(GP_A)));
+	/* the pad's D-pad is no stick */
+	input_report_pad(2, GP_BIT(GP_UP), axes);
+	CHECK(pev.down[GP_UP] == 1 && !pev.stick[GP_UP]);
+	/* the pads go: nothing held, the sticks the device's own */
+	input_report_pad(2, 0, NULL);
+	input_report_pad(0, 0, NULL);
+	CHECK(pev.up[GP_UP] == 1 && pev.up[GP_RIGHT] == 2);
+	CHECK(NEAR(input_axis(GP_AXIS_LX), 0) && NEAR(input_axis(GP_AXIS_RY), 0) && input_buttons() == 0);
+	/* a pad number out of range is nothing */
+	input_report_pad(INPUT_PADS, GP_BIT(GP_B), NULL);
+	CHECK(input_buttons() == 0);
+	input_deinit();
+	mainloop_free(ml);
+}
+
 int main(void)
 {
+	test_pads();
 	test_kind_error();
 	test_model();
 	test_service();

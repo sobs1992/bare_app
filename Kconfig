@@ -81,6 +81,16 @@ config INPUT_HID
 	  the arrows, Enter (A), Esc (B), Space (X), Tab (Y), Page Up/Down
 	  (L1/R1) and F1..F6 work as the gamepad's buttons.
 
+config INPUT_PAD
+	bool "USB and Bluetooth gamepads"
+	depends on INPUT_EVDEV
+	default y
+	help
+	  Any number of pads (Xbox, PlayStation, Switch Pro, 8BitDo...),
+	  also plugged in or paired later (with INPUT_HOTPLUG), work as the
+	  device's own buttons and sticks, in the menus and in every game;
+	  the platform says which of its buttons each one is.
+
 config INPUT_IMU
 	bool "USB motion sensor (gyro aiming)"
 	default y

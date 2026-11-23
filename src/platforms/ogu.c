@@ -11,6 +11,7 @@
 #include "drivers/input_evdev.h"
 #include "drivers/input_hid.h"
 #include "drivers/input_imu.h"
+#include "drivers/input_pad.h"
 #include "drivers/mixer_alsa.h"
 #include "drivers/pcm_alsa.h"
 #include "drivers/sysfs.h"
@@ -35,6 +36,20 @@ static const struct evdev_key_map ogu_keys[] = {
 /* The power key is the PMICs' (rk817/rk818), a device of its own */
 static const struct evdev_key_map ogu_power_keys[] = {
 	{ KEY_POWER, GP_POWER },
+	{ 0 }
+};
+
+/* A pad on USB or Bluetooth as the device's own buttons, by place (A on
+ * the right, B at the bottom); the F row for what it has and the device
+ * has not: Start the game's menu (F1), Select F2, the sticks pressed F3
+ * and F4, Home the quick menu (F6, held: quits the game) */
+static const struct evdev_key_map ogu_pad_keys[] = {
+	{ BTN_DPAD_UP, GP_UP }, { BTN_DPAD_DOWN, GP_DOWN },
+	{ BTN_DPAD_LEFT, GP_LEFT }, { BTN_DPAD_RIGHT, GP_RIGHT },
+	{ BTN_EAST, GP_A }, { BTN_SOUTH, GP_B }, { BTN_NORTH, GP_X }, { BTN_WEST, GP_Y },
+	{ BTN_TL, GP_L1 }, { BTN_TR, GP_R1 }, { BTN_TL2, GP_L2 }, { BTN_TR2, GP_R2 },
+	{ BTN_START, GP_F1 }, { BTN_SELECT, GP_F2 }, { BTN_THUMBL, GP_F3 }, { BTN_THUMBR, GP_F4 },
+	{ BTN_MODE, GP_F6 },
 	{ 0 }
 };
 
@@ -81,6 +96,10 @@ const struct platform platform_ogu = {
 #ifdef CONFIG_INPUT_IMU
 		/* a motion sensor on the USB port: gyro aiming */
 		{ &input_imu, IMU_PARAMS_PICO },
+#endif
+#ifdef CONFIG_INPUT_PAD
+		/* pads on the USB port or over Bluetooth */
+		{ &input_pad, &(const struct pad_params){ .keys = ogu_pad_keys } },
 #endif
 	},
 #ifdef CONFIG_POWER

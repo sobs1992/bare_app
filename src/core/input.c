@@ -28,6 +28,10 @@ static struct {
 	input_cb cb;
 	void *ud;
 	uint32_t phys;		/* reported by drivers */
+	uint32_t pads;		/* held on the external pads, all of them */
+	uint32_t pad_buttons[INPUT_PADS];
+	float pad_axes[INPUT_PADS][GP_AXIS_COUNT];
+	float own[GP_AXIS_COUNT];	/* the device's sticks after their tune */
 	uint32_t virt;		/* from the stick */
 	uint32_t state;		/* phys | virt, what listeners saw */
 	uint32_t from_stick;	/* of 'state': pressed by the stick alone */
@@ -98,7 +102,7 @@ static void stop_repeat(void)
 /* Bring 'state' to phys | virt, emitting an event per changed button */
 static void sync_state(void)
 {
-	uint32_t want = in.phys | in.virt, diff = want ^ in.state;
+	uint32_t held = in.phys | in.pads, want = held | in.virt, diff = want ^ in.state;
 	int b;
 
 	for (b = 0; b < GP_COUNT; b++) {
@@ -109,7 +113,7 @@ static void sync_state(void)
 		pressed = want & GP_BIT(b);
 		in.state ^= GP_BIT(b);
 		/* a release keeps the source of its press */
-		if (pressed && !(in.phys & GP_BIT(b)))
+		if (pressed && !(held & GP_BIT(b)))
 			in.from_stick |= GP_BIT(b);
 		else if (pressed)
 			in.from_stick &= ~GP_BIT(b);
@@ -237,6 +241,26 @@ static bool touch_passes(int s, uint64_t now, float r, float x, float y)
 	return pass;
 }
 
+/* The stick of the source pushing it furthest: the device's own or a pad's */
+static void publish_stick(int s)
+{
+	float x = in.own[2 * s], y = in.own[2 * s + 1], r = hypotf(x, y), rp;
+	int p;
+
+	for (p = 0; p < INPUT_PADS; p++) {
+		rp = hypotf(in.pad_axes[p][2 * s], in.pad_axes[p][2 * s + 1]);
+		if (rp > r) {
+			r = rp;
+			x = in.pad_axes[p][2 * s];
+			y = in.pad_axes[p][2 * s + 1];
+		}
+	}
+	set_axis(2 * s, x);
+	set_axis(2 * s + 1, y);
+	if (s == 0)
+		stick_to_dpad();
+}
+
 /* Both axes of a stick move together: the edge and the dead zone are round */
 static void update_stick(int s)
 {
@@ -252,10 +276,26 @@ static void update_stick(int s)
 	if (joy_snap_update(&in.stick[s].snap, now, hypotf(x, y)) && tune->snapback)
 		x = y = 0;
 	joy_stick_gain(in.stick[s].tune.sensitivity, &x, &y);
-	set_axis(2 * s, x);
-	set_axis(2 * s + 1, y);
-	if (s == 0)
-		stick_to_dpad();
+	in.own[2 * s] = x;
+	in.own[2 * s + 1] = y;
+	publish_stick(s);
+}
+
+void input_report_pad(int pad, uint32_t buttons, const float axes[GP_AXIS_COUNT])
+{
+	int a, s;
+
+	if (pad < 0 || pad >= INPUT_PADS)
+		return;
+	in.pad_buttons[pad] = buttons;
+	for (a = 0; a < GP_AXIS_COUNT; a++)
+		in.pad_axes[pad][a] = axes ? axes[a] : 0;
+	in.pads = 0;
+	for (s = 0; s < INPUT_PADS; s++)
+		in.pads |= in.pad_buttons[s];
+	sync_state();
+	for (s = 0; s < INPUT_STICKS; s++)
+		publish_stick(s);
 }
 
 void input_report_axis(enum gp_axis a, float value)
@@ -743,7 +783,7 @@ uint32_t input_buttons(void)
 
 uint32_t input_buttons_physical(void)
 {
-	return in.phys;
+	return in.phys | in.pads;
 }
 
 float input_axis(enum gp_axis a)

@@ -16,6 +16,7 @@
 #include "drivers/input_script.h"
 #include "drivers/sim.h"
 #include "drivers/input_imu.h"
+#include "drivers/input_pad.h"
 #ifdef CONFIG_BLUETOOTH_BLUEZ
 #include "drivers/bt_bluez.h"
 #endif
@@ -52,6 +53,10 @@ const struct platform platform_pc = {
 #ifdef CONFIG_INPUT_IMU
 		/* the motion sensor plugged into the computer */
 		{ &input_imu, IMU_PARAMS_PICO },
+#endif
+#ifdef CONFIG_INPUT_PAD
+		/* the computer's pads */
+		{ &input_pad, NULL },
 #endif
 	},
 #ifdef CONFIG_AUDIO

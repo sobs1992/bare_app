@@ -1,0 +1,396 @@
+/*
+ * Gamepads on USB or Bluetooth: every /dev/input/eventN on those buses (its
+ * sysfs id/bustype: the device's own buttons and sticks are never opened)
+ * with the gamepad's buttons (BTN_SOUTH) and a stick, there at start or
+ * coming later (uevents of the input subsystem); not a pad's motion
+ * sensors or touchpad (other devices of their own).
+ *
+ * Laid out as the kernel's gamepad API (Documentation/input/gamepad.rst)
+ * gives them: buttons by their place, the D-pad as buttons or a hat
+ * (ABS_HAT0X/Y), the left stick ABS_X/Y. The right stick is ABS_RX/RY
+ * (xpad, hid-playstation, hid-nintendo) or, without those, ABS_Z/RZ (HID
+ * pads through hid-generic: an Xbox pad over Bluetooth, 8BitDo). Triggers:
+ * ABS_Z/RZ beside an RX/RY stick, ABS_BRAKE/GAS, or plain buttons
+ * (BTN_TL2/TR2); an analog one presses L2 or R2 past half way. The
+ * platform's table says which of our buttons each key is.
+ *
+ * Each pad is a source of its own (input_report_pad()): its whole state
+ * at every SYN_REPORT, read again from the device after a SYN_DROPPED.
+ * Pads are grabbed (EVIOCGRAB): a game's own evdev reader would get them
+ * twice, beside what bare_app passes on.
+ */
+#include "input_pad.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/input.h>
+#include <math.h>
+#include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
+
+#include "core/log.h"
+#include "core/mainloop.h"
+#include "core/uevent.h"
+#include "core/util.h"
+
+#define TAG "pad"
+#define MAX_NODES 64
+#define RETRY_MS 100		/* mdev creates the node shortly after the uevent */
+#define RETRIES 10
+#define DEADZONE 0.12f		/* round, of the stick's reach */
+#define TRIGGER_PRESS 0.5f	/* of an analog trigger's travel */
+#define TRIGGER_RELEASE 0.3f
+
+const struct evdev_key_map pad_keys_default[] = {
+	{ BTN_DPAD_UP, GP_UP }, { BTN_DPAD_DOWN, GP_DOWN },
+	{ BTN_DPAD_LEFT, GP_LEFT }, { BTN_DPAD_RIGHT, GP_RIGHT },
+	{ BTN_EAST, GP_A }, { BTN_SOUTH, GP_B }, { BTN_NORTH, GP_X }, { BTN_WEST, GP_Y },
+	{ BTN_TL, GP_L1 }, { BTN_TR, GP_R1 }, { BTN_TL2, GP_L2 }, { BTN_TR2, GP_R2 },
+	{ BTN_SELECT, GP_SELECT }, { BTN_START, GP_START }, { BTN_MODE, GP_MENU },
+	{ 0 }
+};
+
+/* What an axis of the device is to us */
+enum role { R_LX, R_LY, R_RX, R_RY, R_HAT_X, R_HAT_Y, R_L2, R_R2, R_ROLES };
+
+struct pads;
+
+struct pad {
+	struct pads *p;
+	int fd;			/* -1: free slot */
+	int node;
+	struct {
+		uint16_t code;	/* 0: the device has none */
+		int min, max, value;
+	} axis[R_ROLES];
+	uint32_t keys;		/* GP_BIT() of the keys held */
+	bool l2, r2;		/* an analog trigger held */
+	bool dropped;		/* SYN_DROPPED: read it all again */
+};
+
+struct pads {
+	struct mainloop *ml;
+	const struct evdev_key_map *keys;
+	struct pad pad[INPUT_PADS];
+	struct uevent_mon *mon;
+	struct ml_timer *retry;
+	int retries;
+};
+
+static bool has_bit(const uint8_t *bits, unsigned n)
+{
+	return bits[n / 8] >> (n % 8) & 1;
+}
+
+void pad_stick(int x, int xmin, int xmax, int y, int ymin, int ymax, float *ox, float *oy)
+{
+	float fx = xmax > xmin ? 2.0f * (float)(x - xmin) / (float)(xmax - xmin) - 1 : 0;
+	float fy = ymax > ymin ? 2.0f * (float)(y - ymin) / (float)(ymax - ymin) - 1 : 0;
+	float r = hypotf(fx, fy), k;
+
+	if (r <= DEADZONE) {
+		*ox = *oy = 0;
+		return;
+	}
+	/* from the dead zone's edge to the reach, the reach at most */
+	k = MIN((r - DEADZONE) / (1 - DEADZONE), 1.0f) / r;
+	*ox = fx * k;
+	*oy = fy * k;
+}
+
+static float travel(const struct pad *d, enum role r)
+{
+	int span = d->axis[r].max - d->axis[r].min;
+
+	return span > 0 ? (float)(d->axis[r].value - d->axis[r].min) / (float)span : 0;
+}
+
+/* An analog trigger: pressed past TRIGGER_PRESS, let go under TRIGGER_RELEASE */
+static bool trigger(const struct pad *d, enum role r, bool was)
+{
+	float t = travel(d, r);
+
+	return d->axis[r].code && (was ? t >= TRIGGER_RELEASE : t > TRIGGER_PRESS);
+}
+
+static void report(struct pad *d)
+{
+	float axes[GP_AXIS_COUNT] = { 0 };
+	uint32_t buttons = d->keys;
+	int hx = d->axis[R_HAT_X].value, hy = d->axis[R_HAT_Y].value;
+
+	if (d->axis[R_LX].code)
+		pad_stick(d->axis[R_LX].value, d->axis[R_LX].min, d->axis[R_LX].max, d->axis[R_LY].value,
+			  d->axis[R_LY].min, d->axis[R_LY].max, &axes[GP_AXIS_LX], &axes[GP_AXIS_LY]);
+	if (d->axis[R_RX].code)
+		pad_stick(d->axis[R_RX].value, d->axis[R_RX].min, d->axis[R_RX].max, d->axis[R_RY].value,
+			  d->axis[R_RY].min, d->axis[R_RY].max, &axes[GP_AXIS_RX], &axes[GP_AXIS_RY]);
+	if (d->axis[R_HAT_X].code)
+		buttons |= (hx < 0 ? GP_BIT(GP_LEFT) : 0) | (hx > 0 ? GP_BIT(GP_RIGHT) : 0) |
+			   (hy < 0 ? GP_BIT(GP_UP) : 0) | (hy > 0 ? GP_BIT(GP_DOWN) : 0);
+	d->l2 = trigger(d, R_L2, d->l2);
+	d->r2 = trigger(d, R_R2, d->r2);
+	buttons |= (d->l2 ? GP_BIT(GP_L2) : 0) | (d->r2 ? GP_BIT(GP_R2) : 0);
+	input_report_pad((int)(d - d->p->pad), buttons, axes);
+}
+
+static enum gp_button key_button(const struct pads *p, unsigned code)
+{
+	const struct evdev_key_map *k;
+
+	for (k = p->keys; k->code; k++)
+		if (k->code == code)
+			return k->button;
+	return GP_NONE;
+}
+
+/* The whole state from the device: at open, after a SYN_DROPPED */
+static void read_state(struct pad *d)
+{
+	uint8_t keys[KEY_MAX / 8 + 1] = { 0 };
+	const struct evdev_key_map *k;
+	struct input_absinfo ai;
+	int r;
+
+	d->keys = 0;
+	if (ioctl(d->fd, EVIOCGKEY(sizeof(keys)), keys) >= 0)
+		for (k = d->p->keys; k->code; k++)
+			if (has_bit(keys, k->code))
+				d->keys |= GP_BIT(k->button);
+	for (r = 0; r < R_ROLES; r++)
+		if (d->axis[r].code && ioctl(d->fd, EVIOCGABS(d->axis[r].code), &ai) >= 0)
+			d->axis[r].value = ai.value;
+}
+
+static void detach(struct pad *d)
+{
+	if (d->fd < 0)
+		return;
+	LOGI(TAG, "event%d went away", d->node);
+	mainloop_remove_fd(d->p->ml, d->fd);
+	close(d->fd);
+	d->fd = -1;
+	input_report_pad((int)(d - d->p->pad), 0, NULL);
+}
+
+static void report_devices(struct pads *p)
+{
+	bool any = false;
+
+	for (int i = 0; i < INPUT_PADS; i++)
+		any |= p->pad[i].fd >= 0;
+	input_report_devices(INPUT_DEV_PAD, any ? INPUT_DEV_PAD : 0);
+}
+
+static void handle(struct pad *d, const struct input_event *e)
+{
+	enum gp_button b;
+	int r;
+
+	if (e->type == EV_KEY && e->value != 2) {
+		b = key_button(d->p, e->code);
+		if (b != GP_NONE) {
+			if (e->value)
+				d->keys |= GP_BIT(b);
+			else
+				d->keys &= ~GP_BIT(b);
+		}
+	} else if (e->type == EV_ABS) {
+		for (r = 0; r < R_ROLES; r++)
+			if (d->axis[r].code == e->code)
+				d->axis[r].value = e->value;
+	} else if (e->type == EV_SYN && e->code == SYN_DROPPED) {
+		d->dropped = true;
+	} else if (e->type == EV_SYN && e->code == SYN_REPORT) {
+		if (d->dropped)
+			read_state(d);
+		d->dropped = false;
+		report(d);
+	}
+}
+
+static void on_readable(int fd, short revents, void *ud)
+{
+	struct pad *d = ud;
+	struct input_event buf[64];
+	ssize_t n;
+
+	for (;;) {
+		n = read(fd, buf, sizeof(buf));
+		if (n <= 0)
+			break;
+		for (size_t i = 0; i < (size_t)n / sizeof(buf[0]); i++)
+			handle(d, &buf[i]);
+	}
+	if ((n < 0 && errno != EAGAIN) || (revents & (POLLERR | POLLHUP))) {
+		struct pads *p = d->p;
+
+		detach(d);	/* ENODEV once it is gone */
+		report_devices(p);
+	}
+}
+
+/* USB (3) or Bluetooth (5), from sysfs: nothing else is opened */
+static bool external(int node)
+{
+	char path[64], buf[16];
+	FILE *f;
+	unsigned bus = 0;
+
+	snprintf(path, sizeof(path), "/sys/class/input/event%d/device/id/bustype", node);
+	f = fopen(path, "re");
+	if (!f)
+		return false;
+	if (!fgets(buf, sizeof(buf), f) || sscanf(buf, "%x", &bus) != 1)
+		bus = 0;
+	fclose(f);
+	return bus == BUS_USB || bus == BUS_BLUETOOTH;
+}
+
+static void setup_axis(struct pad *d, enum role r, uint16_t code, const uint8_t *abs)
+{
+	struct input_absinfo ai;
+
+	if (!has_bit(abs, code) || ioctl(d->fd, EVIOCGABS(code), &ai) < 0 || ai.maximum <= ai.minimum)
+		return;
+	d->axis[r].code = code;
+	d->axis[r].min = ai.minimum;
+	d->axis[r].max = ai.maximum;
+	d->axis[r].value = ai.value;
+}
+
+static bool open_node(struct pads *p, int node)
+{
+	uint8_t keys[KEY_MAX / 8 + 1] = { 0 }, abs[ABS_MAX / 8 + 1] = { 0 }, props[INPUT_PROP_MAX / 8 + 1] = { 0 };
+	struct pad *d = NULL;
+	char path[32], name[128] = "";
+	int fd, i;
+
+	for (i = 0; i < INPUT_PADS; i++) {
+		if (p->pad[i].fd >= 0 && p->pad[i].node == node)
+			return false;	/* ours already */
+		if (p->pad[i].fd < 0 && !d)
+			d = &p->pad[i];
+	}
+	if (!d || !external(node))
+		return false;
+	snprintf(path, sizeof(path), "/dev/input/event%d", node);
+	fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+	if (fd < 0)
+		return false;
+	ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys);
+	ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(abs)), abs);
+	ioctl(fd, EVIOCGPROP(sizeof(props)), props);
+	if (!has_bit(keys, BTN_SOUTH) || !has_bit(abs, ABS_X) || !has_bit(abs, ABS_Y) ||
+	    has_bit(props, INPUT_PROP_ACCELEROMETER) || has_bit(props, INPUT_PROP_POINTER)) {
+		close(fd);
+		return false;
+	}
+	memset(d, 0, sizeof(*d));
+	d->p = p;
+	d->fd = fd;
+	d->node = node;
+	setup_axis(d, R_LX, ABS_X, abs);
+	setup_axis(d, R_LY, ABS_Y, abs);
+	if (has_bit(abs, ABS_RX) && has_bit(abs, ABS_RY)) {
+		setup_axis(d, R_RX, ABS_RX, abs);
+		setup_axis(d, R_RY, ABS_RY, abs);
+		setup_axis(d, R_L2, ABS_Z, abs);
+		setup_axis(d, R_R2, ABS_RZ, abs);
+	} else if (has_bit(abs, ABS_Z) && has_bit(abs, ABS_RZ)) {
+		setup_axis(d, R_RX, ABS_Z, abs);
+		setup_axis(d, R_RY, ABS_RZ, abs);
+	}
+	if (!d->axis[R_L2].code) {
+		setup_axis(d, R_L2, ABS_BRAKE, abs);
+		setup_axis(d, R_R2, ABS_GAS, abs);
+	}
+	setup_axis(d, R_HAT_X, ABS_HAT0X, abs);
+	setup_axis(d, R_HAT_Y, ABS_HAT0Y, abs);
+	ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name);
+	if (ioctl(fd, EVIOCGRAB, 1) < 0)
+		LOGW(TAG, "%s: not grabbed: %s", path, strerror(errno));
+	read_state(d);
+	mainloop_add_fd(p->ml, fd, POLLIN, on_readable, d);
+	report(d);
+	report_devices(p);
+	LOGI(TAG, "%s: \"%s\" as pad %d, right stick %s, triggers %s", path, name, (int)(d - p->pad),
+	     d->axis[R_RX].code == ABS_RX ? "RX/RY" : d->axis[R_RX].code ? "Z/RZ" : "none",
+	     d->axis[R_L2].code == ABS_Z ? "Z/RZ" : d->axis[R_L2].code ? "brake/gas" : "buttons");
+	return true;
+}
+
+/* true if something new was found */
+static bool scan(struct pads *p)
+{
+	bool found = false;
+
+	for (int node = 0; node < MAX_NODES; node++)
+		found |= open_node(p, node);
+	return found;
+}
+
+#ifdef CONFIG_INPUT_HOTPLUG
+static void on_retry(void *ud)
+{
+	struct pads *p = ud;
+
+	if (scan(p) || --p->retries <= 0) {
+		mainloop_timer_cancel(p->ml, p->retry);
+		p->retry = NULL;
+	}
+}
+
+static void on_uevent(const struct uevent *u, void *ud)
+{
+	struct pads *p = ud;
+
+	if (strcmp(u->action, "add") || !u->devname || strncmp(u->devname, "input/event", 11))
+		return;
+	p->retries = RETRIES;
+	if (!p->retry)
+		p->retry = mainloop_add_timer(p->ml, RETRY_MS, RETRY_MS, on_retry, p);
+}
+#endif
+
+static void *pad_open(const void *params, struct mainloop *ml)
+{
+	const struct pad_params *pp = params;
+	struct pads *p = calloc(1, sizeof(*p));
+
+	if (!p)
+		return NULL;
+	p->ml = ml;
+	p->keys = pp && pp->keys ? pp->keys : pad_keys_default;
+	for (int i = 0; i < INPUT_PADS; i++)
+		p->pad[i].fd = -1;
+#ifdef CONFIG_INPUT_HOTPLUG
+	p->mon = uevent_open(ml, "input", on_uevent, p);
+#endif
+	scan(p);
+	return p;
+}
+
+static void pad_close(void *h)
+{
+	struct pads *p = h;
+
+#ifdef CONFIG_INPUT_HOTPLUG
+	mainloop_timer_cancel(p->ml, p->retry);
+	uevent_close(p->mon);
+#endif
+	for (int i = 0; i < INPUT_PADS; i++)
+		detach(&p->pad[i]);
+	input_report_devices(INPUT_DEV_PAD, 0);
+	free(p);
+}
+
+const struct hal_input_ops input_pad = {
+	.name = "pad",
+	.open = pad_open,
+	.close = pad_close,
+};

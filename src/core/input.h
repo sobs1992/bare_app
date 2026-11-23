@@ -70,6 +70,18 @@ void input_report_rest(enum gp_axis a, float value);	/* the axis at rest */
 void input_report_axes(const float value[GP_AXIS_COUNT], uint32_t mask);
 
 /*
+ * External gamepads (drivers/input_pad.c: USB, Bluetooth), each a source
+ * of its own beside the device's buttons and sticks: its buttons (GP_BIT()
+ * mask, all it holds) and sticks (-1..1, its own dead zone applied: the
+ * device's stick calibration and tune are not theirs). A button is pressed
+ * while any source holds it; a stick is where the source that pushes it
+ * furthest puts it, so one at rest never holds another back. A pad that
+ * goes is reported with nothing held (input_report_pad(pad, 0, NULL)).
+ */
+#define INPUT_PADS 4
+void input_report_pad(int pad, uint32_t buttons, const float axes[GP_AXIS_COUNT]);
+
+/*
  * Keyboards and mice (drivers/input_hid.c). While raw(false) says so (a
  * game in front that takes a keyboard, as Windows games and Heroes III do)
  * keys go to the listener as they are: GP_EV_KEY with Linux key codes;
@@ -214,6 +226,7 @@ void input_set_motion_calibration(const struct motion_cal *c);	/* the sensor's; 
 #define INPUT_DEV_KEYBOARD (1u << 0)
 #define INPUT_DEV_MOUSE (1u << 1)
 #define INPUT_DEV_MOTION (1u << 2)
+#define INPUT_DEV_PAD (1u << 3)		/* a gamepad on USB or Bluetooth */
 
 void input_report_devices(uint32_t which, uint32_t present);
 uint32_t input_devices(void);
