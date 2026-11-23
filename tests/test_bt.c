@@ -1,0 +1,829 @@
+/*
+ * Bluetooth: the BlueZ driver's mirror of bluetoothd fed with the D-Bus
+ * messages bluetoothd sends (built here), and the service's policies with
+ * a driver of the test's own, through the service's and ctl_bt's real
+ * entries (actions in, events and notifications out):
+ *   - discovery runs while it is wanted, the adapter is on and nothing is
+ *     being paired or connected; one call per change, none repeated while
+ *     bluetoothd has not answered; a pairing stops it first
+ *   - the adapter's power follows the setting, also an adapter that comes
+ *   - a lost bluetoothd is opened again
+ *   - toasts: a paired device that comes or goes by itself, never one
+ *     being paired or connected, nothing for the first list; a pairing
+ *     the user cancelled is no failure
+ */
+#include <dbus/dbus.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/eventfd.h>
+#include <unistd.h>
+
+#include "core/bus.h"
+#include "core/mainloop.h"
+#include "drivers/bt_bluez.h"
+#include "gui/action.h"
+#include "gui/control/control.h"
+#include "gui/ctx.h"
+#include "gui/notify.h"
+#include "hal/platform.h"
+#include "services/services.h"
+
+static int failures;
+
+#define CHECK(cond) do { \
+	if (!(cond)) { \
+		fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond); \
+		failures++; \
+	} \
+} while (0)
+
+/* ---- D-Bus messages as bluetoothd sends them --------------------------- */
+
+static void prop(DBusMessageIter *props, const char *key, int type, const void *val)
+{
+	DBusMessageIter e, v;
+	char sig[2] = { (char)type, 0 };
+
+	dbus_message_iter_open_container(props, DBUS_TYPE_DICT_ENTRY, NULL, &e);
+	dbus_message_iter_append_basic(&e, DBUS_TYPE_STRING, &key);
+	dbus_message_iter_open_container(&e, DBUS_TYPE_VARIANT, sig, &v);
+	dbus_message_iter_append_basic(&v, type, val);
+	dbus_message_iter_close_container(&e, &v);
+	dbus_message_iter_close_container(props, &e);
+}
+
+static void p_str(DBusMessageIter *p, const char *k, const char *s) { prop(p, k, DBUS_TYPE_STRING, &s); }
+static void p_bool(DBusMessageIter *p, const char *k, int b) { dbus_bool_t x = b; prop(p, k, DBUS_TYPE_BOOLEAN, &x); }
+static void p_i16(DBusMessageIter *p, const char *k, int n) { dbus_int16_t x = (dbus_int16_t)n; prop(p, k, DBUS_TYPE_INT16, &x); }
+static void p_u32(DBusMessageIter *p, const char *k, unsigned n) { dbus_uint32_t x = n; prop(p, k, DBUS_TYPE_UINT32, &x); }
+static void p_byte(DBusMessageIter *p, const char *k, int n) { unsigned char x = (unsigned char)n; prop(p, k, DBUS_TYPE_BYTE, &x); }
+
+static void p_uuids(DBusMessageIter *props, const char *const *uuids)
+{
+	DBusMessageIter e, v, a;
+	const char *key = "UUIDs";
+
+	dbus_message_iter_open_container(props, DBUS_TYPE_DICT_ENTRY, NULL, &e);
+	dbus_message_iter_append_basic(&e, DBUS_TYPE_STRING, &key);
+	dbus_message_iter_open_container(&e, DBUS_TYPE_VARIANT, "as", &v);
+	dbus_message_iter_open_container(&v, DBUS_TYPE_ARRAY, "s", &a);
+	for (; *uuids; uuids++)
+		dbus_message_iter_append_basic(&a, DBUS_TYPE_STRING, uuids);
+	dbus_message_iter_close_container(&v, &a);
+	dbus_message_iter_close_container(&e, &v);
+	dbus_message_iter_close_container(props, &e);
+}
+
+/* What an object has: its interfaces, each with a function adding its
+ * properties */
+typedef void (*props_fn)(DBusMessageIter *props);
+
+struct iface {
+	const char *name;
+	props_fn fn;
+};
+
+static void add_ifaces(DBusMessageIter *it, const struct iface *ifs)
+{
+	DBusMessageIter arr, e, props;
+
+	dbus_message_iter_open_container(it, DBUS_TYPE_ARRAY, "{sa{sv}}", &arr);
+	for (; ifs->name; ifs++) {
+		dbus_message_iter_open_container(&arr, DBUS_TYPE_DICT_ENTRY, NULL, &e);
+		dbus_message_iter_append_basic(&e, DBUS_TYPE_STRING, &ifs->name);
+		dbus_message_iter_open_container(&e, DBUS_TYPE_ARRAY, "{sv}", &props);
+		if (ifs->fn)
+			ifs->fn(&props);
+		dbus_message_iter_close_container(&e, &props);
+		dbus_message_iter_close_container(&arr, &e);
+	}
+	dbus_message_iter_close_container(it, &arr);
+}
+
+struct object {
+	const char *path;
+	struct iface ifs[4];
+};
+
+static DBusMessage *managed(const struct object *objs, int n)
+{
+	DBusMessage *m = dbus_message_new(DBUS_MESSAGE_TYPE_METHOD_RETURN);
+	DBusMessageIter it, arr, e;
+	int i;
+
+	dbus_message_iter_init_append(m, &it);
+	dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "{oa{sa{sv}}}", &arr);
+	for (i = 0; i < n; i++) {
+		dbus_message_iter_open_container(&arr, DBUS_TYPE_DICT_ENTRY, NULL, &e);
+		dbus_message_iter_append_basic(&e, DBUS_TYPE_OBJECT_PATH, &objs[i].path);
+		add_ifaces(&e, objs[i].ifs);
+		dbus_message_iter_close_container(&arr, &e);
+	}
+	dbus_message_iter_close_container(&it, &arr);
+	return m;
+}
+
+static DBusMessage *added(const struct object *o)
+{
+	DBusMessage *m = dbus_message_new_signal("/", "org.freedesktop.DBus.ObjectManager", "InterfacesAdded");
+	DBusMessageIter it;
+
+	dbus_message_iter_init_append(m, &it);
+	dbus_message_iter_append_basic(&it, DBUS_TYPE_OBJECT_PATH, &o->path);
+	add_ifaces(&it, o->ifs);
+	return m;
+}
+
+static DBusMessage *removed(const char *path, const char *iface)
+{
+	DBusMessage *m = dbus_message_new_signal("/", "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved");
+	DBusMessageIter it, a;
+
+	dbus_message_iter_init_append(m, &it);
+	dbus_message_iter_append_basic(&it, DBUS_TYPE_OBJECT_PATH, &path);
+	dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "s", &a);
+	dbus_message_iter_append_basic(&a, DBUS_TYPE_STRING, &iface);
+	dbus_message_iter_close_container(&it, &a);
+	return m;
+}
+
+/* PropertiesChanged of path's iface: fn's properties, gone the invalidated one (or NULL) */
+static DBusMessage *changed(const char *path, const char *iface, props_fn fn, const char *invalidated)
+{
+	DBusMessage *m = dbus_message_new_signal(path, "org.freedesktop.DBus.Properties", "PropertiesChanged");
+	DBusMessageIter it, props, a;
+
+	dbus_message_iter_init_append(m, &it);
+	dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, &iface);
+	dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "{sv}", &props);
+	if (fn)
+		fn(&props);
+	dbus_message_iter_close_container(&it, &props);
+	dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "s", &a);
+	if (invalidated)
+		dbus_message_iter_append_basic(&a, DBUS_TYPE_STRING, &invalidated);
+	dbus_message_iter_close_container(&it, &a);
+	return m;
+}
+
+static uint32_t feed(struct bluez *b, DBusMessage *m)
+{
+	uint32_t ev = bluez_model_feed(b, m);
+
+	dbus_message_unref(m);
+	return ev;
+}
+
+/* hci0 on, hci1 too (with a device of its own, never listed while hci0 is there) */
+static void hci0(DBusMessageIter *p)
+{
+	p_str(p, "Address", "00:1A:7D:DA:71:13");
+	p_str(p, "Alias", "odroid");
+	p_bool(p, "Powered", 1);
+	p_bool(p, "Discovering", 0);
+}
+static void hci1(DBusMessageIter *p)
+{
+	p_str(p, "Address", "00:1A:7D:DA:71:14");
+	p_str(p, "Alias", "second");
+	p_bool(p, "Powered", 1);
+}
+/* a paired pad, connected, with its battery */
+static void pad(DBusMessageIter *p)
+{
+	p_str(p, "Address", "E4:17:D8:00:00:01");
+	p_str(p, "Name", "Xbox Wireless Controller");
+	p_str(p, "Alias", "Xbox Wireless Controller");
+	p_str(p, "Icon", "input-gaming");
+	p_bool(p, "Paired", 1);
+	p_bool(p, "Connected", 1);
+}
+static void pad_battery(DBusMessageIter *p) { p_byte(p, "Percentage", 77); }
+/* headphones heard by discovery, by their class only (no icon) */
+static void phones(DBusMessageIter *p)
+{
+	static const char *const uuids[] = { "0000110B-0000-1000-8000-00805F9B34FB", NULL };
+
+	p_str(p, "Address", "38:18:4C:00:00:02");
+	p_str(p, "Name", "WH-1000XM4");
+	p_str(p, "Alias", "WH-1000XM4");
+	p_u32(p, "Class", 0x240404);
+	p_i16(p, "RSSI", -60);
+	p_uuids(p, uuids);
+}
+/* something heard without a name: not listed */
+static void nameless(DBusMessageIter *p)
+{
+	p_str(p, "Address", "7A:00:00:00:00:03");
+	p_str(p, "Alias", "7A-00-00-00-00-03");
+	p_i16(p, "RSSI", -80);
+}
+/* a keyboard heard by its LE appearance */
+static void keyboard(DBusMessageIter *p)
+{
+	dbus_uint16_t a = 0x03c1;
+
+	p_str(p, "Address", "34:88:5D:00:00:03");
+	p_str(p, "Name", "Keyboard K380");
+	p_str(p, "Alias", "Keyboard K380");
+	prop(p, "Appearance", DBUS_TYPE_UINT16, &a);
+	p_i16(p, "RSSI", -50);
+}
+static void on_adapter1(DBusMessageIter *p) { p_str(p, "Address", "00:1A:7D:DA:71:15"); }
+static void off_line(DBusMessageIter *p) { p_bool(p, "Connected", 0); }
+static void battery_low(DBusMessageIter *p) { p_byte(p, "Percentage", 12); }
+static void discovering(DBusMessageIter *p) { p_bool(p, "Discovering", 1); }
+
+static const struct hal_bt_dev *dev(const struct hal_bt_dev *d, int n, const char *addr)
+{
+	for (int i = 0; i < n; i++)
+		if (!strcmp(d[i].addr, addr))
+			return &d[i];
+	return NULL;
+}
+
+static void test_model(void)
+{
+	const struct object objs[] = {
+		{ "/org/bluez", { { "org.bluez.AgentManager1", NULL }, { NULL } } },
+		{ "/org/bluez/hci0", { { "org.bluez.Adapter1", hci0 }, { NULL } } },
+		{ "/org/bluez/hci1", { { "org.bluez.Adapter1", hci1 }, { NULL } } },
+		{ "/org/bluez/hci0/dev_E4_17_D8_00_00_01",
+		  { { "org.bluez.Device1", pad }, { "org.bluez.Battery1", pad_battery }, { NULL } } },
+		{ "/org/bluez/hci0/dev_38_18_4C_00_00_02", { { "org.bluez.Device1", phones }, { NULL } } },
+		{ "/org/bluez/hci0/dev_7A_00_00_00_00_03", { { "org.bluez.Device1", nameless }, { NULL } } },
+		{ "/org/bluez/hci1/dev_E4_17_D8_00_00_09", { { "org.bluez.Device1", pad }, { NULL } } },
+	};
+	const struct object kbd = { "/org/bluez/hci0/dev_34_88_5D_00_00_03", { { "org.bluez.Device1", keyboard }, { NULL } } };
+	const struct object hci0_again = { "/org/bluez/hci0", { { "org.bluez.Adapter1", on_adapter1 }, { NULL } } };
+	struct bluez *b = bluez_model_new();
+	struct hal_bt_status st;
+	struct hal_bt_dev d[8];
+	const struct hal_bt_dev *x;
+	uint32_t ev;
+	int n;
+
+	ev = feed(b, managed(objs, (int)(sizeof(objs) / sizeof(objs[0]))));
+	CHECK(ev & HAL_BT_EV_STATUS && ev & HAL_BT_EV_DEVICES);
+	bt_bluez.status(b, &st);
+	CHECK(st.adapter && st.powered && !st.discovering);
+	CHECK(!strcmp(st.name, "odroid") && !strcmp(st.addr, "00:1A:7D:DA:71:13"));
+	/* hci0's: the paired pad first, then the headphones; not the nameless
+	 * one, not hci1's pad */
+	n = bt_bluez.devices(b, d, 8);
+	CHECK(n == 2);
+	CHECK(!strcmp(d[0].addr, "E4:17:D8:00:00:01") && d[0].paired && d[0].connected);
+	CHECK(d[0].kind == HAL_BT_GAMEPAD && d[0].battery == 77 && !d[0].audio && d[0].rssi == 0);
+	CHECK(!strcmp(d[1].name, "WH-1000XM4") && !d[1].paired && d[1].audio && d[1].rssi == -60);
+	CHECK(d[1].kind == HAL_BT_HEADPHONES && d[1].battery == -1);
+	CHECK(bt_bluez.devices(b, d, 1) == 1);		/* max kept */
+
+	/* the pad goes; its battery changes; the headphones go out of hearing */
+	ev = feed(b, changed("/org/bluez/hci0/dev_E4_17_D8_00_00_01", "org.bluez.Device1", off_line, NULL));
+	CHECK(ev == HAL_BT_EV_DEVICES);
+	feed(b, changed("/org/bluez/hci0/dev_E4_17_D8_00_00_01", "org.bluez.Battery1", battery_low, NULL));
+	feed(b, changed("/org/bluez/hci0/dev_38_18_4C_00_00_02", "org.bluez.Device1", NULL, "RSSI"));
+	n = bt_bluez.devices(b, d, 8);
+	CHECK(n == 1 && !d[0].connected && d[0].battery == 12);
+	/* the adapter discovers */
+	ev = feed(b, changed("/org/bluez/hci0", "org.bluez.Adapter1", discovering, NULL));
+	CHECK(ev == HAL_BT_EV_STATUS);
+	bt_bluez.status(b, &st);
+	CHECK(st.discovering);
+
+	/* a keyboard heard: listed, by name after the paired ones */
+	ev = feed(b, added(&kbd));
+	CHECK(ev & HAL_BT_EV_DEVICES);
+	n = bt_bluez.devices(b, d, 8);
+	x = dev(d, n, "34:88:5D:00:00:03");
+	CHECK(n == 2 && x == &d[1] && x->kind == HAL_BT_KEYBOARD);
+	/* the battery goes away, then the device */
+	feed(b, removed("/org/bluez/hci0/dev_E4_17_D8_00_00_01", "org.bluez.Battery1"));
+	n = bt_bluez.devices(b, d, 8);
+	CHECK(dev(d, n, "E4:17:D8:00:00:01")->battery == -1);
+	feed(b, removed("/org/bluez/hci0/dev_E4_17_D8_00_00_01", "org.bluez.Device1"));
+	n = bt_bluez.devices(b, d, 8);
+	CHECK(n == 1 && !strcmp(d[0].addr, "34:88:5D:00:00:03"));
+	/* a change of an object no longer there does not make it again */
+	ev = feed(b, changed("/org/bluez/hci0/dev_E4_17_D8_00_00_01", "org.bluez.Device1", pad, NULL));
+	CHECK(ev == 0 && bt_bluez.devices(b, d, 8) == 1);
+	/* nor of something not bluetoothd's */
+	CHECK(feed(b, changed("/org/bluealsa/hci0", "org.bluealsa.PCM1", NULL, NULL)) == 0);
+
+	/* hci0 unplugged: hci1 is the one now, with its pad */
+	ev = feed(b, removed("/org/bluez/hci0", "org.bluez.Adapter1"));
+	CHECK(ev & HAL_BT_EV_STATUS);
+	bt_bluez.status(b, &st);
+	CHECK(st.adapter && !strcmp(st.name, "second"));
+	n = bt_bluez.devices(b, d, 8);
+	CHECK(n == 1 && !strcmp(d[0].addr, "E4:17:D8:00:00:01"));
+	/* hci1 too: none */
+	feed(b, removed("/org/bluez/hci1", "org.bluez.Adapter1"));
+	bt_bluez.status(b, &st);
+	CHECK(!st.adapter && bt_bluez.devices(b, d, 8) == 0);
+	/* one comes back, sorted to the front again */
+	feed(b, added(&hci0_again));
+	bt_bluez.status(b, &st);
+	CHECK(st.adapter && !strcmp(st.addr, "00:1A:7D:DA:71:15"));
+	bluez_model_free(b);
+}
+
+static void test_kind_error(void)
+{
+	CHECK(bluez_kind("input-gaming", 0, 0, false) == HAL_BT_GAMEPAD);
+	CHECK(bluez_kind("audio-card", 0, 0, true) == HAL_BT_SPEAKER);
+	CHECK(bluez_kind(NULL, 0x002508, 0, false) == HAL_BT_GAMEPAD);	/* DualShock 4 */
+	CHECK(bluez_kind(NULL, 0x002540, 0, false) == HAL_BT_KEYBOARD);
+	CHECK(bluez_kind(NULL, 0x002580, 0, false) == HAL_BT_MOUSE);
+	CHECK(bluez_kind(NULL, 0, 0x03c4, false) == HAL_BT_GAMEPAD);	/* LE gamepad */
+	CHECK(bluez_kind(NULL, 0, 0x03c2, false) == HAL_BT_MOUSE);
+	CHECK(bluez_kind(NULL, 0x5a020c, 0, false) == HAL_BT_PHONE);
+	CHECK(bluez_kind(NULL, 0, 0, true) == HAL_BT_HEADPHONES);
+	CHECK(bluez_kind("", 0, 0, false) == HAL_BT_OTHER);
+
+	CHECK(bluez_error(NULL, NULL) == HAL_BT_ERR_NONE);
+	CHECK(bluez_error("org.bluez.Error.AlreadyExists", NULL) == HAL_BT_ERR_NONE);
+	CHECK(bluez_error("org.bluez.Error.AlreadyConnected", NULL) == HAL_BT_ERR_NONE);
+	CHECK(bluez_error("org.bluez.Error.AuthenticationFailed", NULL) == HAL_BT_ERR_REFUSED);
+	CHECK(bluez_error("org.bluez.Error.AuthenticationCanceled", NULL) == HAL_BT_ERR_REFUSED);
+	CHECK(bluez_error("org.bluez.Error.AuthenticationTimeout", NULL) == HAL_BT_ERR_NO_ANSWER);
+	CHECK(bluez_error("org.bluez.Error.Failed", "br-connection-page-timeout") == HAL_BT_ERR_NO_ANSWER);
+	CHECK(bluez_error("org.bluez.Error.Failed", "Page Timeout") == HAL_BT_ERR_NO_ANSWER);
+	CHECK(bluez_error("org.bluez.Error.Failed", "le-connection-abort-by-local") == HAL_BT_ERR_NO_ANSWER);
+	CHECK(bluez_error("org.bluez.Error.Failed", "br-connection-profile-unavailable") == HAL_BT_ERR_FAILED);
+}
+
+/* ---- the service with a driver of the test's own --------------------------- */
+
+#define FAKE_DEVS 2
+
+static struct {
+	int efd;
+	bool can_open;
+	bool opened;
+	bool echo;		/* bluetoothd does what is asked (Discovering follows) */
+	struct hal_bt_status st;
+	struct hal_bt_dev devs[FAKE_DEVS];
+	uint32_t pending;
+	char log[512];
+	struct hal_bt_result res;
+	bool has_res;
+	struct hal_bt_request req;
+	bool incoming;
+} fk;
+
+static void fk_log(const char *s)
+{
+	if (strlen(fk.log) + strlen(s) + 2 < sizeof(fk.log)) {
+		if (fk.log[0])
+			strcat(fk.log, " ");
+		strcat(fk.log, s);
+	}
+}
+
+/* Something happened in "bluetoothd": the fd says so */
+static void fk_raise(uint32_t ev)
+{
+	uint64_t one = 1;
+
+	fk.pending |= ev;
+	if (write(fk.efd, &one, sizeof(one)) < 0)
+		perror("eventfd");
+}
+
+static void *fk_open(const void *p)
+{
+	(void)p;
+	if (!fk.can_open)
+		return NULL;
+	fk.opened = true;
+	fk_log("open");
+	return &fk;
+}
+static int fk_fd(void *h) { (void)h; return fk.efd; }
+static uint32_t fk_process(void *h)
+{
+	uint64_t n;
+	uint32_t ev = fk.pending;
+
+	(void)h;
+	if (read(fk.efd, &n, sizeof(n)) < 0) {
+		/* nothing raised */
+	}
+	fk.pending = 0;
+	return ev;
+}
+static int fk_status(void *h, struct hal_bt_status *st) { (void)h; *st = fk.st; return 0; }
+static int fk_devices(void *h, struct hal_bt_dev *d, int max)
+{
+	int n = 0;
+
+	(void)h;
+	for (int i = 0; i < FAKE_DEVS && n < max; i++)
+		if (fk.devs[i].addr[0])
+			d[n++] = fk.devs[i];
+	return n;
+}
+static int fk_set_powered(void *h, bool on)
+{
+	(void)h;
+	fk_log(on ? "power1" : "power0");
+	if (fk.echo) {
+		fk.st.powered = on;
+		fk.st.discovering &= on;
+		fk_raise(HAL_BT_EV_STATUS);
+	}
+	return 0;
+}
+static int fk_discover(void *h, bool on)
+{
+	(void)h;
+	fk_log(on ? "disc1" : "disc0");
+	if (fk.echo && fk.st.powered) {
+		fk.st.discovering = on;
+		fk_raise(HAL_BT_EV_STATUS);
+	}
+	return 0;
+}
+static struct hal_bt_dev *fk_dev(const char *addr)
+{
+	for (int i = 0; i < FAKE_DEVS; i++)
+		if (!strcmp(fk.devs[i].addr, addr))
+			return &fk.devs[i];
+	return NULL;
+}
+static int fk_busy(const char *addr, enum hal_bt_busy busy, const char *what)
+{
+	struct hal_bt_dev *d = fk_dev(addr);
+
+	fk_log(what);
+	if (!d || d->busy != HAL_BT_IDLE)
+		return -1;
+	d->busy = busy;
+	fk_raise(HAL_BT_EV_DEVICES);
+	return 0;
+}
+static int fk_pair(void *h, const char *a) { (void)h; return fk_busy(a, HAL_BT_PAIRING, "pair"); }
+static int fk_connect(void *h, const char *a) { (void)h; return fk_busy(a, HAL_BT_CONNECTING, "connect"); }
+static int fk_disconnect(void *h, const char *a) { (void)h; return fk_busy(a, HAL_BT_DISCONNECTING, "disconnect"); }
+static int fk_forget(void *h, const char *a) { (void)h; (void)a; fk_log("forget"); return 0; }
+static int fk_request(void *h, struct hal_bt_request *r) { (void)h; *r = fk.req; return 0; }
+static int fk_answer(void *h, bool yes)
+{
+	(void)h;
+	fk_log(yes ? "yes" : "no");
+	memset(&fk.req, 0, sizeof(fk.req));
+	fk_raise(HAL_BT_EV_REQUEST);
+	return 0;
+}
+static int fk_result(void *h, struct hal_bt_result *r)
+{
+	(void)h;
+	if (!fk.has_res)
+		return 0;
+	*r = fk.res;
+	fk.has_res = false;
+	return 1;
+}
+static void fk_accept(void *h, bool on) { (void)h; fk.incoming = on; }
+static void fk_close(void *h) { (void)h; fk.opened = false; fk_log("close"); }
+
+static const struct hal_bt_ops fake_bt = {
+	.name = "fake", .open = fk_open, .fd = fk_fd, .process = fk_process, .status = fk_status,
+	.devices = fk_devices, .set_powered = fk_set_powered, .discover = fk_discover,
+	.pair = fk_pair, .connect = fk_connect, .disconnect = fk_disconnect, .forget = fk_forget,
+	.request = fk_request, .answer = fk_answer, .result = fk_result,
+	.accept_incoming = fk_accept, .close = fk_close,
+};
+
+/* A device's call ends in "bluetoothd" */
+static void fk_done(const char *addr, bool pairing, enum hal_bt_error err, bool paired, bool connected)
+{
+	struct hal_bt_dev *d = fk_dev(addr);
+
+	d->busy = HAL_BT_IDLE;
+	d->paired = paired;
+	d->connected = connected;
+	snprintf(fk.res.addr, sizeof(fk.res.addr), "%s", addr);
+	fk.res.pairing = pairing;
+	fk.res.error = err;
+	fk.has_res = true;
+	fk_raise(HAL_BT_EV_DEVICES | HAL_BT_EV_DONE);
+}
+
+/* The calls the driver got so far are want */
+#define CHECK_LOG(want) do { \
+	if (strcmp(fk.log, want)) { \
+		fprintf(stderr, "%s:%d: calls \"%s\", want \"%s\"\n", __FILE__, __LINE__, fk.log, want); \
+		failures++; \
+	} \
+} while (0)
+/* The notifications so far are want */
+#define CHECK_NOTES(want) do { \
+	notes(got, sizeof(got)); \
+	if (strcmp(got, want)) { \
+		fprintf(stderr, "%s:%d: notes \"%s\", want \"%s\"\n", __FILE__, __LINE__, got, want); \
+		failures++; \
+	} \
+} while (0)
+
+static struct mainloop *loop;
+static char got[512], want[256];
+
+static void act(enum gui_action_type t, int arg, const char *str)
+{
+	struct gui_action a = { .type = t, .arg = arg };
+
+	snprintf(a.str, sizeof(a.str), "%s", str ? str : "");
+	ctl_bt.on_action(&a);
+}
+
+/* The notifications so far, "kind:value:str" each */
+static void notes(char *out, size_t size)
+{
+	struct gui_notify n;
+	size_t len = 0;
+
+	out[0] = '\0';
+	while (notify_pop(&n) && len + 64 < size)
+		len += (size_t)snprintf(out + len, size - len, "%s%d:%d:%s", len ? " " : "", n.kind, n.value,
+					n.str);
+}
+
+static void dev_set(int i, const char *addr, const char *name, bool paired, bool connected)
+{
+	memset(&fk.devs[i], 0, sizeof(fk.devs[i]));
+	snprintf(fk.devs[i].addr, sizeof(fk.devs[i].addr), "%s", addr);
+	snprintf(fk.devs[i].name, sizeof(fk.devs[i].name), "%s", name);
+	fk.devs[i].paired = paired;
+	fk.devs[i].connected = connected;
+	fk.devs[i].battery = -1;
+}
+
+#define PAD "E4:17:D8:00:00:01"
+#define KBD "34:88:5D:00:00:03"
+
+static struct gui_ctx c;
+
+static void snap(void)
+{
+	ctx_snapshot(&c);
+}
+
+/* Each step runs once the loop has handled what the one before did */
+static void s_start(void)
+{
+	/* opened, the adapter on as the setting wants: nothing asked, no
+	 * toast for what is there at start */
+	CHECK_LOG("open");
+	snap();
+	CHECK(c.bt.available && c.bt.adapter && c.bt.powered && c.bt.count == 2);
+	CHECK_NOTES("");
+	/* the screen opens: discovery, once, also with more events coming */
+	fk.log[0] = '\0';
+	act(ACT_BT_DISCOVER, 1, NULL);
+	fk_raise(HAL_BT_EV_DEVICES);
+}
+
+static void s_pair(void)
+{
+	CHECK_LOG("disc1");
+	CHECK(fk.incoming);
+	/* pairing: discovery stops first and stays stopped while the device
+	 * is being paired */
+	fk.log[0] = '\0';
+	act(ACT_BT_PAIR, 0, KBD);
+	fk_raise(HAL_BT_EV_DEVICES);
+}
+
+static void s_paired(void)
+{
+	CHECK_LOG("disc0 pair");
+	fk_done(KBD, true, HAL_BT_ERR_NONE, true, true);
+}
+
+static void s_pad_comes(void)
+{
+	/* done: discovery again; the toast of the pairing, none of its
+	 * connection seen meanwhile */
+	CHECK_LOG("disc0 pair disc1");
+	snprintf(want, sizeof(want), "%d:1:Keyboard", NOTIFY_BT_PAIRED);
+	CHECK_NOTES(want);
+	/* the pad comes by itself, then goes */
+	fk.devs[0].connected = true;
+	fk_raise(HAL_BT_EV_DEVICES);
+}
+
+static void s_pad_goes(void)
+{
+	fk.devs[0].connected = false;
+	fk_raise(HAL_BT_EV_DEVICES);
+}
+
+static void s_connect(void)
+{
+	snprintf(want, sizeof(want), "%d:1:Pad %d:0:Pad", NOTIFY_BT_CONNECTED, NOTIFY_BT_CONNECTED);
+	CHECK_NOTES(want);
+	/* connecting it on request: one toast, from the result */
+	fk.log[0] = '\0';
+	act(ACT_BT_CONNECT, 0, PAD);
+}
+
+static void s_connected(void)
+{
+	CHECK_LOG("disc0 connect");
+	fk_done(PAD, false, HAL_BT_ERR_NONE, true, true);
+}
+
+static void s_cancel(void)
+{
+	snprintf(want, sizeof(want), "%d:1:Pad", NOTIFY_BT_CONNECTED);
+	CHECK_NOTES(want);
+	CHECK_LOG("disc0 connect disc1");
+	/* a pairing the user cancels at the code: no failure toast */
+	dev_set(1, KBD, "Keyboard", false, false);
+	act(ACT_BT_PAIR, 0, KBD);
+	fk.req = (struct hal_bt_request){ .ask = HAL_BT_ASK_TYPE, .addr = KBD, .code = "123456" };
+	fk_raise(HAL_BT_EV_REQUEST);
+}
+
+static void s_cancelled(void)
+{
+	snap();
+	CHECK(c.bt.request.ask == BT_ASK_TYPE && !strcmp(c.bt.request.code, "123456") &&
+	      !strcmp(c.bt.request.name, "Keyboard"));
+	act(ACT_BT_ANSWER, 0, NULL);
+	fk_done(KBD, true, HAL_BT_ERR_REFUSED, false, false);
+}
+
+static void s_refused(void)
+{
+	snap();
+	CHECK(c.bt.request.ask == BT_ASK_NONE);
+	CHECK_NOTES("");
+	/* one the device refuses: a toast */
+	act(ACT_BT_PAIR, 0, KBD);
+	fk_done(KBD, true, HAL_BT_ERR_REFUSED, false, false);
+}
+
+static void s_close(void)
+{
+	snprintf(want, sizeof(want), "%d:%d:Keyboard", NOTIFY_BT_FAILED, NOTIFY_BT_FAIL(1, BT_ERR_REFUSED));
+	CHECK_NOTES(want);
+	/* the screen closes: discovery stops, incoming pairings refused */
+	fk.log[0] = '\0';
+	act(ACT_BT_DISCOVER, 0, NULL);
+}
+
+static void s_off(void)
+{
+	CHECK_LOG("disc0");
+	CHECK(!fk.incoming);
+	/* off: the adapter off, once, also while bluetoothd does not do it */
+	fk.echo = false;
+	fk.log[0] = '\0';
+	act(ACT_BT_ENABLE, 0, NULL);
+	fk_raise(HAL_BT_EV_STATUS);
+}
+
+static void s_unplug(void)
+{
+	CHECK_LOG("power0");
+	fk.st.adapter = false;
+	fk_raise(HAL_BT_EV_STATUS);
+}
+
+static void s_plug(void)
+{
+	/* an adapter that comes on is put off too, asked again */
+	fk.echo = true;
+	fk.st = (struct hal_bt_status){ .adapter = true, .powered = true };
+	fk_raise(HAL_BT_EV_STATUS);
+}
+
+static void s_screen_while_off(void)
+{
+	CHECK_LOG("power0 power0");
+	/* while off, the screen asks for nothing */
+	act(ACT_BT_DISCOVER, 1, NULL);
+}
+
+static void s_on(void)
+{
+	CHECK_LOG("power0 power0");
+	/* on: power, then discovery */
+	act(ACT_BT_ENABLE, 1, NULL);
+}
+
+static void s_deaf(void)
+{
+	CHECK_LOG("power0 power0 power1 disc1");
+	act(ACT_BT_DISCOVER, 0, NULL);
+}
+
+static void s_deaf2(void)
+{
+	/* bluetoothd that does not answer: discovery asked once, not again
+	 * with every event before it would */
+	fk.echo = false;
+	fk.log[0] = '\0';
+	act(ACT_BT_DISCOVER, 1, NULL);
+	fk_raise(HAL_BT_EV_DEVICES);
+}
+
+static void s_deaf3(void)
+{
+	fk_raise(HAL_BT_EV_STATUS);
+}
+
+static void s_lost(void)
+{
+	CHECK_LOG("disc1");
+	/* bluetoothd goes away: closed, nothing in the context */
+	fk.echo = true;
+	fk.log[0] = '\0';
+	fk.can_open = false;
+	fk_raise(HAL_BT_EV_LOST);
+}
+
+static void s_back(void)
+{
+	snap();
+	CHECK(!c.bt.available && c.bt.count == 0 && !fk.opened);
+	fk.can_open = true;
+	fk.st.discovering = false;
+}
+
+static void s_reopened(void)
+{
+	/* opened again when it is back, the screen's discovery with it */
+	CHECK(fk.opened && strstr(fk.log, "close open") == fk.log && strstr(fk.log, "disc1"));
+	snap();
+	CHECK(c.bt.available && c.bt.count == 2);
+}
+
+static const struct {
+	void (*fn)(void);
+	int wait_ms;		/* before the next one */
+} steps[] = {
+	{ s_start, 40 }, { s_pair, 40 }, { s_paired, 40 }, { s_pad_comes, 40 }, { s_pad_goes, 40 },
+	{ s_connect, 40 }, { s_connected, 40 }, { s_cancel, 40 }, { s_cancelled, 40 },
+	{ s_refused, 40 }, { s_close, 40 }, { s_off, 40 }, { s_unplug, 40 }, { s_plug, 40 },
+	{ s_screen_while_off, 40 }, { s_on, 40 }, { s_deaf, 40 }, { s_deaf2, 40 }, { s_deaf3, 40 },
+	{ s_lost, 60 }, { s_back, 3300 }, { s_reopened, 0 },
+};
+static unsigned step;
+
+static void next_step(void *ud)
+{
+	(void)ud;
+	steps[step].fn();
+	if (++step == sizeof(steps) / sizeof(steps[0]))
+		mainloop_quit(loop);
+	else
+		mainloop_add_timer(loop, steps[step - 1].wait_ms, 0, next_step, NULL);
+}
+
+static void test_service(void)
+{
+	struct platform pf = { .name = "test", .bt = { &fake_bt, NULL } };
+	struct control_env env;
+
+	loop = mainloop_new("bt");
+	env = (struct control_env){ .ml = loop, .pf = &pf };
+	memset(&fk, 0, sizeof(fk));
+	fk.efd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+	fk.can_open = true;
+	fk.echo = true;
+	fk.st = (struct hal_bt_status){ .adapter = true, .powered = true, .name = "odroid" };
+	dev_set(0, PAD, "Pad", true, false);
+	dev_set(1, KBD, "Keyboard", false, false);
+	CHECK(bus_init(loop) == 0 && ctx_init() == 0 && notify_init() == 0);
+	CHECK(bt_service_start(loop, &pf) == 0);
+	CHECK(ctl_bt.init(&env) == 0);
+	step = 0;
+	mainloop_add_timer(loop, 60, 0, next_step, NULL);
+	mainloop_run(loop);
+	CHECK(step == sizeof(steps) / sizeof(steps[0]));
+	ctl_bt.deinit();
+	bt_service_stop();
+	notify_deinit();
+	ctx_deinit();
+	bus_deinit();
+	mainloop_free(loop);
+	close(fk.efd);
+}
+
+int main(void)
+{
+	test_kind_error();
+	test_model();
+	test_service();
+	if (failures) {
+		fprintf(stderr, "%d check(s) failed\n", failures);
+		return 1;
+	}
+	printf("test_bt: ok\n");
+	return 0;
+}

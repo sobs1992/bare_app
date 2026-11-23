@@ -46,6 +46,9 @@ void ui_toast(const char *text)
 	lv_obj_set_style_radius(box, ui_px(8), 0);
 	lv_obj_set_style_pad_all(box, ui_px(10), 0);
 	lv_obj_set_style_text_font(box, UI_FONT_MID, 0);
+	/* a long one in lines within the screen's margins */
+	lv_obj_set_style_max_width(box, lv_obj_get_width(lv_layer_top()) - 2 * ui_margin(), 0);
+	lv_obj_set_style_text_align(box, LV_TEXT_ALIGN_CENTER, 0);
 	lv_label_set_text(box, text);
 	lv_obj_align(box, LV_ALIGN_BOTTOM_MID, 0, -footer_height());
 	t = lv_timer_create(toast_done, TOAST_MS, box);
@@ -450,7 +453,7 @@ static bool backend_key(enum ui_key key, bool pressed, bool repeat)
 
 static void backend_notify(const struct gui_notify *n)
 {
-	char text[96];
+	char text[192];	/* Cyrillic is two bytes a letter, and a name in it */
 
 	switch (n->kind) {
 	case NOTIFY_BATTERY_LOW:
@@ -489,6 +492,24 @@ static void backend_notify(const struct gui_notify *n)
 	case NOTIFY_WIFI_FAILED:
 		lv_snprintf(text, sizeof(text), LV_SYMBOL_WARNING "  %s", tr(S_WIFI_FAILED));
 		break;
+	case NOTIFY_BT_PAIRED:
+	case NOTIFY_BT_CONNECTED:
+		lv_snprintf(text, sizeof(text), LV_SYMBOL_BLUETOOTH "  ");
+		lv_snprintf(text + strlen(text), sizeof(text) - strlen(text),
+			    tr(n->kind == NOTIFY_BT_PAIRED ? S_BT_PAIRED_FMT :
+			       n->value ? S_BT_CONNECTED_FMT : S_BT_DISCONNECTED_FMT), n->str);
+		break;
+	case NOTIFY_BT_FAILED: {
+		int err = NOTIFY_BT_FAIL_ERROR(n->value);
+		bool pairing = NOTIFY_BT_FAIL_PAIRING(n->value);
+
+		lv_snprintf(text, sizeof(text), LV_SYMBOL_WARNING "  ");
+		lv_snprintf(text + strlen(text), sizeof(text) - strlen(text),
+			    tr(err == BT_ERR_NO_ANSWER ? S_BT_NO_ANSWER_FMT :
+			       err == BT_ERR_REFUSED ? S_BT_REFUSED_FMT :
+			       pairing ? S_BT_PAIR_FAILED_FMT : S_BT_CONNECT_FAILED_FMT), n->str);
+		break;
+	}
 	default:
 		return;
 	}

@@ -81,7 +81,7 @@ static int button_to_key(enum gp_button b)
 
 void view_notify_backend(enum notify_kind kind, int value)
 {
-	struct gui_notify n = { kind, value };
+	struct gui_notify n = { .kind = kind, .value = value };
 
 	if (vcore.be->on_notify)
 		vcore.be->on_notify(&n);

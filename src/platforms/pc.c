@@ -7,6 +7,8 @@
  *           like the OGA: tests and scripted screenshots without a window
  *           (BARE_APP_SHOT=file.ppm)
  *   pc-wide pc-mem at the GO Ultra's 854x480
+ *   pc-bt   pc-wide with the computer's own bluetoothd (BLUETOOTH_BLUEZ),
+ *           without an agent of ours: pairing stays with the desktop
  */
 #include <stddef.h>
 
@@ -14,6 +16,9 @@
 #include "drivers/input_script.h"
 #include "drivers/sim.h"
 #include "drivers/input_imu.h"
+#ifdef CONFIG_BLUETOOTH_BLUEZ
+#include "drivers/bt_bluez.h"
+#endif
 #include "hal/platform.h"
 
 #ifdef CONFIG_DISPLAY_SDL
@@ -55,6 +60,9 @@ const struct platform platform_pc = {
 #ifdef CONFIG_WIFI
 	.wifi = { &wifi_sim, NULL },
 #endif
+#ifdef CONFIG_BLUETOOTH
+	.bt = { &bt_sim, NULL },
+#endif
 #ifdef CONFIG_POWER
 	.power = { &power_sim, NULL },
 #endif
@@ -76,6 +84,9 @@ const struct platform platform_pc_mem = {
 #ifdef CONFIG_WIFI
 	.wifi = { &wifi_sim, NULL },
 #endif
+#ifdef CONFIG_BLUETOOTH
+	.bt = { &bt_sim, NULL },
+#endif
 #ifdef CONFIG_POWER
 	.power = { &power_sim, NULL },
 #endif
@@ -95,8 +106,27 @@ const struct platform platform_pc_wide = {
 #ifdef CONFIG_WIFI
 	.wifi = { &wifi_sim, NULL },
 #endif
+#ifdef CONFIG_BLUETOOTH
+	.bt = { &bt_sim, NULL },
+#endif
 #ifdef CONFIG_POWER
 	.power = { &power_sim, NULL },
 #endif
 	.quit_combo = GP_BIT(GP_F6),
 };
+
+#ifdef CONFIG_BLUETOOTH_BLUEZ
+const struct platform platform_pc_bt = {
+	.name = "pc-bt",
+	.compatible = NULL,
+	.displays = { { &display_mem, &mem_wide_params } },
+	.inputs = {
+		{ &input_script, &script_params },
+	},
+#ifdef CONFIG_AUDIO
+	.mixer = { &mixer_sim, NULL },
+#endif
+	.bt = { &bt_bluez, &(const struct bt_bluez_params){ .agent = false } },
+	.quit_combo = GP_BIT(GP_F6),
+};
+#endif

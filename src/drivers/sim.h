@@ -6,6 +6,11 @@
  * The battery is a directory named by $BARE_APP_SIM_BATTERY with the files
  * of a sysfs power_supply (capacity, status: "Discharging", "Charging"),
  * read as the board's are; none without it.
+ * Bluetooth: a few made-up devices, two of them paired; the others are
+ * heard while discovering. The keyboard pairs by its code typed (one digit
+ * every 350 ms), the phone by a code to confirm, the old headset never
+ * answers ($BARE_APP_SIM_NO_BT: no bluetoothd; $BARE_APP_SIM_BT_NO_ADAPTER:
+ * bluetoothd without an adapter).
  */
 #pragma once
 
@@ -14,3 +19,4 @@
 extern const struct hal_mixer_ops mixer_sim;
 extern const struct hal_wifi_ops wifi_sim;
 extern const struct hal_power_ops power_sim;
+extern const struct hal_bt_ops bt_sim;

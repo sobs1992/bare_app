@@ -50,6 +50,13 @@ enum gui_action_type {
 	ACT_INPUT_DEVICES,	/* arg = INPUT_DEV_* plugged in now (the view's drivers saw it) */
 	ACT_FILES,		/* data = struct files_job (services/files.h): run it */
 	ACT_FILES_CANCEL,	/* stop the files job that runs */
+	ACT_BT_ENABLE,		/* arg = 1 on, 0 off */
+	ACT_BT_DISCOVER,	/* arg = 1 look for devices (the screen is open), 0 stop */
+	ACT_BT_PAIR,		/* str = address: pair, then connect */
+	ACT_BT_CONNECT,		/* str = address of a paired device */
+	ACT_BT_DISCONNECT,	/* str = address */
+	ACT_BT_FORGET,		/* str = address: unpair */
+	ACT_BT_ANSWER,		/* arg = 1 yes, 0 no: to the pairing request (bt.request) */
 };
 
 /* ACT_SET_CONTROL: button of the device, enum gp_button it is for the game (GP_NONE: none) */

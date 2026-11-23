@@ -534,6 +534,44 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_OCTOBER]         = { "October" RU("октября") },
 	[S_NOVEMBER]        = { "November" RU("ноября") },
 	[S_DECEMBER]        = { "December" RU("декабря") },
+	[S_BT]              = { "Bluetooth" },
+	[S_BT_OFF]          = { "off" RU("выключен") },
+	[S_BT_ON]           = { "on, nothing connected" RU("включён, ничего не подключено") },
+	[S_BT_UNAVAILABLE]  = { "not available" RU("недоступен") },
+	[S_BT_NO_ADAPTER]   = { "no adapter" RU("нет адаптера") },
+	[S_BT_NO_DAEMON]    = { "Bluetooth needs an adapter: plug one into the USB port"
+				RU("Для Bluetooth нужен адаптер: вставьте его в порт USB") },
+	[S_BT_CONNECTED_N_FMT] = { "connected: %d" RU("подключено: %d") },
+	[S_BT_ADAPTER]      = { "Adapter" RU("Адаптер") },
+	[S_BT_PAIRED]       = { "Paired devices" RU("Сопряжённые устройства") },
+	[S_BT_NEARBY]       = { "Devices nearby" RU("Устройства рядом") },
+	[S_BT_NONE_PAIRED]  = { "None yet" RU("Пока нет") },
+	[S_BT_STATE_CONNECTED] = { "connected" RU("подключено") },
+	[S_BT_STATE_PAIRING] = { "pairing..." RU("сопряжение...") },
+	[S_BT_STATE_CONNECTING] = { "connecting..." RU("подключение...") },
+	[S_BT_STATE_DISCONNECTING] = { "disconnecting..." RU("отключение...") },
+	[S_BT_PAIR]         = { "Pair" RU("Сопрячь") },
+	[S_BT_CONNECT]      = { "Connect" RU("Подключить") },
+	[S_BT_DISCONNECT]   = { "Disconnect" RU("Отключить") },
+	[S_BT_FORGET_AGAIN_FMT] = { "X again: forget %s" RU("X ещё раз: забыть %s") },
+	[S_BT_TYPE_FMT]     = { "Type this code on %s, then press Enter:"
+				RU("Наберите этот код на %s и нажмите Enter:") },
+	[S_BT_CONFIRM_FMT]  = { "Does %s show this code?" RU("%s показывает этот код?") },
+	[S_BT_TYPED_FMT]    = { "typed %d of %d" RU("набрано %d из %d") },
+	[S_BT_YES]          = { "Yes" RU("Да") },
+	[S_BT_NO]           = { "No" RU("Нет") },
+	[S_BT_PAIRED_FMT]   = { "Paired: %s" RU("Сопряжено: %s") },
+	[S_BT_CONNECTED_FMT] = { "Connected: %s" RU("Подключено: %s") },
+	[S_BT_DISCONNECTED_FMT] = { "Disconnected: %s" RU("Отключено: %s") },
+	[S_BT_NO_ANSWER_FMT] = { "%s does not answer: is it on and in pairing mode?"
+				 RU("%s не отвечает: устройство включено и в режиме сопряжения?") },
+	[S_BT_REFUSED_FMT]  = { "Pairing with %s was refused" RU("Сопряжение с %s отклонено") },
+	[S_BT_PAIR_FAILED_FMT] = { "Could not pair %s" RU("Не удалось сопрячь %s") },
+	[S_BT_CONNECT_FAILED_FMT] = { "Could not connect %s" RU("Не удалось подключить %s") },
+	[S_BT_PAIR_HINT]    = { "Pads: hold the pairing button until the light blinks. "
+				"Headphones: hold the power button. Then pick it below."
+				RU("Геймпады: держите кнопку сопряжения, пока не замигает огонёк. "
+				   "Наушники: держите кнопку питания. Затем выберите его ниже.") },
 };
 
 static int lang = LANG_EN;

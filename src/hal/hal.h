@@ -237,3 +237,106 @@ struct hal_wifi_ops {
 	int (*set_enabled)(void *h, bool on);
 	void (*close)(void *h);
 };
+
+/* ---- Bluetooth ---------------------------------------------------------- */
+
+#define HAL_BT_ADDR_MAX 17	/* "AA:BB:CC:DD:EE:FF" */
+#define HAL_BT_NAME_MAX 47	/* bytes of a name, without the terminating NUL */
+#define HAL_BT_CODE_MAX 16	/* a passkey (6 digits) or a PIN (up to 16) */
+
+/* What a device is, as it says of itself (its class of device or LE
+ * appearance) */
+enum hal_bt_kind {
+	HAL_BT_OTHER, HAL_BT_GAMEPAD, HAL_BT_KEYBOARD, HAL_BT_MOUSE,
+	HAL_BT_HEADPHONES, HAL_BT_SPEAKER, HAL_BT_PHONE, HAL_BT_COMPUTER,
+};
+
+/* What is being done with a device on our request */
+enum hal_bt_busy { HAL_BT_IDLE, HAL_BT_PAIRING, HAL_BT_CONNECTING, HAL_BT_DISCONNECTING };
+
+struct hal_bt_status {
+	bool adapter;		/* there is one (bluetoothd runs either way) */
+	bool powered;
+	bool discovering;
+	char name[HAL_BT_NAME_MAX + 1];		/* the adapter's, as others see it */
+	char addr[HAL_BT_ADDR_MAX + 1];
+};
+
+struct hal_bt_dev {
+	char addr[HAL_BT_ADDR_MAX + 1];
+	char name[HAL_BT_NAME_MAX + 1];
+	enum hal_bt_kind kind;
+	bool paired;
+	bool connected;
+	bool audio;		/* plays sound (an A2DP sink) */
+	enum hal_bt_busy busy;
+	int rssi;		/* dBm, 0: not heard now */
+	int battery;		/* percent, -1 unknown */
+};
+
+/* What pairing needs the user for: the device's agent request */
+enum hal_bt_ask {
+	HAL_BT_ASK_NONE,
+	HAL_BT_ASK_TYPE,	/* type code on the device (a keyboard), then Enter */
+	HAL_BT_ASK_CONFIRM,	/* the device shows code too: yes or no (answer()) */
+};
+
+struct hal_bt_request {
+	enum hal_bt_ask ask;
+	char addr[HAL_BT_ADDR_MAX + 1];
+	char code[HAL_BT_CODE_MAX + 1];
+	int typed;		/* HAL_BT_ASK_TYPE: digits typed so far, -1 unknown */
+};
+
+/* Why a pairing or a connection asked for did not happen */
+enum hal_bt_error {
+	HAL_BT_ERR_NONE,
+	HAL_BT_ERR_NO_ANSWER,	/* off, out of range, not in pairing mode */
+	HAL_BT_ERR_REFUSED,	/* the device or the user said no, a wrong code */
+	HAL_BT_ERR_FAILED,	/* anything else */
+};
+
+/* What process() saw */
+enum hal_bt_event {
+	HAL_BT_EV_STATUS	= 1u << 0,	/* read the status again */
+	HAL_BT_EV_DEVICES	= 1u << 1,	/* the devices changed */
+	HAL_BT_EV_REQUEST	= 1u << 2,	/* the agent's request came or went */
+	HAL_BT_EV_DONE		= 1u << 3,	/* a pair() or connect() ended: result() */
+	HAL_BT_EV_LOST		= 1u << 4,	/* bluetoothd went away: close, open later */
+};
+
+struct hal_bt_result {
+	char addr[HAL_BT_ADDR_MAX + 1];
+	bool pairing;		/* of pair(), else of connect() */
+	enum hal_bt_error error;
+};
+
+struct hal_bt_ops {
+	const char *name;
+	/* NULL while bluetoothd (or the system bus) is not there */
+	void *(*open)(const void *params);
+	int (*fd)(void *h);			/* readable: call process() */
+	uint32_t (*process)(void *h);		/* hal_bt_event mask */
+	int (*status)(void *h, struct hal_bt_status *st);
+	/* Paired devices first (connected ones first), then the ones heard;
+	 * by name in each, nameless unpaired ones left out. Returns the count */
+	int (*devices)(void *h, struct hal_bt_dev *devs, int max);
+	int (*set_powered)(void *h, bool on);
+	int (*discover)(void *h, bool on);
+	/* Pairs, trusts (it may connect by itself from now on) and connects;
+	 * HAL_BT_EV_DONE with the result */
+	int (*pair)(void *h, const char *addr);
+	int (*connect)(void *h, const char *addr);	/* HAL_BT_EV_DONE too */
+	int (*disconnect)(void *h, const char *addr);
+	int (*forget)(void *h, const char *addr);	/* unpairs, drops it */
+	/* The request pairing has now (ask HAL_BT_ASK_NONE: none) */
+	int (*request)(void *h, struct hal_bt_request *req);
+	int (*answer)(void *h, bool yes);	/* HAL_BT_ASK_CONFIRM; no: cancels any */
+	/* The results HAL_BT_EV_DONE told of, oldest first: 1 with one taken
+	 * into res, 0 when there are no more */
+	int (*result)(void *h, struct hal_bt_result *res);
+	/* Requests the agent gets when no pair() asked (a device that pairs
+	 * by itself): accepted while true, refused otherwise */
+	void (*accept_incoming)(void *h, bool on);
+	void (*close)(void *h);
+};

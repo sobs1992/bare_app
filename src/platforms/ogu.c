@@ -15,6 +15,9 @@
 #include "drivers/pcm_alsa.h"
 #include "drivers/sysfs.h"
 #include "drivers/wifi_wpa.h"
+#ifdef CONFIG_BLUETOOTH_BLUEZ
+#include "drivers/bt_bluez.h"
+#endif
 #include "hal/platform.h"
 
 static const struct evdev_key_map ogu_keys[] = {
@@ -105,6 +108,10 @@ const struct platform platform_ogu = {
 	/* no Wi-Fi of its own: a USB adapter, whenever it is plugged in */
 	.wifi = { &wifi_wpa, &(const struct wifi_wpa_params){
 		.ctrl = "/var/run/wpa_supplicant/wlan0" } },
+#endif
+#ifdef CONFIG_BLUETOOTH_BLUEZ
+	/* no Bluetooth of its own either: a USB adapter brings bluetoothd */
+	.bt = { &bt_bluez, &(const struct bt_bluez_params){ .agent = true } },
 #endif
 	.game_pcm = "/dev/snd/pcmC0D0p",
 	.game_opts = (const char *const[]){

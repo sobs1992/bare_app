@@ -36,6 +36,7 @@ struct platform {
 	 * read by the games themselves (platform_opt()); NULL-terminated, may be NULL */
 	const char *const *game_opts;
 	struct hal_dev wifi;			/* hal_wifi_ops, optional */
+	struct hal_dev bt;			/* hal_bt_ops, optional */
 	/* GP_BIT() mask: pressing all of them quits the application */
 	uint32_t quit_combo;
 	/* Run after Quit in the menu has closed the application: turns the

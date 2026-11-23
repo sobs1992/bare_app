@@ -150,6 +150,24 @@ config WIFI
 	  update_config=1. Getting an address is left to the system's
 	  DHCP client. Simulated on the PC.
 
+config BLUETOOTH
+	bool "Bluetooth"
+	help
+	  On/off, the devices paired and nearby, pairing (a code to type
+	  on a keyboard, or one to compare), connecting, forgetting; a
+	  toast when a paired pad or headset comes or goes. bluetoothd
+	  keeps the pairings. Simulated on the PC (platform pc-bt: the
+	  computer's own bluetoothd).
+
+config BLUETOOTH_BLUEZ
+	bool "Bluetooth through bluetoothd (BlueZ, D-Bus)"
+	depends on BLUETOOTH
+	default y
+	help
+	  Talks to bluetoothd on the D-Bus system bus with libdbus-1 (its
+	  library and pkg-config file are needed); pairing through its
+	  own agent. Without it only the PC's simulator is there.
+
 config SYSMON
 	bool "System monitor (F5 held)"
 	default y
@@ -207,6 +225,13 @@ config SCREEN_SETTINGS
 config SCREEN_WIFI
 	bool "Wi-Fi screens (networks, key entry)"
 	depends on WIFI && SCREEN_SETTINGS
+	default y
+	help
+	  Opened from the settings screen.
+
+config SCREEN_BLUETOOTH
+	bool "Bluetooth screen (devices, pairing)"
+	depends on BLUETOOTH && SCREEN_SETTINGS
 	default y
 	help
 	  Opened from the settings screen.

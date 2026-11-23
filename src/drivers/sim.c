@@ -255,6 +255,388 @@ const struct hal_wifi_ops wifi_sim = {
 	.close = wsim_close,
 };
 
+/* ---- Bluetooth: made-up devices, answers after a short delay ------------ */
+
+#ifdef CONFIG_BLUETOOTH
+#define BT_SIM_DEVS 8
+#define BT_FOUND_MS 700		/* discovery hears the devices nearby */
+#define BT_STEP_MS 900		/* a pairing or connection step */
+#define BT_TYPE_MS 350		/* a keyboard's digit */
+
+enum bsim_how { JUST_WORKS, TYPE_CODE, CONFIRM, NO_ANSWER };
+
+static const struct {
+	const char *addr, *name;
+	enum hal_bt_kind kind;
+	bool audio, paired, connected;
+	int battery;
+	enum bsim_how how;
+} bsim_devs[BT_SIM_DEVS] = {
+	{ "E4:17:D8:00:00:01", "Xbox Wireless Controller", HAL_BT_GAMEPAD, false, true, true, 80, JUST_WORKS },
+	{ "38:18:4C:00:00:02", "WH-1000XM4", HAL_BT_HEADPHONES, true, true, false, -1, JUST_WORKS },
+	{ "34:88:5D:00:00:03", "Keyboard K380", HAL_BT_KEYBOARD, false, false, false, -1, TYPE_CODE },
+	{ "E4:17:D8:00:00:04", "8BitDo Pro 2", HAL_BT_GAMEPAD, false, false, false, 60, JUST_WORKS },
+	{ "B8:7B:C5:00:00:05", "Pixel 7", HAL_BT_PHONE, false, false, false, -1, CONFIRM },
+	{ "C8:7B:23:00:00:06", "JBL Flip 5", HAL_BT_SPEAKER, true, false, false, -1, JUST_WORKS },
+	{ "00:1A:7D:00:00:07", "Old headset", HAL_BT_HEADPHONES, true, false, false, -1, NO_ANSWER },
+	{ "F0:5C:77:00:00:08", "MX Master 3", HAL_BT_MOUSE, false, false, false, 90, JUST_WORKS },
+};
+
+struct bsim {
+	int tfd;
+	bool adapter, powered, discovering, found;
+	struct hal_bt_dev devs[BT_SIM_DEVS];
+	int busy;		/* index being paired or connected, -1 none */
+	bool after_pair;	/* ...connecting once paired */
+	int step;		/* digits typed (TYPE_CODE) */
+	struct hal_bt_request req;
+	struct hal_bt_result res;
+	bool has_res;
+	uint32_t events;
+	bool incoming;
+};
+
+static void bsim_arm(struct bsim *s, int ms)
+{
+	struct itimerspec t = { .it_value = { ms / 1000, (ms % 1000) * 1000000L } };
+
+	timerfd_settime(s->tfd, 0, &t, NULL);
+}
+
+static int bsim_find(struct bsim *s, const char *addr)
+{
+	int i;
+
+	for (i = 0; i < BT_SIM_DEVS; i++)
+		if (!strcmp(s->devs[i].addr, addr))
+			return i;
+	return -1;
+}
+
+static void *bsim_open(const void *params)
+{
+	struct bsim *s;
+	int i;
+
+	(void)params;
+	if (getenv("BARE_APP_SIM_NO_BT"))
+		return NULL;	/* no bluetoothd: as the GO Ultra without its USB adapter */
+	s = calloc(1, sizeof(*s));
+	if (!s)
+		return NULL;
+	s->tfd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+	if (s->tfd < 0) {
+		free(s);
+		return NULL;
+	}
+	s->adapter = !getenv("BARE_APP_SIM_BT_NO_ADAPTER");
+	s->powered = true;
+	s->busy = -1;
+	for (i = 0; i < BT_SIM_DEVS; i++) {
+		struct hal_bt_dev *d = &s->devs[i];
+
+		snprintf(d->addr, sizeof(d->addr), "%s", bsim_devs[i].addr);
+		snprintf(d->name, sizeof(d->name), "%s", bsim_devs[i].name);
+		d->kind = bsim_devs[i].kind;
+		d->audio = bsim_devs[i].audio;
+		d->paired = bsim_devs[i].paired;
+		d->connected = bsim_devs[i].connected;
+		d->battery = bsim_devs[i].battery;
+	}
+	return s;
+}
+
+static int bsim_fd(void *h)
+{
+	return ((struct bsim *)h)->tfd;
+}
+
+static void bsim_done(struct bsim *s, bool pairing, enum hal_bt_error err)
+{
+	struct hal_bt_dev *d = &s->devs[s->busy];
+
+	snprintf(s->res.addr, sizeof(s->res.addr), "%s", d->addr);
+	s->res.pairing = pairing;
+	s->res.error = err;
+	s->has_res = true;
+	s->events |= HAL_BT_EV_DONE | HAL_BT_EV_DEVICES;
+	if (s->req.ask != HAL_BT_ASK_NONE) {
+		memset(&s->req, 0, sizeof(s->req));
+		s->events |= HAL_BT_EV_REQUEST;
+	}
+}
+
+static void bsim_ask(struct bsim *s, enum hal_bt_ask ask, int typed)
+{
+	s->req.ask = ask;
+	snprintf(s->req.addr, sizeof(s->req.addr), "%s", s->devs[s->busy].addr);
+	snprintf(s->req.code, sizeof(s->req.code), "%s", ask == HAL_BT_ASK_TYPE ? "482915" : "731604");
+	s->req.typed = typed;
+	s->events |= HAL_BT_EV_REQUEST;
+}
+
+/* The next step of what is being done to s->busy */
+static void bsim_step(struct bsim *s)
+{
+	struct hal_bt_dev *d = &s->devs[s->busy];
+	int i = s->busy;
+
+	if (d->busy == HAL_BT_PAIRING) {
+		switch (bsim_devs[i].how) {
+		case NO_ANSWER:
+			d->busy = HAL_BT_IDLE;
+			bsim_done(s, true, HAL_BT_ERR_NO_ANSWER);
+			s->busy = -1;
+			return;
+		case CONFIRM:
+			if (s->req.ask == HAL_BT_ASK_NONE)
+				bsim_ask(s, HAL_BT_ASK_CONFIRM, -1);
+			return;		/* answer() goes on */
+		case TYPE_CODE:
+			if (s->step < 6) {
+				bsim_ask(s, HAL_BT_ASK_TYPE, s->step++);
+				bsim_arm(s, BT_TYPE_MS);
+				return;
+			}
+			break;
+		case JUST_WORKS:
+			break;
+		}
+		d->paired = true;
+		bsim_done(s, true, HAL_BT_ERR_NONE);
+		d->busy = HAL_BT_CONNECTING;
+		s->after_pair = true;
+		bsim_arm(s, BT_STEP_MS);
+	} else if (d->busy == HAL_BT_CONNECTING) {
+		d->busy = HAL_BT_IDLE;
+		if (bsim_devs[i].how == NO_ANSWER) {
+			bsim_done(s, false, HAL_BT_ERR_NO_ANSWER);
+		} else {
+			d->connected = true;
+			if (!s->after_pair)
+				bsim_done(s, false, HAL_BT_ERR_NONE);
+			s->events |= HAL_BT_EV_DEVICES;
+		}
+		s->busy = -1;
+	} else if (d->busy == HAL_BT_DISCONNECTING) {
+		d->busy = HAL_BT_IDLE;
+		d->connected = false;
+		s->events |= HAL_BT_EV_DEVICES;
+		s->busy = -1;
+	}
+}
+
+static uint32_t bsim_process(void *h)
+{
+	struct bsim *s = h;
+	uint64_t n;
+	uint32_t ev;
+
+	if (read(s->tfd, &n, sizeof(n)) == sizeof(n)) {
+		if (s->busy >= 0)
+			bsim_step(s);
+		else if (s->discovering && !s->found) {
+			s->found = true;
+			s->events |= HAL_BT_EV_DEVICES;
+		}
+	}
+	ev = s->events;
+	s->events = 0;
+	return ev;
+}
+
+static int bsim_status(void *h, struct hal_bt_status *st)
+{
+	struct bsim *s = h;
+
+	memset(st, 0, sizeof(*st));
+	st->adapter = s->adapter;
+	st->powered = s->adapter && s->powered;
+	st->discovering = st->powered && s->discovering;
+	snprintf(st->name, sizeof(st->name), "bare_app");
+	snprintf(st->addr, sizeof(st->addr), "00:1A:7D:DA:71:13");
+	return 0;
+}
+
+static int bsim_devices(void *h, struct hal_bt_dev *out, int max)
+{
+	struct bsim *s = h;
+	int i, n = 0, pass;
+
+	if (!s->adapter)
+		return 0;
+	/* paired (connected first), then heard: as BlueZ's driver lists */
+	for (pass = 0; pass < 3; pass++)
+		for (i = 0; i < BT_SIM_DEVS && n < max; i++) {
+			const struct hal_bt_dev *d = &s->devs[i];
+			bool heard = s->powered && s->found && (s->discovering || d->busy != HAL_BT_IDLE);
+
+			if ((pass == 0 && d->paired && d->connected) || (pass == 1 && d->paired && !d->connected) ||
+			    (pass == 2 && !d->paired && (heard || d->busy != HAL_BT_IDLE))) {
+				out[n] = *d;
+				out[n].rssi = d->paired ? 0 : -50 - 5 * i;
+				n++;
+			}
+		}
+	return n;
+}
+
+static int bsim_set_powered(void *h, bool on)
+{
+	struct bsim *s = h;
+	int i;
+
+	if (!s->adapter)
+		return -1;
+	s->powered = on;
+	for (i = 0; !on && i < BT_SIM_DEVS; i++) {
+		s->devs[i].connected = false;
+		s->devs[i].busy = HAL_BT_IDLE;
+	}
+	if (!on) {
+		s->discovering = s->found = false;
+		s->busy = -1;
+	}
+	s->events |= HAL_BT_EV_STATUS | HAL_BT_EV_DEVICES;
+	return 0;
+}
+
+static int bsim_discover(void *h, bool on)
+{
+	struct bsim *s = h;
+
+	if (!s->adapter || !s->powered)
+		return -1;
+	s->discovering = on;
+	if (on && !s->found && s->busy < 0)
+		bsim_arm(s, BT_FOUND_MS);
+	if (!on)
+		s->found = false;
+	s->events |= HAL_BT_EV_STATUS | HAL_BT_EV_DEVICES;
+	return 0;
+}
+
+static int bsim_start(struct bsim *s, const char *addr, enum hal_bt_busy busy)
+{
+	int i = bsim_find(s, addr);
+
+	if (i < 0 || s->busy >= 0 || !s->powered || s->devs[i].busy != HAL_BT_IDLE)
+		return -1;
+	s->busy = i;
+	s->after_pair = false;
+	s->step = 0;
+	s->devs[i].busy = busy;
+	s->events |= HAL_BT_EV_DEVICES;
+	bsim_arm(s, BT_STEP_MS);
+	return 0;
+}
+
+static int bsim_pair(void *h, const char *addr)
+{
+	struct bsim *s = h;
+	int i = bsim_find(s, addr);
+
+	return bsim_start(s, addr, i >= 0 && s->devs[i].paired ? HAL_BT_CONNECTING : HAL_BT_PAIRING);
+}
+
+static int bsim_connect(void *h, const char *addr)
+{
+	return bsim_start(h, addr, HAL_BT_CONNECTING);
+}
+
+static int bsim_disconnect(void *h, const char *addr)
+{
+	return bsim_start(h, addr, HAL_BT_DISCONNECTING);
+}
+
+static int bsim_forget(void *h, const char *addr)
+{
+	struct bsim *s = h;
+	int i = bsim_find(s, addr);
+
+	if (i < 0 || s->busy == i)
+		return -1;
+	s->devs[i].paired = s->devs[i].connected = false;
+	s->events |= HAL_BT_EV_DEVICES;
+	return 0;
+}
+
+static int bsim_request(void *h, struct hal_bt_request *req)
+{
+	*req = ((struct bsim *)h)->req;
+	return 0;
+}
+
+static int bsim_answer(void *h, bool yes)
+{
+	struct bsim *s = h;
+	struct hal_bt_dev *d;
+
+	if (s->req.ask == HAL_BT_ASK_NONE || s->busy < 0)
+		return -1;
+	d = &s->devs[s->busy];
+	memset(&s->req, 0, sizeof(s->req));
+	s->events |= HAL_BT_EV_REQUEST;
+	if (!yes) {
+		d->busy = HAL_BT_IDLE;
+		bsim_done(s, true, HAL_BT_ERR_REFUSED);
+		s->busy = -1;
+		return 0;
+	}
+	/* CONFIRM: the pairing goes on */
+	d->paired = true;
+	bsim_done(s, true, HAL_BT_ERR_NONE);
+	d->busy = HAL_BT_CONNECTING;
+	s->after_pair = true;
+	bsim_arm(s, BT_STEP_MS);
+	return 0;
+}
+
+static int bsim_result(void *h, struct hal_bt_result *res)
+{
+	struct bsim *s = h;
+
+	if (!s->has_res)
+		return 0;
+	*res = s->res;
+	s->has_res = false;
+	return 1;
+}
+
+static void bsim_accept_incoming(void *h, bool on)
+{
+	((struct bsim *)h)->incoming = on;
+}
+
+static void bsim_close(void *h)
+{
+	struct bsim *s = h;
+
+	close(s->tfd);
+	free(s);
+}
+
+const struct hal_bt_ops bt_sim = {
+	.name = "bt-sim",
+	.open = bsim_open,
+	.fd = bsim_fd,
+	.process = bsim_process,
+	.status = bsim_status,
+	.devices = bsim_devices,
+	.set_powered = bsim_set_powered,
+	.discover = bsim_discover,
+	.pair = bsim_pair,
+	.connect = bsim_connect,
+	.disconnect = bsim_disconnect,
+	.forget = bsim_forget,
+	.request = bsim_request,
+	.answer = bsim_answer,
+	.result = bsim_result,
+	.accept_incoming = bsim_accept_incoming,
+	.close = bsim_close,
+};
+#endif
+
 /* ---- battery: a power_supply directory of $BARE_APP_SIM_BATTERY ---------- */
 
 #ifdef CONFIG_POWER

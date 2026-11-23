@@ -7,6 +7,8 @@
  *                   game is closed first, a game in front is refused
  *   quit-game       end the game in front, or the minimised one
  *   back            what B does on a screen: back one screen
+ *   open SCREEN     open settings, wifi, bluetooth, battery, files or tasks
+ *                   over the one shown
  *   press NAME      a button of the device held down, as its driver
  *   release NAME    reports it (gp_button_name(): a, l2, f1, up...): a
  *                   test's press for exactly as long as it wants (writing
@@ -61,6 +63,21 @@ static void launch(const char *what)
 #endif
 }
 
+/* A screen "open" names, -1 if none */
+static int screen_by_name(const char *name)
+{
+	static const struct { const char *name; enum screen_id id; } screens[] = {
+		{ "settings", SCREEN_SETTINGS }, { "wifi", SCREEN_WIFI }, { "bluetooth", SCREEN_BLUETOOTH },
+		{ "battery", SCREEN_BATTERY }, { "files", SCREEN_FILES }, { "tasks", SCREEN_TASKS },
+	};
+	size_t i;
+
+	for (i = 0; i < sizeof(screens) / sizeof(screens[0]); i++)
+		if (!strcmp(screens[i].name, name))
+			return (int)screens[i].id;
+	return -1;
+}
+
 /* a button by its name (gp_button_name()), -1 if none */
 static int button_by_name(const char *name)
 {
@@ -87,6 +104,8 @@ static void line(char *l)
 			view_video_set(VIDEO_NONE);
 	} else if (!strcmp(l, "back")) {
 		gui_action_post(ACT_BACK, 0);
+	} else if (!strcmp(l, "open") && arg && screen_by_name(arg) >= 0) {
+		gui_action_post(ACT_OPEN_SCREEN, screen_by_name(arg));
 	} else if ((!strcmp(l, "press") || !strcmp(l, "release")) && arg) {
 		int b = button_by_name(arg);
 

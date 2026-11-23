@@ -1,6 +1,7 @@
 #include "notify.h"
 
 #include <stddef.h>
+#include <stdio.h>
 
 #include "core/msgq.h"
 
@@ -20,8 +21,16 @@ void notify_deinit(void)
 
 void gui_notify_post(enum notify_kind kind, int value)
 {
-	struct gui_notify n = { kind, value };
+	struct gui_notify n = { .kind = kind, .value = value };
 
+	msgq_post(q, &n);
+}
+
+void gui_notify_post_str(enum notify_kind kind, int value, const char *str)
+{
+	struct gui_notify n = { kind, value, "" };
+
+	snprintf(n.str, sizeof(n.str), "%s", str ? str : "");
 	msgq_post(q, &n);
 }
 

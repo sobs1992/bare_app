@@ -102,6 +102,13 @@ const char *action_name(enum gui_action_type type)
 	case ACT_INPUT_DEVICES:  return "input-devices";
 	case ACT_FILES:          return "files";
 	case ACT_FILES_CANCEL:   return "files-cancel";
+	case ACT_BT_ENABLE:      return "bt-enable";
+	case ACT_BT_DISCOVER:    return "bt-discover";
+	case ACT_BT_PAIR:        return "bt-pair";
+	case ACT_BT_CONNECT:     return "bt-connect";
+	case ACT_BT_DISCONNECT:  return "bt-disconnect";
+	case ACT_BT_FORGET:      return "bt-forget";
+	case ACT_BT_ANSWER:      return "bt-answer";
 	case ACT_OPEN_SCREEN:    return "open-screen";
 	case ACT_SET_BRIGHTNESS: return "set-brightness";
 	case ACT_SET_LANG:       return "set-lang";

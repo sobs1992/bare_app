@@ -37,6 +37,7 @@ enum screen_id {
 	SCREEN_TASKS,		/* the task manager: threads, processes, loads */
 	SCREEN_MEDIA,		/* the media viewer: the file of media_select() */
 	SCREEN_BATTERY,		/* the battery: its history, the current, what drew it */
+	SCREEN_BLUETOOTH,	/* Bluetooth: devices paired and nearby, pairing */
 	SCREEN_COUNT
 };
 
@@ -54,6 +55,7 @@ enum ctx_section {
 	CTX_FILES	= 1u << 10,
 	CTX_TASKS	= 1u << 11,
 	CTX_BATTERY	= 1u << 12,
+	CTX_BT		= 1u << 13,
 	CTX_ALL		= 0xffffffffu,
 };
 
@@ -65,6 +67,10 @@ enum ctx_section {
 #define CONTROLS_MAX 64		/* games with controls of their own */
 #define GAME_OPTIONS_MAX 64	/* games with options of their own */
 #define GAME_KEY_LEN 9		/* game_key() and its end */
+#define BT_MAX_DEVS 16		/* devices the Bluetooth screen lists */
+#define BT_ADDR_MAX 17		/* "AA:BB:CC:DD:EE:FF" */
+#define BT_NAME_MAX 47
+#define BT_CODE_MAX 16
 
 /* Where the sound goes: the setting */
 enum audio_output { AUDIO_OUT_AUTO, AUDIO_OUT_SPEAKER, AUDIO_OUT_HEADPHONES, AUDIO_OUT_COUNT };
@@ -79,6 +85,26 @@ enum usb_disk_state {
 	USB_DISK_EJECTED,	/* the computer ejected it: back on the device */
 	USB_DISK_BUSY,		/* not shared: a game has its files open */
 	USB_DISK_FAILED,
+};
+
+/* What a Bluetooth device is, as it says */
+enum bt_kind { BT_OTHER, BT_GAMEPAD, BT_KEYBOARD, BT_MOUSE, BT_HEADPHONES, BT_SPEAKER, BT_PHONE, BT_COMPUTER };
+/* What is being done with it on the user's request */
+enum bt_busy { BT_IDLE, BT_PAIRING, BT_CONNECTING, BT_DISCONNECTING };
+/* What pairing asks of the user: nothing, type the code on the device
+ * (a keyboard), or say whether the device shows the same code */
+enum bt_ask { BT_ASK_NONE, BT_ASK_TYPE, BT_ASK_CONFIRM };
+/* Why a pairing or a connection did not happen */
+enum bt_error { BT_ERR_NONE, BT_ERR_NO_ANSWER, BT_ERR_REFUSED, BT_ERR_FAILED };
+
+struct bt_dev {
+	char addr[BT_ADDR_MAX + 1];
+	char name[BT_NAME_MAX + 1];
+	enum bt_kind kind;
+	bool paired, connected;
+	bool audio;		/* headphones, a speaker: plays sound */
+	enum bt_busy busy;
+	int battery;		/* percent, -1 unknown */
 };
 
 struct wifi_net {
@@ -177,6 +203,23 @@ struct gui_ctx {
 		struct wifi_net nets[WIFI_MAX_NETS];
 		char asked[WIFI_SSID_MAX + 1];	/* the key screen asks for this one */
 	} wifi;
+	struct {
+		bool available;		/* bluetoothd answers (it runs with an adapter) */
+		bool adapter;		/* ...and has one */
+		bool enabled;		/* the setting */
+		bool powered, discovering;
+		char name[BT_NAME_MAX + 1];	/* the adapter's, as others see it */
+		int count;		/* devices: paired first, then the ones nearby */
+		struct bt_dev devs[BT_MAX_DEVS];
+		int connected;		/* of them connected */
+		struct {
+			enum bt_ask ask;
+			char addr[BT_ADDR_MAX + 1];
+			char name[BT_NAME_MAX + 1];
+			char code[BT_CODE_MAX + 1];
+			int typed;	/* BT_ASK_TYPE: digits typed so far, -1 unknown */
+		} request;
+	} bt;
 	struct {
 		bool available;		/* the platform can share the games partition */
 		enum usb_disk_state state;

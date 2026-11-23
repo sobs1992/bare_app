@@ -20,17 +20,27 @@ enum notify_kind {
 				   until it quits; 0 released before */
 	NOTIFY_POWER_HOLD,	/* the same for the power key and turning the device off */
 	NOTIFY_GAME_QUIT_HOLD,	/* the same for the quit combo over a game: ends the game */
+	NOTIFY_BT_PAIRED,	/* str = the device the user paired */
+	NOTIFY_BT_FAILED,	/* value = NOTIFY_BT_FAIL(pairing, enum bt_error), str = the device */
+	NOTIFY_BT_CONNECTED,	/* value = 1 connected, 0 disconnected; str = a paired device */
 };
+
+/* NOTIFY_BT_FAILED: a pairing (1) or a connection (0) the user asked for, and why */
+#define NOTIFY_BT_FAIL(pairing, err) ((pairing) << 8 | (err))
+#define NOTIFY_BT_FAIL_PAIRING(v) (((v) >> 8) & 1)
+#define NOTIFY_BT_FAIL_ERROR(v) ((v) & 0xff)
 
 struct gui_notify {
 	enum notify_kind kind;
 	int value;
+	char str[48];		/* a name, "" none */
 };
 
 int notify_init(void);
 void notify_deinit(void);
 
 void gui_notify_post(enum notify_kind kind, int value);	/* any thread */
+void gui_notify_post_str(enum notify_kind kind, int value, const char *str);
 bool notify_pop(struct gui_notify *n);
 int notify_fd(void);
 void notify_ack(void);

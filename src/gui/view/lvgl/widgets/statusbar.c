@@ -3,7 +3,8 @@
  * title on the left (its icon in a slot of the grid, ui_icon_slot_create:
  * the titles of all screens start at one x), the time in the middle; on the right one USB icon
  * while a keyboard, a mouse or the motion sensor is plugged in (CTX_INPUT),
- * volume (CTX_AUDIO), Wi-Fi (CTX_WIFI) and battery (CTX_POWER). Should a
+ * volume (CTX_AUDIO), Bluetooth while a device is connected (CTX_BT), Wi-Fi
+ * (CTX_WIFI) and battery (CTX_POWER). Should a
  * long title or the icons reach the time (a narrow screen) it moves right of
  * the title or left of the icons, out of the middle; the title stops short
  * of what is right of it (cut with dots). The time only once the clock has
@@ -18,7 +19,7 @@
 #define GAP_PX 8		/* between the icons on the right (ui_px()) */
 
 struct statusbar {
-	lv_obj_t *title_icon, *title, *devices, *volume, *wifi, *clock;
+	lv_obj_t *title_icon, *title, *devices, *volume, *wifi, *bt, *clock;
 	lv_obj_t *battery, *bat_bolt, *bat_icon;
 	lv_timer_t *tick;
 	int shown_minute;	/* minutes since the epoch, -1 none */
@@ -27,6 +28,7 @@ struct statusbar {
 	int shown_flags;	/* bit 0 charging, 1 online, 2 available, -1 nothing yet */
 	int shown_link;		/* enum wifi_link, -1 nothing yet */
 	int shown_devices;	/* INPUT_DEV_*, -1 nothing yet */
+	int shown_bt;		/* Bluetooth devices connected, -1 nothing yet */
 	lv_obj_t *right;	/* the icons */
 	int32_t fit_right, fit_clock_w, fit_title_w;	/* fit() placed them for these */
 	int32_t title_w;	/* the whole title's width (the label's text is cut) */
@@ -132,6 +134,7 @@ static void *statusbar_init(lv_obj_t *parent, lv_obj_t **root)
 	s->shown_flags = -1;
 	s->shown_link = -1;
 	s->shown_devices = -1;
+	s->shown_bt = -1;
 	s->fit_right = s->fit_clock_w = s->fit_title_w = -2;	/* nothing placed yet */
 	bar = lv_obj_create(parent);
 	lv_obj_remove_style_all(bar);
@@ -168,6 +171,7 @@ static void *statusbar_init(lv_obj_t *parent, lv_obj_t **root)
 	/* as wide at every level: the gaps stay even */
 	s->volume = ui_volume_icon_create(right, UI_FONT_MID);
 	lv_obj_set_hidden(s->volume, true);
+	s->bt = icon_new(right, LV_SYMBOL_BLUETOOTH);
 	s->wifi = icon_new(right, LV_SYMBOL_WIFI);
 	battery_create(s, right);
 	s->shown_minute = -2;
@@ -205,6 +209,17 @@ static void update_wifi(struct statusbar *s, const struct gui_ctx *c)
 				    0);
 }
 
+/* While a Bluetooth device is connected (white); otherwise none */
+static void update_bt(struct statusbar *s, const struct gui_ctx *c)
+{
+	int n = c->bt.available && c->bt.powered ? c->bt.connected : 0;
+
+	if (n == s->shown_bt)
+		return;
+	s->shown_bt = n;
+	lv_obj_set_hidden(s->bt, n == 0);
+}
+
 /* One USB icon while a keyboard, a mouse or the motion sensor is plugged in */
 static void update_devices(struct statusbar *s, const struct gui_ctx *c)
 {
@@ -227,6 +242,8 @@ static void statusbar_update(void *self, const struct gui_ctx *c, uint32_t chang
 		update_volume(s, c);
 	if (changed & CTX_WIFI)
 		update_wifi(s, c);
+	if (changed & CTX_BT)
+		update_bt(s, c);
 	if ((changed & CTX_POWER) && (flags != s->shown_flags || c->power.capacity != s->shown_cap)) {
 		s->shown_flags = flags;
 		s->shown_cap = c->power.capacity;
@@ -245,7 +262,7 @@ static void statusbar_deinit(void *self)
 
 const struct widget_ops statusbar_widget = {
 	.name = "statusbar",
-	.deps = CTX_POWER | CTX_AUDIO | CTX_WIFI | CTX_INPUT,
+	.deps = CTX_POWER | CTX_AUDIO | CTX_WIFI | CTX_INPUT | CTX_BT,
 	.init = statusbar_init,
 	.update = statusbar_update,
 	.deinit = statusbar_deinit,

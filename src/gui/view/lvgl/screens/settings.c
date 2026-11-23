@@ -13,6 +13,8 @@
  *   Sound     volume, output (CTX_AUDIO)
  *   Internet  the Wi-Fi network: opens the Wi-Fi screen; the address (CTX_WIFI);
  *             the stream on or off, its address and viewers (CONFIG_STREAM)
+ *   Bluetooth on, off, what is connected: opens the Bluetooth screen; the
+ *             adapter (CTX_BT)
  *   Games     the controls hint when a game starts (CTX_SETTINGS); the
  *             motion sensor, plugged in or not (CTX_INPUT): opens its
  *             screen (CONFIG_INPUT_IMU)
@@ -45,7 +47,8 @@
 #define ROW_CELLS 2	/* a category, a setting at least */
 
 enum row_id {
-	R_BRIGHTNESS, R_AUTO_SLEEP, R_VOLUME, R_OUTPUT, R_WIFI, R_IP, R_STREAM, R_GAME_HINT, R_MOTION, R_LANG, R_CLOCK,
+	R_BRIGHTNESS, R_AUTO_SLEEP, R_VOLUME, R_OUTPUT, R_WIFI, R_IP, R_STREAM, R_BT, R_BT_ADAPTER,
+	R_GAME_HINT, R_MOTION, R_LANG, R_CLOCK,
 	R_HIBERNATE, R_LOCK, R_GPU, R_DEVICE, R_PLATFORM, R_BATTERY, R_CHARGE, R_INPUT_TEST, R_BENCH, R_COUNT
 };
 
@@ -361,6 +364,10 @@ static void row_change(struct row *r, int dir)
 		kept_row = R_MOTION;
 		gui_action_post(ACT_OPEN_SCREEN, SCREEN_MOTION);
 		break;
+	case R_BT:
+		kept_row = R_BT;
+		gui_action_post(ACT_OPEN_SCREEN, SCREEN_BLUETOOTH);
+		break;
 	case R_INPUT_TEST:
 		kept_row = R_INPUT_TEST;
 		gui_action_post(ACT_OPEN_SCREEN, SCREEN_INPUT_TEST);
@@ -598,6 +605,16 @@ static void build_internet(struct settings *s)
 }
 #endif
 
+#ifdef CONFIG_SCREEN_BLUETOOTH
+static void build_bluetooth(struct settings *s)
+{
+	struct row *r = row_new(s, R_BT, ROW_LINK, S_BT);
+
+	lv_obj_set_style_text_color(r->value, lv_color_white(), 0);
+	row_new(s, R_BT_ADAPTER, ROW_INFO, S_BT_ADAPTER);
+}
+#endif
+
 #ifdef CONFIG_GAMES
 static void build_games(struct settings *s)
 {
@@ -658,6 +675,9 @@ static const struct category categories[] = {
 #endif
 #if defined(CONFIG_WIFI) && defined(CONFIG_SCREEN_WIFI)
 	{ LV_SYMBOL_WIFI, S_SET_INTERNET, build_internet },
+#endif
+#ifdef CONFIG_SCREEN_BLUETOOTH
+	{ LV_SYMBOL_BLUETOOTH, S_BT, build_bluetooth },
 #endif
 #ifdef CONFIG_GAMES
 	{ LV_SYMBOL_PLAY, S_SET_GAMES, build_games },
@@ -923,6 +943,31 @@ static void update_wifi(struct settings *s, const struct gui_ctx *c)
 		ui_set_text(s->rows[R_IP].value, c->wifi.ip);
 }
 
+#ifdef CONFIG_SCREEN_BLUETOOTH
+static void update_bluetooth(struct settings *s, const struct gui_ctx *c)
+{
+	char what[64], buf[80];
+	const char *text = tr(S_BT_ON);
+	int i;
+
+	if (!c->bt.available || !c->bt.adapter) {
+		text = tr(S_BT_NO_ADAPTER);
+	} else if (!c->bt.enabled || !c->bt.powered) {
+		text = tr(S_BT_OFF);
+	} else if (c->bt.connected > 1) {
+		snprintf(what, sizeof(what), tr(S_BT_CONNECTED_N_FMT), c->bt.connected);
+		text = what;
+	} else {
+		for (i = 0; i < c->bt.count; i++)	/* the one connected */
+			if (c->bt.devs[i].connected)
+				text = c->bt.devs[i].name;
+	}
+	snprintf(buf, sizeof(buf), "%s  " LV_SYMBOL_RIGHT, text);
+	ui_set_text(s->rows[R_BT].value, buf);
+	ui_set_text(s->rows[R_BT_ADAPTER].value, c->bt.available && c->bt.adapter ? c->bt.name : "-");
+}
+#endif
+
 /* The choice A makes next: the one after the value now, round; the first
  * if the value now is none of them */
 static int choice_next(const struct sys_choice *ch)
@@ -1062,6 +1107,10 @@ static void settings_update(void *self, const struct gui_ctx *c, uint32_t change
 		update_audio(s, c);
 	if ((changed & CTX_WIFI) && s->rows[R_WIFI].obj)
 		update_wifi(s, c);
+#ifdef CONFIG_SCREEN_BLUETOOTH
+	if ((changed & CTX_BT) && s->rows[R_BT].obj)
+		update_bluetooth(s, c);
+#endif
 	if ((changed & (CTX_SYSTEM | CTX_SETTINGS)) && s->rows[R_PLATFORM].obj)
 		update_system(s, c);
 	if ((changed & (CTX_SYSTEM | CTX_POWER)) && s->rows[R_BATTERY].obj)
@@ -1106,7 +1155,8 @@ static void settings_deinit(void *self)
 
 const struct widget_ops settings_screen = {
 	.name = "settings",
-	.deps = CTX_DISPLAY | CTX_AUDIO | CTX_WIFI | CTX_SYSTEM | CTX_POWER | CTX_SETTINGS | CTX_INPUT,
+	.deps = CTX_DISPLAY | CTX_AUDIO | CTX_WIFI | CTX_SYSTEM | CTX_POWER | CTX_SETTINGS | CTX_INPUT |
+		CTX_BT,
 	.init = settings_init,
 	.update = settings_update,
 	.deinit = settings_deinit,

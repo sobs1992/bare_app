@@ -18,6 +18,9 @@ static const struct control_ops *const modules[] = {
 	&ctl_battery,
 #endif
 	&ctl_power, &ctl_display, &ctl_audio, &ctl_wifi,
+#ifdef CONFIG_BLUETOOTH
+	&ctl_bt,
+#endif
 #ifdef CONFIG_SCREEN_USB_DISK
 	&ctl_usb_disk,	/* after ctl_nav: sees the screen ACT_BACK left */
 #endif

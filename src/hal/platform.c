@@ -7,7 +7,7 @@
 #include "core/util.h"
 
 extern const struct platform platform_oga, platform_ogu, platform_pc, platform_pc_mem,
-	platform_pc_wide;
+	platform_pc_wide, platform_pc_bt;
 
 static const struct platform *const platforms[] = {
 #ifdef CONFIG_PLATFORM_OGA
@@ -20,6 +20,9 @@ static const struct platform *const platforms[] = {
 	&platform_pc,
 	&platform_pc_mem,
 	&platform_pc_wide,
+#ifdef CONFIG_BLUETOOTH_BLUEZ
+	&platform_pc_bt,
+#endif
 #endif
 };
 

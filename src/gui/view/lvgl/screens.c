@@ -45,6 +45,9 @@ static const struct widget_ops *const screen_ops[SCREEN_COUNT] = {
 #ifdef CONFIG_SCREEN_MEDIA
 	[SCREEN_MEDIA] = &media_screen,
 #endif
+#ifdef CONFIG_SCREEN_BLUETOOTH
+	[SCREEN_BLUETOOTH] = &bluetooth_screen,
+#endif
 #ifdef CONFIG_SCREEN_WIFI
 	[SCREEN_WIFI] = &wifi_screen,
 	[SCREEN_WIFI_KEY] = &wifi_key_screen,

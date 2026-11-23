@@ -17,6 +17,10 @@ enum ev_type {
 	EV_WIFI_SCAN,		/* new results for wifi_networks() */
 	EV_WIFI_WRONG_KEY,	/* a network refused the key */
 	EV_FILES,		/* u.files: how the file manager's job goes (ctl_files) */
+	EV_BT_STATUS,		/* u.bt */
+	EV_BT_DEVICES,		/* the devices changed: bt_devices() */
+	EV_BT_REQUEST,		/* pairing needs the user, or no longer: bt_request() */
+	EV_BT_DONE,		/* u.bt_done: a pairing or connection asked for ended */
 	EV_COUNT
 };
 
@@ -31,6 +35,12 @@ struct ev {
 			struct hal_wifi_status st;	/* link HAL_WIFI_DOWN when off */
 		} wifi;
 		struct files_progress files;
+		struct {
+			bool available;		/* bluetoothd answers */
+			bool enabled;		/* bt_set_enabled() */
+			struct hal_bt_status st;
+		} bt;
+		struct hal_bt_result bt_done;
 	} u;
 };
 

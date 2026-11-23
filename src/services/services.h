@@ -53,3 +53,24 @@ int wifi_scan(void);
 int wifi_networks(struct hal_wifi_net *nets, int max);
 int wifi_connect(const char *ssid, const char *key);	/* key NULL: open or saved */
 int wifi_forget(const char *ssid);
+
+/*
+ * Bluetooth (services/bt.c): reaches bluetoothd whenever it is there,
+ * posts EV_BT_STATUS on changes, EV_BT_DEVICES when bt_devices() has
+ * changed, EV_BT_REQUEST when pairing needs the user (bt_request()) or no
+ * longer, EV_BT_DONE when a pairing or connection asked for ended. The
+ * adapter's power follows bt_set_enabled(); devices are looked for while
+ * bt_set_discovery() wants it and nothing is being paired or connected.
+ */
+int bt_service_start(struct mainloop *ml, const struct platform *pf);
+void bt_service_stop(void);
+bool bt_available(void);
+void bt_set_enabled(bool on);		/* kept, applied whenever an adapter is there */
+void bt_set_discovery(bool on);		/* the Bluetooth screen is open */
+int bt_devices(struct hal_bt_dev *devs, int max);
+int bt_request(struct hal_bt_request *req);
+int bt_pair(const char *addr);		/* then connects: EV_BT_DONE for each */
+int bt_connect(const char *addr);
+int bt_disconnect(const char *addr);
+int bt_forget(const char *addr);
+int bt_answer(bool yes);

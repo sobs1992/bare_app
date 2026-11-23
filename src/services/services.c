@@ -116,6 +116,10 @@ int services_start(struct mainloop *ml, const struct platform *pf)
 	LOGI(TAG, "power %s, backlight %s, mixer %s", sv.power ? "yes" : "no", sv.bl ? "yes" : "no",
 	     sv.mixer ? "yes" : "no");
 	sound_start(pf);
+#ifdef CONFIG_BLUETOOTH
+	if (bt_service_start(ml, pf) < 0)
+		return -1;
+#endif
 	return wifi_service_start(ml, pf);
 }
 
@@ -135,6 +139,9 @@ void services_stop(void)
 	if (sv.mixer)
 		sv.mixer_ops->close(sv.mixer);
 	wifi_service_stop();
+#ifdef CONFIG_BLUETOOTH
+	bt_service_stop();
+#endif
 	sound_stop();
 	memset(&sv, 0, sizeof(sv));
 }
