@@ -339,12 +339,15 @@ static bool is_gpu(const struct sysmon *s, const char *name)
 	return strstr(name, "gpu") != NULL;
 }
 
+/* The device's battery, not a pad's or a mouse's (scope "Device") */
 static bool is_battery(const struct sysmon *s, const char *name)
 {
-	char type[32];
+	char type[32], scope[32];
 
 	return read_text(s, type, sizeof(type), "/sys/class/power_supply/%s%s", name, "/type") > 0 &&
-	       !strcmp(type, "Battery");
+	       !strcmp(type, "Battery") &&
+	       (read_text(s, scope, sizeof(scope), "/sys/class/power_supply/%s%s", name, "/scope") <= 0 ||
+		strcmp(scope, "Device"));
 }
 
 static enum sysmon_disk_kind disk_kind(const struct sysmon *s, const char *name)

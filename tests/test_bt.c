@@ -14,6 +14,8 @@
  * Headphones: bluealsa's PCMs mirrored, the A2DP sink of a device on the
  * adapter used is the one; the route takes the sound to their rate and
  * channels at the volume, continuous across its chunks.
+ * A pad's battery (hid-playstation, hid-nintendo: power_supply of scope
+ * Device) is never the device's (battlog, sysmon).
  * Gamepads (drivers/input_pad.c, core/input.c): a pad's stick with its
  * round dead zone; a pad and the device's own controls as sources side by
  * side: a button held by either is held, a stick is where the one pushed
@@ -25,6 +27,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/eventfd.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <math.h>
@@ -40,7 +43,9 @@
 #include "gui/ctx.h"
 #include "gui/notify.h"
 #include "hal/platform.h"
+#include "services/battlog.h"
 #include "services/services.h"
+#include "services/sysmon.h"
 
 static int failures;
 
@@ -1017,6 +1022,73 @@ static void test_service(void)
 	close(fk.efd);
 }
 
+/* ---- a pad's battery -------------------------------------------------------- */
+
+/* root/rel with text, the directories made */
+static void put(const char *root, const char *rel, const char *text)
+{
+	char path[512], *p;
+	FILE *f;
+
+	snprintf(path, sizeof(path), "%s/%s", root, rel);
+	for (p = path + strlen(root) + 1; (p = strchr(p, '/')); p++) {
+		*p = '\0';
+		mkdir(path, 0755);
+		*p = '/';
+	}
+	f = fopen(path, "w");
+	if (f) {
+		fputs(text, f);
+		fclose(f);
+	}
+}
+
+static void test_pad_battery(void)
+{
+	char root[] = "/tmp/bare_app_padbat_XXXXXX", cmd[64];
+	struct battlog_now now = { .mono_ms = 1000, .boot_ms = 1000, .real_ms = 1700000000000ULL };
+	struct sysmon_info *info = calloc(1, sizeof(*info));
+	struct battlog *b;
+	struct sysmon *s;
+	int mv = 0, ma = 0;
+
+	if (!info || !mkdtemp(root)) {
+		CHECK(!"mkdtemp");
+		free(info);
+		return;
+	}
+	/* only a pad's: no battery of the device */
+	put(root, "sys/class/power_supply/ps-controller-battery-aa/type", "Battery\n");
+	put(root, "sys/class/power_supply/ps-controller-battery-aa/scope", "Device\n");
+	put(root, "sys/class/power_supply/ps-controller-battery-aa/capacity", "5\n");
+	put(root, "sys/class/power_supply/ps-controller-battery-aa/voltage_now", "4200000\n");
+	b = battlog_open(root, NULL, NULL, 1700000000);
+	CHECK(b && !battlog_battery(b));
+	battlog_close(b, &now);
+	s = sysmon_open(root);
+	sysmon_sample(s, 1000, info);
+	CHECK(!info->battery);
+	sysmon_close(s);
+	/* the device's comes: that one, whatever the order */
+	put(root, "sys/class/power_supply/rk818-battery/type", "Battery\n");
+	put(root, "sys/class/power_supply/rk818-battery/capacity", "80\n");
+	put(root, "sys/class/power_supply/rk818-battery/voltage_now", "3900000\n");
+	put(root, "sys/class/power_supply/rk818-battery/status", "Discharging\n");
+	b = battlog_open(root, NULL, NULL, 1700000000);
+	CHECK(b && battlog_battery(b));
+	battlog_tick(b, &now);
+	CHECK(battlog_last(b, &mv, &ma) && mv == 3900);
+	battlog_close(b, &now);
+	s = sysmon_open(root);
+	sysmon_sample(s, 1000, info);
+	CHECK(info->battery && info->bat_capacity == 80);
+	sysmon_close(s);
+	snprintf(cmd, sizeof(cmd), "rm -rf %s", root);
+	if (system(cmd) != 0)
+		perror("rm");
+	free(info);
+}
+
 /* ---- gamepads -------------------------------------------------------------- */
 
 static struct {
@@ -1115,6 +1187,7 @@ int main(void)
 {
 	test_resample();
 	test_model_pcm();
+	test_pad_battery();
 	test_pads();
 	test_kind_error();
 	test_model();

@@ -163,9 +163,11 @@ static bool grow(void **p, size_t *cap, size_t need, size_t size)
 
 /* ---- the battery -------------------------------------------------------------- */
 
+/* The device's battery, not a pad's or a mouse's (scope "Device": the HID
+ * drivers' batteries of what is plugged in or paired) */
 static void find_battery(struct battlog *b)
 {
-	char path[PATH_LEN], dir[PATH_LEN + 64], type[32];
+	char path[PATH_LEN], dir[PATH_LEN + 64], type[32], scope[32];
 	struct dirent *e;
 	DIR *d;
 
@@ -177,7 +179,10 @@ static void find_battery(struct battlog *b)
 		if (e->d_name[0] == '.')
 			continue;
 		snprintf(dir, sizeof(dir), "%.300s/%.200s/type", path, e->d_name);
-		if (read_text_file(dir, type, sizeof(type)) > 0 && !strcmp(type, "Battery")) {
+		if (read_text_file(dir, type, sizeof(type)) <= 0 || strcmp(type, "Battery"))
+			continue;
+		snprintf(dir, sizeof(dir), "%.300s/%.200s/scope", path, e->d_name);
+		if (read_text_file(dir, scope, sizeof(scope)) <= 0 || strcmp(scope, "Device")) {
 			snprintf(b->bat, sizeof(b->bat), "%.300s/%.200s", path, e->d_name);
 			break;
 		}
