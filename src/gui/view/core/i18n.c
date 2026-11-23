@@ -345,6 +345,16 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				   "Скопируйте на него игры (папки heroes3, halflife, doom), "
 				   "затем извлеките диск на компьютере: "
 				   "приставка заберёт его сама.") },
+	[S_USB_DISK_SHARED_INSTALL] = { "The games card is the disk GAMES on the computer. Copy a game's GOG "
+					"installer or the game's folder into its install folder, then eject the disk. More "
+					"in \"Руководство.html\" on it."
+					RU("Карта игр открыта на компьютере как диск GAMES. Скопируйте в папку install "
+					   "установщик игры из GOG или папку игры, потом извлеките диск. Подробно — в "
+					   "«Руководство.html» на нём.") },
+	[S_USB_DISK_EJECTED_INSTALL] = { "The disk is back on the console. To install the games copied, open "
+					 "\"Install games\" (the \"+\" round button of the home screen)."
+					 RU("Диск вернулся на приставку. Чтобы установить скопированные игры, "
+					    "откройте «Установка игр» (круглая кнопка «+» на главном экране).") },
 	[S_USB_DISK_AGAIN]  = { "Eject the disk on the computer first.\nB again: disconnect anyway"
 				RU("Сначала извлеките диск на компьютере.\n"
 				   "B ещё раз: отключить всё равно") },

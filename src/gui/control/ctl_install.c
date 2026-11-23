@@ -174,6 +174,26 @@ static void scan(void)
 	LOGI(TAG, "%d entries in the install folder", n);
 }
 
+/* The card's install and redist folders with their notes, and the user
+ * guide on it (game-install prepare-card: quick when they are there) */
+static void prepare_card(void)
+{
+	char *argv[] = { (char *)in.cmd, (char *)"prepare-card", NULL };
+	char buf[256];
+	int fd, status;
+	pid_t pid = spawn(argv, &fd, true);
+
+	if (pid < 0)
+		return;
+	while (read(fd, buf, sizeof(buf)) > 0)
+		;
+	close(fd);
+	while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+		;
+	if (!WIFEXITED(status) || WEXITSTATUS(status))
+		LOGW(TAG, "%s prepare-card failed (status %#x)", in.cmd, status);
+}
+
 /* ---- installing ------------------------------------------------------------- */
 
 /* fail: why, for INSTALL_FAILED */
@@ -368,8 +388,10 @@ static void install_action(const struct gui_action *a)
 	if (!in.cmd)
 		return;
 	if (a->type == ACT_INSTALL_SCAN && !in.pid) {
-		if (a->arg)	/* the screen opened: what was installed before is old news */
+		if (a->arg) {	/* the screen opened: what was installed before is old news */
 			set_state(INSTALL_IDLE, INSTALL_FAIL_OTHER, "");
+			prepare_card();
+		}
 		scan();
 	}
 	else if (a->type == ACT_INSTALL_GAME)

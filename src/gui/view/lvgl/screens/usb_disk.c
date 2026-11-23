@@ -106,7 +106,8 @@ static void usb_disk_update(void *self, const struct gui_ctx *c, uint32_t change
 	} else {
 		switch (d->state) {
 		case USB_DISK_SHARED:
-			text = S_USB_DISK_SHARED;
+			/* where games go: the install folder, where the device installs them */
+			text = c->install.available ? S_USB_DISK_SHARED_INSTALL : S_USB_DISK_SHARED;
 			hint = S_USB_DISK_HINT_SHARED;
 			color = UI_COLOR_ON;
 			break;
@@ -115,7 +116,7 @@ static void usb_disk_update(void *self, const struct gui_ctx *c, uint32_t change
 			hint = S_USB_DISK_HINT_SHARED;
 			break;
 		case USB_DISK_EJECTED:
-			text = S_USB_DISK_EJECTED;
+			text = c->install.available ? S_USB_DISK_EJECTED_INSTALL : S_USB_DISK_EJECTED;
 			icon = LV_SYMBOL_OK;
 			hint = S_USB_DISK_HINT_RETRY;
 			break;
