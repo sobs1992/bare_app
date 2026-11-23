@@ -1,9 +1,13 @@
 /*
  * Gamepads on USB or Bluetooth: every /dev/input/eventN on those buses (its
  * sysfs id/bustype: the device's own buttons and sticks are never opened)
- * with the gamepad's buttons (BTN_SOUTH) and a stick, there at start or
- * coming later (uevents of the input subsystem); not a pad's motion
- * sensors or touchpad (other devices of their own).
+ * with gamepad buttons and a way to steer (a stick or a hat),
+ * there at start or coming later (uevents of the input subsystem); not a
+ * pad's motion sensors or touchpad (other devices of their own). Half a
+ * pad too: hid-nintendo makes each Joy-Con a device of its own (the left
+ * one's stick and D-pad, the right one's buttons and stick), and side by
+ * side as sources in core/input two of them are one pad; and retro pads
+ * without a stick (the NES, SNES and Mega Drive pads of Switch Online).
  *
  * Laid out as the kernel's gamepad API (Documentation/input/gamepad.rst)
  * gives them: buttons by their place, the D-pad as buttons or a hat
@@ -259,11 +263,20 @@ struct caps {
 	const struct input_absinfo *absinfo;
 };
 
-/* The gamepad's buttons and a stick; not a pad's motion sensors or touchpad */
+/* Gamepad buttons (BTN_SOUTH..BTN_THUMBR) and a stick or a hat to steer;
+ * not a pad's motion sensors or touchpad */
 static bool is_pad(const struct caps *c)
 {
-	return has_bit(c->keys, BTN_SOUTH) && has_bit(c->abs, ABS_X) && has_bit(c->abs, ABS_Y) &&
-	       !has_bit(c->props, INPUT_PROP_ACCELEROMETER) && !has_bit(c->props, INPUT_PROP_POINTER);
+	bool buttons = false, steer;
+	unsigned k;
+
+	for (k = BTN_SOUTH; k <= BTN_THUMBR; k++)
+		buttons |= has_bit(c->keys, k);
+	steer = (has_bit(c->abs, ABS_X) && has_bit(c->abs, ABS_Y)) ||
+		(has_bit(c->abs, ABS_RX) && has_bit(c->abs, ABS_RY)) ||
+		(has_bit(c->abs, ABS_HAT0X) && has_bit(c->abs, ABS_HAT0Y));
+	return buttons && steer && !has_bit(c->props, INPUT_PROP_ACCELEROMETER) &&
+	       !has_bit(c->props, INPUT_PROP_POINTER);
 }
 
 static void setup_axis(struct pad *d, const struct caps *c, enum role r, uint16_t code)
@@ -352,12 +365,12 @@ static bool open_node(struct pads *p, int node)
 	return true;
 }
 
-bool pad_test(const struct pad_params *params, const uint8_t *keys, const uint8_t *abs, const uint8_t *props,
-	      const struct input_absinfo *absinfo, const struct input_event *ev, int n)
+bool pad_test(int slot, const struct pad_params *params, const uint8_t *keys, const uint8_t *abs,
+	      const uint8_t *props, const struct input_absinfo *absinfo, const struct input_event *ev, int n)
 {
 	static struct pads p;
 	struct caps c = { keys, abs, props, absinfo };
-	struct pad *d = &p.pad[0];
+	struct pad *d = &p.pad[slot];
 	int i;
 
 	if (!keys) {		/* the same pad goes on */
@@ -365,7 +378,7 @@ bool pad_test(const struct pad_params *params, const uint8_t *keys, const uint8_
 			handle(d, &ev[i]);
 		return true;
 	}
-	memset(&p, 0, sizeof(p));
+	memset(d, 0, sizeof(*d));
 	p.keys = params && params->keys ? params->keys : pad_keys_default;
 	d->p = &p;
 	d->fd = -1;
