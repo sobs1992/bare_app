@@ -126,6 +126,15 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_GAME_LOG_AT_FMT] = { "Log: %s" RU("Журнал: %s") },
 	[S_GAME_RETRY]      = { "Start again" RU("Запустить снова") },
 	[S_GAME_LOG]        = { "Log" RU("Журнал") },
+	[S_REPORT]          = { "Report" RU("Отчёт") },
+	[S_REPORT_SAVE]     = { "Save a report" RU("Сохранить отчёт") },
+	[S_REPORT_SAVING]   = { "Saving the report..." RU("Сохраняю отчёт...") },
+	[S_REPORT_SAVED]    = { "Report saved on the games card:" RU("Отчёт сохранён на карте игр:") },
+	[S_REPORT_SAVED_DATA] = { "Report saved in the device's memory (the games card is not there):"
+				  RU("Отчёт сохранён в памяти приставки (карты игр сейчас нет):") },
+	[S_GAME_ERR_REPORT] = { "To tell of the error, save a report (Y) and send it."
+				RU("Чтобы сообщить об ошибке, сохраните отчёт (Y) и отправьте его.") },
+	[S_REPORT_FAILED]   = { "The report could not be saved" RU("Не удалось сохранить отчёт") },
 	[S_GAME_LOG_NONE]   = { "The log could not be read." RU("Журнал прочитать не удалось.") },
 	[S_VOLUME]          = { "Volume" RU("Громкость") },
 	[S_OUTPUT]          = { "Output" RU("Вывод звука") },

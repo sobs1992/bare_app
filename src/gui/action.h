@@ -57,6 +57,8 @@ enum gui_action_type {
 	ACT_BT_DISCONNECT,	/* str = address */
 	ACT_BT_FORGET,		/* str = address: unpair */
 	ACT_BT_ANSWER,		/* arg = 1 yes, 0 no: to the pairing request (bt.request) */
+	ACT_REPORT,		/* str = a game (its launch logs' name, game_log_name()), "" none:
+				 * write a report for a bug report (ctl_report, NOTIFY_REPORT) */
 };
 
 /* ACT_SET_CONTROL: button of the device, enum gp_button it is for the game (GP_NONE: none) */

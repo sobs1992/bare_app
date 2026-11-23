@@ -138,7 +138,8 @@ add_if(CONFIG_STREAM            src/stream/stream.c src/stream/rtp.c src/stream/
 list(APPEND CORE_SOURCES src/games/games.c)
 # snapshots and the stream compose the layers
 list(APPEND CORE_SOURCES src/media/shot.c)
-add_if(CONFIG_GAMES             src/games/game_proc.c src/games/game_log.c src/games/game_errors.c)
+add_if(CONFIG_GAMES             src/games/game_proc.c src/games/game_log.c src/games/game_errors.c
+				 src/gui/control/ctl_report.c)
 if(CONFIG_DISPLAY_DRM OR CONFIG_DISPLAY_FBDEV)
 	list(APPEND CORE_SOURCES src/drivers/blit.c src/drivers/console.c)
 elseif(CONFIG_BUILD_TESTS)

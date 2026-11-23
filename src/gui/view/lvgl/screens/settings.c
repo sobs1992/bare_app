@@ -23,7 +23,8 @@
  *   System    language (CTX_SETTINGS), date and time (set if the platform
  *             can: CTX_SYSTEM), hibernation (CTX_SETTINGS, if the platform
  *             has it), the GPU's top clock (CTX_SYSTEM, if there is a
- *             choice), device, platform (CTX_SYSTEM)
+ *             choice), device, platform (CTX_SYSTEM); "Save a report" if the
+ *             platform writes them (ACT_REPORT without a game)
  *   Tests     the input test (opens its screen), the stress test (a game:
  *             starts it; a game minimised is closed first if the player
  *             says so)
@@ -49,7 +50,8 @@
 enum row_id {
 	R_BRIGHTNESS, R_AUTO_SLEEP, R_VOLUME, R_OUTPUT, R_WIFI, R_IP, R_STREAM, R_BT, R_BT_ADAPTER,
 	R_GAME_HINT, R_MOTION, R_LANG, R_CLOCK,
-	R_HIBERNATE, R_LOCK, R_GPU, R_DEVICE, R_PLATFORM, R_BATTERY, R_CHARGE, R_INPUT_TEST, R_BENCH, R_COUNT
+	R_HIBERNATE, R_LOCK, R_GPU, R_DEVICE, R_PLATFORM, R_REPORT, R_BATTERY, R_CHARGE, R_INPUT_TEST, R_BENCH,
+	R_COUNT
 };
 
 enum row_kind {
@@ -372,6 +374,10 @@ static void row_change(struct row *r, int dir)
 		kept_row = R_INPUT_TEST;
 		gui_action_post(ACT_OPEN_SCREEN, SCREEN_INPUT_TEST);
 		break;
+	case R_REPORT:
+		gui_action_post_str(ACT_REPORT, "");
+		ui_toast(tr(S_REPORT_SAVING));
+		break;
 #ifdef CONFIG_GAME_BENCH
 	case R_BENCH:
 		bench_start(s);
@@ -641,6 +647,10 @@ static void build_system(struct settings *s)
 		row_new(s, R_GPU, ROW_CHOICE, S_GPU_TOP);
 	row_new(s, R_DEVICE, ROW_INFO, S_DEVICE);
 	row_new(s, R_PLATFORM, ROW_INFO, S_PLATFORM);
+#ifdef CONFIG_GAMES
+	if (view_platform() && game_setting("BARE_APP_REPORT", view_platform()->report))
+		row_new(s, R_REPORT, ROW_LINK, S_REPORT_SAVE);
+#endif
 }
 
 #ifdef CONFIG_POWER

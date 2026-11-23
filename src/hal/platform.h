@@ -69,6 +69,9 @@ struct platform {
 	 * name ("ogu2"; the SDK's /usr/sbin/unit, /etc/units), nothing for a
 	 * unit not listed. Shown as the platform; the platform's name if none. */
 	const char *unit;
+	/* Writes a report for a bug report: "<cmd> [GAME]" prints the file's
+	 * path (the SDK's /usr/sbin/bare-report). NULL: no reports. */
+	const char *report;
 	/* settings file ("~/" = $HOME), NULL: nothing is kept between runs */
 	const char *config_path;
 	/* the battery's history ("~/" = $HOME): "<path>.hist", "<path>.procs"

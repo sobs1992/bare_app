@@ -33,6 +33,9 @@ static const struct control_ops *const modules[] = {
 #ifdef CONFIG_SCREEN_TASKS
 	&ctl_tasks,	/* after ctl_nav: sees the screen an action left */
 #endif
+#ifdef CONFIG_GAMES
+	&ctl_report,
+#endif
 };
 
 static struct mainloop *loop;

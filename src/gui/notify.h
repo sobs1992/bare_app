@@ -23,6 +23,8 @@ enum notify_kind {
 	NOTIFY_BT_PAIRED,	/* str = the device the user paired */
 	NOTIFY_BT_FAILED,	/* value = NOTIFY_BT_FAIL(pairing, enum bt_error), str = the device */
 	NOTIFY_BT_CONNECTED,	/* value = 1 connected, 0 disconnected; str = a paired device */
+	NOTIFY_REPORT,		/* ACT_REPORT done: value = 1 saved on the games card (str
+				   relative to it), 2 elsewhere (str: the path), 0 not */
 };
 
 /* NOTIFY_BT_FAILED: a pairing (1) or a connection (0) the user asked for, and why */

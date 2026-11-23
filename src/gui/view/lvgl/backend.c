@@ -510,6 +510,13 @@ static void backend_notify(const struct gui_notify *n)
 			       pairing ? S_BT_PAIR_FAILED_FMT : S_BT_CONNECT_FAILED_FMT), n->str);
 		break;
 	}
+	case NOTIFY_REPORT:
+		if (n->value)
+			lv_snprintf(text, sizeof(text), LV_SYMBOL_OK "  %s\n%s",
+				    tr(n->value == 1 ? S_REPORT_SAVED : S_REPORT_SAVED_DATA), n->str);
+		else
+			lv_snprintf(text, sizeof(text), LV_SYMBOL_WARNING "  %s", tr(S_REPORT_FAILED));
+		break;
 	default:
 		return;
 	}

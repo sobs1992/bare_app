@@ -11,7 +11,8 @@
  * says why: the explanation of its launch log's rule (games/game_errors.h)
  * or what its exit status or signal means, the status and where the log
  * is; A starts it again, X shows the end of its log (Up and Down scroll
- * it, B or X back to the explanation), B goes back. A game that ended
+ * it, B or X back to the explanation), Y saves a report for a bug report
+ * (ACT_REPORT for the game: its launch logs go into it), B goes back. A game that ended
  * with 0 whose log matches a crash rule failed too (Wine games, Half-Life).
  *
  * A low battery is said over the game (CTX_POWER): a warning at the top
@@ -56,6 +57,7 @@
 #include "games/game_errors.h"
 #include "games/game_log.h"
 #include "gui/action.h"
+#include "hal/platform.h"
 
 #define WAIT_MS 100
 /* frames all black for this long: a dark game, not a loading one */
@@ -87,10 +89,12 @@ struct game_screen {
 	/* a launch that failed (show_error()) */
 	lv_obj_t *err_body, *err_info, *err_log, *err_footer;
 	bool log_shown;
+	bool can_report;		/* the platform writes reports (ACT_REPORT) */
 	char log[PATH_MAX];		/* its launch log, "" none */
 };
 
 static void launch(struct game_screen *g);
+static void error_hints(struct game_screen *g);
 
 static bool game_shown;		/* a game screen is up: the battery is said here */
 
@@ -237,8 +241,7 @@ static void show_log(struct game_screen *g, bool show)
 	char *tail;
 
 	g->log_shown = show;
-	footer_set(g->err_footer, "X", tr(show ? S_GAME_EXPLAIN : S_GAME_LOG), "B", tr(S_BACK),
-		   "A", tr(S_GAME_RETRY), NULL);
+	error_hints(g);
 	if (show && !lv_label_get_text(g->err_log)[0]) {
 		tail = malloc(LOG_TAIL);
 		if (tail && game_log_tail(g->log, tail, LOG_TAIL))
@@ -257,6 +260,35 @@ static void show_log(struct game_screen *g, bool show)
 		lv_obj_set_hidden(g->err_info, false);
 		lv_obj_scroll_to_y(g->err_body, 0, LV_ANIM_OFF);
 	}
+}
+
+/* What the buttons do: Y and X only if there is something to do */
+static void error_hints(struct game_screen *g)
+{
+	const char *x = g->log[0] ? "X" : NULL, *y = g->can_report ? "Y" : NULL;
+	const char *pairs[8], *text[8];
+	int n = 0;
+
+	/* footer_set() ends at the first NULL: the ones there are, in order */
+	if (y) {
+		pairs[n] = y;
+		text[n++] = tr(S_REPORT);
+	}
+	if (x) {
+		pairs[n] = x;
+		text[n++] = tr(g->log_shown ? S_GAME_EXPLAIN : S_GAME_LOG);
+	}
+	pairs[n] = "B";
+	text[n++] = tr(S_BACK);
+	pairs[n] = "A";
+	text[n++] = tr(S_GAME_RETRY);
+	if (n == 4)
+		footer_set(g->err_footer, pairs[0], text[0], pairs[1], text[1], pairs[2], text[2],
+			   pairs[3], text[3], NULL);
+	else if (n == 3)
+		footer_set(g->err_footer, pairs[0], text[0], pairs[1], text[1], pairs[2], text[2], NULL);
+	else
+		footer_set(g->err_footer, pairs[0], text[0], pairs[1], text[1], NULL);
 }
 
 /* The screen made again for the game, which starts again */
@@ -283,6 +315,11 @@ static void on_error_key(lv_event_t *e)
 
 	if (key == UI_LV_KEY_ALT && g->log[0]) {
 		show_log(g, !g->log_shown);
+	} else if (key == UI_LV_KEY_ALT2 && g->can_report) {
+		char name[64];
+
+		gui_action_post_str(ACT_REPORT, game_log_name(g->game, name, sizeof(name)));
+		ui_toast(tr(S_REPORT_SAVING));
 	} else if (key == LV_KEY_UP || key == LV_KEY_DOWN) {
 		lv_obj_scroll_by_bounded(g->err_body, 0, key == LV_KEY_UP ? step : -step, LV_ANIM_ON);
 	} else if (key == LV_KEY_ESC && g->log_shown) {
@@ -352,10 +389,8 @@ static void show_error(struct game_screen *g, const char *title, const char *tex
 	lv_obj_add_event_cb(g->err_body, on_error_click, LV_EVENT_CLICKED, g);
 	lv_group_focus_obj(g->err_body);
 	port_input_set_2d(group);
-	if (g->log[0])
-		footer_set(g->err_footer, "X", tr(S_GAME_LOG), "B", tr(S_BACK), "A", tr(S_GAME_RETRY), NULL);
-	else
-		footer_set(g->err_footer, "B", tr(S_BACK), "A", tr(S_GAME_RETRY), NULL);
+	g->can_report = view_platform() && game_setting("BARE_APP_REPORT", view_platform()->report);
+	error_hints(g);
 }
 
 /* The game ended by itself with this status and its log says it failed
@@ -382,6 +417,10 @@ static void show_failed(struct game_screen *g, int status, const struct game_err
 		n = 0;
 	snprintf(text + n, sizeof(text) - (size_t)n, "%s%s", n ? "\n\n" : "",
 		 tr(known || status < 0 ? S_GAME_ERR_MORE : S_GAME_ERR_ADVICE));
+	if (view_platform() && game_setting("BARE_APP_REPORT", view_platform()->report)) {
+		n = (int)strlen(text);
+		snprintf(text + n, sizeof(text) - (size_t)n, " %s", tr(S_GAME_ERR_REPORT));
+	}
 
 	n = 0;
 	detail[0] = '\0';

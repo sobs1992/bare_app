@@ -8,7 +8,8 @@
 # data/errors.ini): a crash that Wine ends with 0 (Select) fails by its
 # rule, X shows the log and hides it again, B goes home; a crash (R1), then
 # A starts the game again from that screen; a game that ends with 0 and
-# says nothing of a crash does not fail.
+# says nothing of a crash does not fail; Y there runs the report command
+# for the game.
 set(logs "${CMAKE_CURRENT_BINARY_DIR}/game_log_logs")
 set(dir "${logs}/fake")
 file(REMOVE_RECURSE "${logs}")
@@ -122,3 +123,20 @@ if(out MATCHES "the launch failed")
 	message(FATAL_ERROR "a game that quit with 0 counted as a launch that failed")
 endif()
 message("game_log: the failed launches' screen")
+
+# 8: Y on that screen: the report command (BARE_APP_REPORT) gets the game's
+# name, bare_app says where it put the report
+set(fake_report "${CMAKE_CURRENT_BINARY_DIR}/game_log_report.sh")
+file(WRITE "${fake_report}" "#!/bin/sh\necho \"$@\" > ${CMAKE_CURRENT_BINARY_DIR}/game_log_report.args\n"
+			    "echo /games/reports/test-$1.txt\n")
+file(CHMOD "${fake_report}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+file(REMOVE "${CMAKE_CURRENT_BINARY_DIR}/game_log_report.args")
+set(ENV{BARE_APP_REPORT} "${fake_report}")
+launch("wait:500 a wait:700 r1 wait:700 y wait:700 b wait:300 f6:2300")
+unset(ENV{BARE_APP_REPORT})
+file(READ "${CMAKE_CURRENT_BINARY_DIR}/game_log_report.args" args)
+if(NOT out MATCHES "report: saved: /games/reports/test-fake.txt" OR NOT args STREQUAL "fake\n")
+	message("${out}")
+	message(FATAL_ERROR "Y: the report command got \"${args}\"")
+endif()
+message("game_log: a report from that screen")
