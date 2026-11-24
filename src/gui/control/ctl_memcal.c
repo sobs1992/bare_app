@@ -297,8 +297,10 @@ static void line(const char *l)
 		bool changed = c->memcal.percent != p || !mc.percent_seen;
 
 		c->memcal.percent = p;
-		if (!mc.percent_seen)
+		if (!mc.percent_seen) {
 			c->memcal.percent_start = p;	/* a run gone on with starts past 0 */
+			c->memcal.started_ms = now_ms();	/* the minutes left count from here */
+		}
 		mc.percent_seen = true;
 		ctx_unlock(changed ? CTX_MEMCAL : 0);
 	} else if (sscanf(l, "lane %x %d %d", &csr, &bit, &steps) == 3) {
@@ -344,7 +346,8 @@ static void on_output(int fd, short revents, void *unused)
 		;
 	mc.pid = 0;
 	restore();		/* killed: its registers were left moved */
-	config_hold(false);	/* /data thawed: the settings that waited */
+	if (!mc.orphan)
+		config_hold(false);	/* /data thawed: the settings that waited */
 	if (WIFEXITED(st) && WEXITSTATUS(st) == 0 && !mc.stopped && !mc.why[0]) {
 		LOGI(TAG, "done: %d lane(s) to correct", mc.n_lanes);
 		publish(MEMCAL_DONE, 100, true);
@@ -365,6 +368,10 @@ static void start(bool resume)
 
 	if (mc.pid || !mc.calibrate)
 		return;
+	if (mc.orphan) {	/* one runs already: its own would only fail "busy" */
+		LOGW(TAG, "not started: a calibration started before runs");
+		return;
+	}
 	if (pipe2(fds, O_CLOEXEC) < 0)
 		return;
 	pid = fork();

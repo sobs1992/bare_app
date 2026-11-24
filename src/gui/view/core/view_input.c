@@ -170,6 +170,7 @@ void view_screen_on(void)
 	if (vcore.deep_sleep)
 		mainloop_timer_cancel(vcore.ml, vcore.deep_sleep);
 	vcore.deep_sleep = NULL;
+	vcore.sleep_held = false;
 	vcore.screen_off = false;
 	gui_action_post(ACT_SCREEN_OFF, 0);
 	if (lock_wanted()) {

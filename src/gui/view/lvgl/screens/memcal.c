@@ -207,7 +207,7 @@ static void show_progress(struct memcal *m, const struct gui_ctx *c)
 	snprintf(text, sizeof(text), tr(S_MC_RUNNING_FMT), p);
 	ui_set_text(m->progress, text);
 	lv_bar_set_value(m->bar, p, LV_ANIM_OFF);
-	if (p0 >= 0 && p - p0 >= 3)
+	if (p0 >= 0 && p - p0 >= 3)	/* started_ms: at its first percent */
 		left = (int)((ms * (uint64_t)(100 - p) / (uint64_t)(p - p0) + 59999) / 60000);
 	else
 		left = (RUN_MIN * (100 - p) + 99) / 100;
@@ -293,8 +293,9 @@ static void build_rest(struct memcal *m, const struct gui_ctx *c)
 	}
 	switch (c->memcal.unfinished_kind) {
 	case MEMCAL_UNF_RUNNING:
+		/* nothing to start or remove until it has ended */
 		note(m->dyn, tr(S_MC_RUNNING_ELSEWHERE), UI_COLOR_WARN);
-		break;
+		return;
 	case MEMCAL_UNF_THIS:
 	case MEMCAL_UNF_BEFORE:
 		snprintf(text, sizeof(text),
