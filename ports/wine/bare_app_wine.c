@@ -484,15 +484,35 @@ static pid_t spawn(char *const argv[], const char *dir, const char *extra)
 	return pid;
 }
 
+/*
+ * The Wine processes' socket served while a Wine program runs before the
+ * game (wineboot, reg): set by main() once the socket listens, else NULL.
+ * Such a program can start the desktop (explorer) or show windows: their
+ * drivers say hello and give up on the config after 5 s (winebare.drv's
+ * wait_config). Unserved, a start at which Wine updates its prefix (a new
+ * Wine, or a prefix whose .update-timestamp was lost) left the desktop
+ * without a driver for the whole session, Wine's display modes were its
+ * defaults, and a game saved one of those (The Book of Unwritten Tales:
+ * 1024x768 in its ogre.cfg, on a 854x480 screen).
+ */
+static void (*serve_wine)(int timeout_ms);
+
 static int run(char *const argv[], const char *extra)
 {
 	int status;
-	pid_t pid = spawn(argv, NULL, extra);
+	pid_t pid = spawn(argv, NULL, extra), r;
 
 	if (pid < 0)
 		return -1;
-	while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
-		;
+	for (;;) {
+		r = waitpid(pid, &status, serve_wine ? WNOHANG : 0);
+		if (r == pid)
+			break;
+		if (r < 0 && errno != EINTR)
+			return -1;
+		if (r == 0)
+			serve_wine(50);
+	}
 	return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
@@ -2006,6 +2026,28 @@ static void accept_client(int listen_fd)
 	clients[client_count++] = (struct client){ .fd = fd, .serial = client_serial++ };
 }
 
+/* run()'s serve_wine: the socket and the Wine processes, as the main loop does */
+static int listen_sock = -1;
+
+static void serve_clients(int timeout_ms)
+{
+	struct pollfd pfd[1 + MAX_CLIENTS];
+	unsigned n = 0, i;
+
+	pfd[n++] = (struct pollfd){ .fd = listen_sock, .events = POLLIN };
+	for (i = 0; i < client_count; i++)
+		pfd[n++] = (struct pollfd){ .fd = clients[i].fd, .events = POLLIN };
+	if (poll(pfd, n, timeout_ms) <= 0)
+		return;
+	if (pfd[0].revents)
+		accept_client(listen_sock);
+	/* backwards: a dropped client is replaced by the last one */
+	for (i = n - 1; i >= 1; i--)
+		if (pfd[i].revents && i - 1 < client_count)
+			while (read_client(i - 1) && poll(&(struct pollfd){ .fd = clients[i - 1].fd, .events = POLLIN }, 1, 0) > 0)
+				;
+}
+
 /* ---- gamepad -> mouse and keyboard ----------------------------------------- */
 
 static struct action held[GP_COUNT];	/* what a held button did */
@@ -3016,6 +3058,9 @@ int main(int argc, char **argv)
 	tick_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
 	if ((listen_fd = listen_socket(sock_path, sizeof(sock_path))) < 0 || sig_fd < 0 || tick_fd < 0)
 		return 1;
+	/* wineboot and reg below: their drivers answered too */
+	listen_sock = listen_fd;
+	serve_wine = serve_clients;
 
 	/* children get the signals back (posix_spawn keeps the mask) */
 	sigprocmask(SIG_UNBLOCK, &mask, NULL);
@@ -3029,6 +3074,7 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	set_registry();
+	serve_wine = NULL;	/* from here on the main loop serves them */
 	sigprocmask(SIG_BLOCK, &mask, NULL);
 
 	/* a Unix or Windows path of its own (C:\windows\notepad.exe) as it is */
