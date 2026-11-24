@@ -157,6 +157,7 @@ static int kept_lanes(const char *kept, const char *applied, bool *used)
 }
 
 static void orphan_check(void *unused);
+static void restore(void);
 
 /* What is kept and an interrupted run, read outside the context's lock */
 struct status {
@@ -191,6 +192,8 @@ static void read_status(struct status *st)
 			   strstr(unf, " before") ? MEMCAL_UNF_BEFORE : MEMCAL_UNF_NONE;
 		if (st->kind == MEMCAL_UNF_RUNNING && !mc.orphan && !mc.orphan_poll)
 			mc.orphan_poll = mainloop_add_timer(mc.ml, 0, 0, orphan_check, NULL);
+		if (st->kind == MEMCAL_UNF_THIS)
+			restore();	/* a kill nobody saw: -R ("nothing" if done already) */
 	}
 	LOGI(TAG, "kept: %d lane(s)%s, interrupted run: %d part(s) (%d)", st->kept,
 	     st->used ? "" : " (not used yet)", st->unfinished, st->kind);
@@ -213,8 +216,12 @@ static void orphan_check(void *unused)
 
 	(void)unused;
 	mc.orphan_poll = NULL;
+	unf[0] = '\0';
 	running = run(cal, out, sizeof(out)) == 0 && (after(out, "unfinished ", unf, sizeof(unf)),
 						      strstr(unf, " running") != NULL);
+	/* killed at this start while no bare_app watched it: its registers back now */
+	if (!running && !mc.pid && strstr(unf, " this"))
+		restore();
 	if (running) {
 		if (!mc.orphan) {
 			LOGW(TAG, "a calibration started before runs: waiting for it");
@@ -492,7 +499,7 @@ static void memcal_action(const struct gui_action *a)
 		}
 		break;
 	case ACT_MEMCAL_SAVE:
-		if (!mc.pid)
+		if (!mc.pid && !mc.orphan)
 			save(a->arg != 0);
 		break;
 	case ACT_MEMCAL_DISCARD:
@@ -500,7 +507,7 @@ static void memcal_action(const struct gui_action *a)
 			publish(MEMCAL_IDLE, -1, true);
 		break;
 	case ACT_MEMCAL_CLEAR:
-		if (!mc.pid)
+		if (!mc.pid && !mc.orphan)
 			clear();
 		break;
 	default:

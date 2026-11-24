@@ -273,12 +273,12 @@ const char *view_game_logs(void)
 #endif
 }
 
-/* A game that takes the gamepad now: the quit combo ends it */
 bool view_memcal_running(void)
 {
 	return vcore.snap.memcal.state == MEMCAL_RUNNING || vcore.snap.memcal.unfinished_kind == MEMCAL_UNF_RUNNING;
 }
 
+/* A game that takes the gamepad now: the quit combo ends it */
 bool view_game_in_front(void)
 {
 #ifdef HAVE_GAMES

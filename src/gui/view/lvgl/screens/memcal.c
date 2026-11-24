@@ -86,8 +86,9 @@ static lv_obj_t *row(struct memcal *m, lv_obj_t *parent, const char *name, lv_ev
 /* "N lines" with the noun as the number wants it */
 static void lines_text(char *buf, size_t size, int n)
 {
-	int one = n % 10 == 1 && n % 100 != 11;
-	int few = n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14);
+	bool ru = !strcmp(i18n_lang(), "ru");
+	int one = ru ? n % 10 == 1 && n % 100 != 11 : n == 1;
+	int few = ru && n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14);
 
 	snprintf(buf, size, tr(one ? S_MC_LINES_ONE_FMT : few ? S_MC_LINES_FEW_FMT : S_MC_LINES_MANY_FMT), n);
 }
@@ -332,7 +333,10 @@ static void build(struct memcal *m, const struct gui_ctx *c)
 		build_done(m, c);
 	else
 		build_rest(m, c);
-	footer_set(m->footer, "B", tr(S_BACK), "A", tr(S_OK), NULL);
+	if (lv_group_get_obj_count(m->group))
+		footer_set(m->footer, "B", tr(S_BACK), "A", tr(S_OK), NULL);
+	else	/* nothing to choose (a calibration of an earlier bare_app runs) */
+		footer_set(m->footer, "B", tr(S_BACK), NULL);
 	show_focused(m);
 }
 
