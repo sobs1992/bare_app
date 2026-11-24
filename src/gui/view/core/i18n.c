@@ -831,6 +831,8 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				      "уберёт.") },
 	[S_MC_DONE_FMT]     = { "A correction is needed for %s of the memory, bits %s."
 				RU("Поправка нужна: %s памяти, биты %s.") },
+	[S_MC_DONE_ONE_FMT] = { "A correction is needed for %s of the memory, bit %s."
+				RU("Поправка нужна: %s памяти, бит %s.") },
 	[S_MC_SAVE_RESTART] = { "Save and restart" RU("Сохранить и перезагрузить") },
 	[S_MC_SAVE]         = { "Save" RU("Сохранить") },
 	[S_MC_DISCARD]      = { "Do not save" RU("Не сохранять") },

@@ -274,6 +274,11 @@ const char *view_game_logs(void)
 }
 
 /* A game that takes the gamepad now: the quit combo ends it */
+bool view_memcal_running(void)
+{
+	return vcore.snap.memcal.state == MEMCAL_RUNNING || vcore.snap.memcal.unfinished_kind == MEMCAL_UNF_RUNNING;
+}
+
 bool view_game_in_front(void)
 {
 #ifdef HAVE_GAMES
@@ -572,7 +577,7 @@ int view_video_set(enum video_source src)
 			return -1;
 		}
 		/* the memory calibration: /data frozen, the memory at its limits */
-		if (vcore.snap.memcal.state == MEMCAL_RUNNING) {
+		if (view_memcal_running()) {
 			LOGW(TAG, "%s not started: the memory calibration runs", vcore.game_sel.def->id);
 			errno = EBUSY;
 			return -1;

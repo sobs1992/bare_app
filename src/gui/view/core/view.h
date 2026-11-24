@@ -135,6 +135,9 @@ void view_video_minimized_run(bool run);
 enum gp_button view_game_minimize_button(void);
 /* The minimised game, VIDEO_NONE if there is none */
 enum video_source view_video_minimized(void);
+/* The memory calibration runs (ctl_memcal: one of ours, or one an earlier
+ * bare_app started): no sleep, no game (view_video_set: EBUSY) */
+bool view_memcal_running(void);
 /* The source in the layer now, VIDEO_NONE also while it is minimised */
 enum video_source view_video_shown(void);
 

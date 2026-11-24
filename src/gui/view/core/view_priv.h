@@ -61,6 +61,7 @@ struct view_state {
 	uint64_t lock_last_ms;		/* ...when */
 	uint32_t lock_swallow;		/* GP_BIT()s pressed while locked: their releases stay here */
 	uint64_t last_input_ms;		/* now_ms() of the last press or stick push (auto sleep) */
+	bool sleep_held;		/* the screen is off, sleep waits for the memory calibration */
 	struct ml_timer *deep_sleep;	/* the screen is off: real sleep when it fires */
 	bool screen_off;		/* first stage of sleep: no input but the power key */
 	bool asleep;			/* ACT_SUSPEND posted, NOTIFY_RESUMED not yet */

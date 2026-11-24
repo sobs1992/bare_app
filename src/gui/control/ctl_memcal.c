@@ -50,6 +50,8 @@ static struct {
 	struct mainloop *ml;
 	const char *calibrate, *tune;
 	pid_t pid;		/* ddr-calibrate running, 0 none */
+	bool orphan;		/* one runs that this bare_app did not start (an earlier one died) */
+	struct ml_timer *orphan_poll;
 	int out;
 	char line[512];
 	size_t len;
@@ -63,7 +65,7 @@ static struct {
 
 bool memcal_running(void)
 {
-	return mc.pid != 0;
+	return mc.pid != 0 || mc.orphan;
 }
 
 /* $name if set and not empty, else def */
@@ -154,6 +156,8 @@ static int kept_lanes(const char *kept, const char *applied, bool *used)
 	return n;
 }
 
+static void orphan_check(void *unused);
+
 /* What is kept and an interrupted run, read outside the context's lock */
 struct status {
 	int kept;
@@ -183,12 +187,50 @@ static void read_status(struct status *st)
 		after(out, "unfinished ", unf, sizeof(unf));
 		st->unfinished = atoi(unf);
 		st->kind = strstr(unf, " running") ? MEMCAL_UNF_RUNNING :
-			   strstr(unf, " this") ? MEMCAL_UNF_THIS : MEMCAL_UNF_BEFORE;
-		if (st->unfinished <= 0 && st->kind != MEMCAL_UNF_RUNNING)
-			st->kind = MEMCAL_UNF_NONE;
+			   strstr(unf, " this") ? MEMCAL_UNF_THIS :
+			   strstr(unf, " before") ? MEMCAL_UNF_BEFORE : MEMCAL_UNF_NONE;
+		if (st->kind == MEMCAL_UNF_RUNNING && !mc.orphan && !mc.orphan_poll)
+			mc.orphan_poll = mainloop_add_timer(mc.ml, 0, 0, orphan_check, NULL);
 	}
 	LOGI(TAG, "kept: %d lane(s)%s, interrupted run: %d part(s) (%d)", st->kept,
 	     st->used ? "" : " (not used yet)", st->unfinished, st->kind);
+}
+
+static void restore(void);
+static void publish(int state, int percent, bool with_status);
+
+/*
+ * A run that an earlier bare_app started (it died meanwhile; ddr-calibrate
+ * goes on): the same guards as for one of ours (memcal_running(), the
+ * view by unfinished_kind RUNNING) until "-s" no longer says "running",
+ * then -R as after our own runs.
+ */
+static void orphan_check(void *unused)
+{
+	char out[64], unf[32];
+	const char *cal[] = { mc.calibrate, "-s", NULL };
+	bool running;
+
+	(void)unused;
+	mc.orphan_poll = NULL;
+	running = run(cal, out, sizeof(out)) == 0 && (after(out, "unfinished ", unf, sizeof(unf)),
+						      strstr(unf, " running") != NULL);
+	if (running) {
+		if (!mc.orphan) {
+			LOGW(TAG, "a calibration started before runs: waiting for it");
+			config_hold(true);
+		}
+		mc.orphan = true;
+		mc.orphan_poll = mainloop_add_timer(mc.ml, 5000, 0, orphan_check, NULL);
+		return;
+	}
+	if (mc.orphan) {
+		LOGI(TAG, "the calibration started before has ended");
+		mc.orphan = false;
+		restore();
+		config_hold(false);
+		publish(-1, 0, true);
+	}
 }
 
 /*
@@ -406,6 +448,14 @@ static int memcal_init(const struct control_env *env)
 	c->memcal.kept = -1;
 	c->memcal.percent = -1;
 	ctx_unlock(CTX_MEMCAL);
+	/* a run of an earlier bare_app (it died): "-s" alone, a few ms */
+	if (mc.calibrate && mc.tune)
+		orphan_check(NULL);
+	if (mc.orphan) {
+		c = ctx_lock();
+		c->memcal.unfinished_kind = MEMCAL_UNF_RUNNING;
+		ctx_unlock(CTX_MEMCAL);
+	}
 	return 0;
 }
 
@@ -453,6 +503,10 @@ static void memcal_action(const struct gui_action *a)
 
 static void memcal_deinit(void)
 {
+	if (mc.orphan_poll) {
+		mainloop_timer_cancel(mc.ml, mc.orphan_poll);
+		mc.orphan_poll = NULL;
+	}
 	if (mc.pid) {
 		/* it puts the registers back and thaws /data before the power goes */
 		kill(mc.pid, SIGTERM);

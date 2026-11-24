@@ -609,7 +609,7 @@ static void launch(struct game_screen *g)
 		lv_label_set_text(g->loading, tr(S_GAME_LOADING));
 		lv_obj_center(g->loading);
 		g->wait = lv_timer_create(on_wait, WAIT_MS, g);
-	} else if (errno == EBUSY) {	/* view_video_set()'s: the memory calibration runs */
+	} else if (view_memcal_running()) {	/* view_video_set() refused it */
 		show_message(g, tr(S_MC_GAME_BLOCKED));
 	} else if (!view_video_available()) {
 		show_message(g, tr(S_LAYERS_NO_VIDEO));

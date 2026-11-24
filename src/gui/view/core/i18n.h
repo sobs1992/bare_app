@@ -246,6 +246,7 @@ enum str_id {
 	S_MC_DONE_NONE,
 	S_MC_DONE_CLEARS_FMT,	/* "%s": "N lines" kept now */
 	S_MC_DONE_FMT,		/* "%s": "N lines", "%s": their bits */
+	S_MC_DONE_ONE_FMT,	/* "%s": "1 line", "%s": its bit */
 	S_MC_SAVE_RESTART, S_MC_SAVE, S_MC_DISCARD,
 	S_MC_SAVED, S_MC_SAVED_NONE, S_MC_STOPPED,
 	S_MC_FAILED_FMT,	/* "%s": why */

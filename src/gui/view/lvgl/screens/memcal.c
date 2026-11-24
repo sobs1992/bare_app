@@ -254,13 +254,15 @@ static void build_done(struct memcal *m, const struct gui_ctx *c)
 			lines_text(lines, sizeof(lines), c->memcal.kept);
 			snprintf(text, sizeof(text), tr(S_MC_DONE_CLEARS_FMT), lines);
 			note(m->dyn, text, UI_COLOR_DIM);
+			LOGD("memcal", "done: %s", text);
 		}
 	} else {
 		for (int i = 0; i < c->memcal.n_lanes && n < sizeof(bits); i++)
 			n += (size_t)snprintf(bits + n, sizeof(bits) - n, "%s%d", i ? ", " : "", c->memcal.lanes[i].bit);
 		lines_text(lines, sizeof(lines), c->memcal.n_lanes);
-		snprintf(text, sizeof(text), tr(S_MC_DONE_FMT), lines, bits);
+		snprintf(text, sizeof(text), tr(c->memcal.n_lanes == 1 ? S_MC_DONE_ONE_FMT : S_MC_DONE_FMT), lines, bits);
 		note(m->dyn, text, lv_color_white());
+		LOGD("memcal", "done: %s", text);
 	}
 	row(m, m->dyn, tr(S_MC_SAVE_RESTART), on_save_restart);
 	row(m, m->dyn, tr(S_MC_SAVE), on_save);

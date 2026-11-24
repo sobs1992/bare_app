@@ -315,7 +315,7 @@ static void *media_init(lv_obj_t *parent, lv_obj_t **root)
 	} else {
 		m->ended = true;
 		snprintf(m->middle_text, sizeof(m->middle_text), LV_SYMBOL_WARNING "  %s",
-			 tr(errno == EBUSY ? S_MC_GAME_BLOCKED :
+			 tr(view_memcal_running() ? S_MC_GAME_BLOCKED :
 			    view_video_available() ? S_MEDIA_NO_PLAYER : S_LAYERS_NO_VIDEO));
 		lv_label_set_text(m->middle, m->middle_text);
 		lv_obj_set_hidden(m->middle, false);

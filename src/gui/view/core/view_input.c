@@ -204,7 +204,7 @@ static void unlock(void)
  */
 static bool calibrating(void)
 {
-	return vcore.snap.memcal.state == MEMCAL_RUNNING;
+	return view_memcal_running();
 }
 
 static void on_deep_sleep(void *ud)
@@ -212,10 +212,15 @@ static void on_deep_sleep(void *ud)
 	(void)ud;
 	vcore.deep_sleep = NULL;
 	if (calibrating()) {
-		LOGI(TAG, "no sleep: the memory calibration runs");
+		if (!vcore.sleep_held)
+			LOGI(TAG, "no sleep: the memory calibration runs");
+		vcore.sleep_held = true;
 		vcore.deep_sleep = mainloop_add_timer(vcore.ml, SCREEN_OFF_MS, 0, on_deep_sleep, NULL);
 		return;
 	}
+	if (vcore.sleep_held)
+		LOGI(TAG, "the memory calibration has ended: sleeping");
+	vcore.sleep_held = false;
 	vcore.asleep = true;
 	gui_action_post(ACT_SUSPEND, 0);
 }
