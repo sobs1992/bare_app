@@ -197,10 +197,25 @@ static void unlock(void)
 	view_video_hold(false);
 }
 
+/*
+ * The memory calibration holds /data frozen and the memory at its limits:
+ * the device does not sleep (nor hibernate) meanwhile; the screen stays
+ * off and it sleeps once the calibration has ended.
+ */
+static bool calibrating(void)
+{
+	return vcore.snap.memcal.state == MEMCAL_RUNNING;
+}
+
 static void on_deep_sleep(void *ud)
 {
 	(void)ud;
 	vcore.deep_sleep = NULL;
+	if (calibrating()) {
+		LOGI(TAG, "no sleep: the memory calibration runs");
+		vcore.deep_sleep = mainloop_add_timer(vcore.ml, SCREEN_OFF_MS, 0, on_deep_sleep, NULL);
+		return;
+	}
 	vcore.asleep = true;
 	gui_action_post(ACT_SUSPEND, 0);
 }
@@ -421,7 +436,8 @@ static void f5_key(const struct gp_event *ev)
  * Auto sleep (Settings > Screen): no press, no stick pushed for that many
  * minutes, the screen goes off as a short press of the power key does (the
  * game pauses, real sleep 10 s later). Not while the media viewer plays,
- * nor while somebody watches the stream.
+ * nor while somebody watches the stream, nor while the memory calibration
+ * runs (its screen shows how far it is).
  */
 static void on_auto_sleep_check(void *ud)
 {
@@ -431,7 +447,7 @@ static void on_auto_sleep_check(void *ud)
 	(void)ud;
 	if (minutes <= 0 || vcore.screen_off || vcore.asleep || vcore.locked || vcore.quit_sent)
 		return;
-	if (now_ms() - vcore.last_input_ms < (uint64_t)minutes * 60000)
+	if (now_ms() - vcore.last_input_ms < (uint64_t)minutes * 60000 || calibrating())
 		return;
 	if (view_video_shown() == VIDEO_GAME && g.def && !strcmp(g.def->id, "media"))
 		return;

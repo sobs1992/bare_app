@@ -1,14 +1,20 @@
 /*
  * The memory calibration (SCREEN_MEMCAL, Settings > System; CTX_MEMCAL,
- * ctl_memcal): what it is for, the corrections kept now (and whether this
- * start uses them), an interrupted run (the device restarted in one).
- * "Start the calibration" (or "Continue") asks first - a game minimised is
- * closed if the player says so -, then ACT_MEMCAL_START; meanwhile how far
- * it is and "Stop" (ACT_MEMCAL_STOP). Done: the memory lines that need a
- * correction (the bit of the word each one carries, the steps), "Save and
- * restart", "Save" (ACT_MEMCAL_SAVE), "Do not save" (ACT_MEMCAL_DISCARD).
- * "Remove the corrections" asks first (ACT_MEMCAL_CLEAR). The status is
- * read again when the screen opens (ACT_MEMCAL_STATUS).
+ * ctl_memcal). At rest: what it is for, the corrections kept now (and
+ * whether this start uses them), an interrupted run (killed at this start,
+ * or the device restarted in it; one that goes on in the background), the
+ * last run's end. "Start the calibration" (or "Continue") asks first - a
+ * minimised game or other program is closed if the player says so -, then
+ * ACT_MEMCAL_START. Running: only how far it is (a bar, the minutes left),
+ * what not to do, "Stop the calibration" (ACT_MEMCAL_STOP); the status bar
+ * shows the percent on every screen. Done: one line of what needs a
+ * correction (the bits of the word), "Save and restart", "Save"
+ * (ACT_MEMCAL_SAVE), "Do not save" (ACT_MEMCAL_DISCARD); with nothing to
+ * correct, saving also removes corrections kept from before, and it says
+ * so. "Remove the corrections" asks first (ACT_MEMCAL_CLEAR). The status
+ * is read again when the screen opens (ACT_MEMCAL_STATUS); the rows are
+ * made again only when the state, a status read or the interrupted run
+ * changed (ctl_memcal publishes each in one update).
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -16,18 +22,24 @@
 #include <string.h>
 
 #include "../widget.h"
+#include "core/log.h"
+#include "core/util.h"
 #include "games/game.h"
 #include "gui/action.h"
 
+#define RUN_MIN 8	/* minutes a whole run takes (ddr-calibrate: 7.5) */
+
 struct memcal {
 	lv_obj_t *scr, *list, *footer;
-	lv_obj_t *kept, *not_used;		/* the info row's value, its note */
+	lv_obj_t *info;				/* at rest: what it is for, what is kept */
+	lv_obj_t *about;			/* what it is for: with nothing else to say */
+	lv_obj_t *kept, *not_used;		/* the kept row's value, its note */
 	lv_obj_t *dyn;				/* what depends on the state */
-	lv_obj_t *progress;			/* RUNNING: its label */
+	lv_obj_t *progress, *bar, *left;	/* RUNNING */
 	lv_group_t *group;
 	unsigned seq_shown;			/* status reads shown, +1: none yet */
 	enum memcal_state state_shown;
-	int unfinished_shown;
+	int unfinished_shown, kind_shown;
 	bool resume;				/* the dialog is about Continue */
 };
 
@@ -71,6 +83,15 @@ static lv_obj_t *row(struct memcal *m, lv_obj_t *parent, const char *name, lv_ev
 	return value;
 }
 
+/* "N lines" with the noun as the number wants it */
+static void lines_text(char *buf, size_t size, int n)
+{
+	int one = n % 10 == 1 && n % 100 != 11;
+	int few = n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14);
+
+	snprintf(buf, size, tr(one ? S_MC_LINES_ONE_FMT : few ? S_MC_LINES_FEW_FMT : S_MC_LINES_MANY_FMT), n);
+}
+
 /* ---- what A does ------------------------------------------------------------ */
 
 static void do_start(void *ud)
@@ -80,9 +101,9 @@ static void do_start(void *ud)
 	gui_action_post(ACT_MEMCAL_START, m->resume);
 }
 
-static void close_game_and_start(void *ud)
+static void close_and_start(void *ud)
 {
-	view_video_set(VIDEO_NONE);	/* ends the minimised game */
+	view_video_set(VIDEO_NONE);	/* ends what is minimised */
 	do_start(ud);
 }
 
@@ -92,13 +113,14 @@ static void ask_start(struct memcal *m, bool resume)
 	char text[512];
 
 	m->resume = resume;
-	if (view_video_minimized() != VIDEO_NONE && running.def) {
-		snprintf(text, sizeof(text), tr(S_MC_GAME_FMT), game_title(running));
-		ui_confirm(m->scr, text, tr(S_CLOSE_AND_START), close_game_and_start, m);
+	if (view_video_minimized() != VIDEO_NONE) {
+		if (running.def)
+			snprintf(text, sizeof(text), tr(S_MC_GAME_FMT), game_title(running));
+		else
+			snprintf(text, sizeof(text), "%s", tr(S_MC_OTHER_MINIMISED));
+		ui_confirm(m->scr, text, tr(S_CLOSE_AND_START), close_and_start, m);
 		return;
 	}
-	if (view_video_minimized() != VIDEO_NONE)
-		view_video_set(VIDEO_NONE);	/* not a game: nothing to keep */
 	ui_confirm(m->scr, tr(S_MC_START_ASK), resume ? tr(S_MC_RESUME) : tr(S_MC_START), do_start, m);
 }
 
@@ -164,92 +186,149 @@ static const char *why_text(const char *why)
 		return tr(S_MC_WHY_TRAINED);
 	if (!strcmp(why, "lowering"))
 		return tr(S_MC_WHY_LOWERING);
-	if (!strcmp(why, "stopped"))
-		return tr(S_MC_WHY_STOPPED);
+	if (!strcmp(why, "killed"))
+		return tr(S_MC_WHY_KILLED);
+	if (!strcmp(why, "busy"))
+		return tr(S_MC_WHY_BUSY);
 	if (!strcmp(why, "save"))
 		return tr(S_MC_WHY_SAVE);
 	return tr(S_MC_WHY_OTHER);
 }
 
+/* RUNNING: the percent, the bar, the minutes left (from how fast it went so far) */
 static void show_progress(struct memcal *m, const struct gui_ctx *c)
 {
+	int p = c->memcal.percent > 0 ? c->memcal.percent : 0, p0 = c->memcal.percent_start, left;
+	uint64_t ms = now_ms() - c->memcal.started_ms;
 	char text[128];
 
 	if (!m->progress)
 		return;
-	snprintf(text, sizeof(text), tr(S_MC_RUNNING_FMT), c->memcal.percent > 0 ? c->memcal.percent : 0);
+	snprintf(text, sizeof(text), tr(S_MC_RUNNING_FMT), p);
 	ui_set_text(m->progress, text);
+	lv_bar_set_value(m->bar, p, LV_ANIM_OFF);
+	if (p0 >= 0 && p - p0 >= 3)
+		left = (int)((ms * (uint64_t)(100 - p) / (uint64_t)(p - p0) + 59999) / 60000);
+	else
+		left = (RUN_MIN * (100 - p) + 99) / 100;
+	snprintf(text, sizeof(text), tr(S_MC_LEFT_FMT), left > 0 ? left : 1);
+	ui_set_text(m->left, text);
 }
 
 static void show_focused(struct memcal *m)
 {
 	lv_obj_t *f = lv_group_get_focused(m->group);
 
-	if (!f)
-		return;
 	lv_obj_update_layout(m->scr);
-	lv_obj_scroll_to_view_recursive(f, LV_ANIM_OFF);
+	lv_obj_scroll_to_y(m->list, 0, LV_ANIM_OFF);
+	if (f)
+		lv_obj_scroll_to_view_recursive(f, LV_ANIM_OFF);
 }
 
-/* The rows of the state: made again */
-static void build(struct memcal *m, const struct gui_ctx *c)
+static void build_running(struct memcal *m, const struct gui_ctx *c)
+{
+	m->progress = note(m->dyn, "", lv_color_white());
+	lv_obj_set_style_text_font(m->progress, UI_FONT_MID, 0);
+	m->bar = lv_bar_create(m->dyn);
+	lv_obj_set_size(m->bar, LV_PCT(100), ui_px(10));
+	lv_obj_set_style_radius(m->bar, ui_px(5), 0);
+	lv_obj_set_style_radius(m->bar, ui_px(5), LV_PART_INDICATOR);
+	lv_obj_set_style_bg_color(m->bar, UI_COLOR_LINE, 0);
+	lv_obj_set_style_bg_opa(m->bar, LV_OPA_COVER, 0);
+	lv_obj_set_style_bg_color(m->bar, UI_COLOR_ACCENT, LV_PART_INDICATOR);
+	lv_bar_set_range(m->bar, 0, 100);
+	m->left = note(m->dyn, "", UI_COLOR_DIM);
+	note(m->dyn, tr(S_MC_RUNNING_NOTE), UI_COLOR_DIM);
+	row(m, m->dyn, tr(S_MC_STOP), on_stop);
+	show_progress(m, c);
+}
+
+static void build_done(struct memcal *m, const struct gui_ctx *c)
+{
+	char text[256], bits[128] = "", lines[48];
+	size_t n = 0;
+
+	if (!c->memcal.n_lanes) {
+		note(m->dyn, tr(S_MC_DONE_NONE), lv_color_white());
+		if (c->memcal.kept > 0) {
+			lines_text(lines, sizeof(lines), c->memcal.kept);
+			snprintf(text, sizeof(text), tr(S_MC_DONE_CLEARS_FMT), lines);
+			note(m->dyn, text, UI_COLOR_DIM);
+		}
+	} else {
+		for (int i = 0; i < c->memcal.n_lanes && n < sizeof(bits); i++)
+			n += (size_t)snprintf(bits + n, sizeof(bits) - n, "%s%d", i ? ", " : "", c->memcal.lanes[i].bit);
+		lines_text(lines, sizeof(lines), c->memcal.n_lanes);
+		snprintf(text, sizeof(text), tr(S_MC_DONE_FMT), lines, bits);
+		note(m->dyn, text, lv_color_white());
+	}
+	row(m, m->dyn, tr(S_MC_SAVE_RESTART), on_save_restart);
+	row(m, m->dyn, tr(S_MC_SAVE), on_save);
+	row(m, m->dyn, tr(S_MC_DISCARD), on_discard);
+}
+
+static void build_rest(struct memcal *m, const struct gui_ctx *c)
 {
 	char text[256];
-	lv_obj_t *v;
-
-	lv_group_remove_all_objs(m->group);
-	lv_obj_clean(m->dyn);
-	lv_obj_scroll_to_y(m->list, 0, LV_ANIM_OFF);
-	m->progress = NULL;
 
 	switch (c->memcal.state) {
-	case MEMCAL_RUNNING:
-		m->progress = note(m->dyn, "", lv_color_white());
-		lv_obj_set_style_text_font(m->progress, UI_FONT_MID, 0);
-		note(m->dyn, tr(S_MC_RUNNING_NOTE), UI_COLOR_DIM);
-		row(m, m->dyn, tr(S_MC_STOP), on_stop);
-		show_progress(m, c);
-		footer_set(m->footer, "B", tr(S_BACK), "A", tr(S_OK), NULL);
-		show_focused(m);
-		return;
-	case MEMCAL_DONE:
-		if (!c->memcal.n_lanes) {
-			note(m->dyn, tr(S_MC_DONE_NONE), lv_color_white());
-		} else {
-			snprintf(text, sizeof(text), tr(S_MC_DONE_FMT), c->memcal.n_lanes);
-			note(m->dyn, text, lv_color_white());
-			for (int i = 0; i < c->memcal.n_lanes; i++) {
-				snprintf(text, sizeof(text), tr(S_MC_LANE_FMT), c->memcal.lanes[i].bit);
-				v = row(m, m->dyn, text, NULL);
-				snprintf(text, sizeof(text), "%+d", c->memcal.lanes[i].steps);
-				ui_set_text(v, text);
-			}
-		}
-		row(m, m->dyn, tr(S_MC_SAVE_RESTART), on_save_restart);
-		row(m, m->dyn, tr(S_MC_SAVE), on_save);
-		row(m, m->dyn, tr(S_MC_DISCARD), on_discard);
-		footer_set(m->footer, "B", tr(S_BACK), "A", tr(S_OK), NULL);
-		show_focused(m);
-		return;
 	case MEMCAL_SAVED:
 		note(m->dyn, c->memcal.line[0] ? tr(S_MC_SAVED) : tr(S_MC_SAVED_NONE), lv_color_white());
 		row(m, m->dyn, tr(S_UPD_RESTART), on_restart);
 		break;
 	case MEMCAL_FAILED:
-		snprintf(text, sizeof(text), tr(S_MC_FAILED_FMT), why_text(c->memcal.why));
-		note(m->dyn, text, UI_COLOR_WARN);
+		if (!strcmp(c->memcal.why, "killed") && c->memcal.unfinished_kind == MEMCAL_UNF_THIS)
+			break;	/* the interrupted run below says it */
+		if (!strcmp(c->memcal.why, "stopped")) {
+			note(m->dyn, tr(S_MC_STOPPED), lv_color_white());
+		} else {
+			snprintf(text, sizeof(text), tr(S_MC_FAILED_FMT), why_text(c->memcal.why));
+			note(m->dyn, text, UI_COLOR_WARN);
+		}
 		break;
 	default:
 		break;
 	}
-	if (c->memcal.unfinished > 0) {
-		snprintf(text, sizeof(text), tr(S_MC_INTERRUPTED_FMT), c->memcal.unfinished);
+	switch (c->memcal.unfinished_kind) {
+	case MEMCAL_UNF_RUNNING:
+		note(m->dyn, tr(S_MC_RUNNING_ELSEWHERE), UI_COLOR_WARN);
+		break;
+	case MEMCAL_UNF_THIS:
+	case MEMCAL_UNF_BEFORE:
+		snprintf(text, sizeof(text),
+			 tr(c->memcal.unfinished_kind == MEMCAL_UNF_BEFORE ? S_MC_INTERRUPTED_BEFORE_FMT :
+									      S_MC_INTERRUPTED_THIS_FMT),
+			 c->memcal.unfinished);
 		note(m->dyn, text, UI_COLOR_WARN);
-		row(m, m->dyn, tr(S_MC_RESUME), on_resume);
+		if (c->memcal.unfinished > 0)
+			row(m, m->dyn, tr(S_MC_RESUME), on_resume);
+		break;
+	default:
+		break;
 	}
 	row(m, m->dyn, tr(S_MC_START), on_start);
 	if (c->memcal.kept > 0)
 		row(m, m->dyn, tr(S_MC_CLEAR), on_clear);
+}
+
+/* The rows of the state: made again */
+static void build(struct memcal *m, const struct gui_ctx *c)
+{
+	bool rest = c->memcal.state != MEMCAL_RUNNING && c->memcal.state != MEMCAL_DONE;
+
+	lv_group_remove_all_objs(m->group);
+	lv_obj_clean(m->dyn);
+	m->progress = m->bar = m->left = NULL;
+	/* running or done, the screen is about that alone; what it is for only
+	 * while there is nothing else to say (the rows stay on the screen) */
+	lv_obj_set_hidden(m->info, !rest);
+	lv_obj_set_hidden(m->about, c->memcal.state != MEMCAL_IDLE || c->memcal.unfinished_kind != MEMCAL_UNF_NONE);
+	if (c->memcal.state == MEMCAL_RUNNING)
+		build_running(m, c);
+	else if (c->memcal.state == MEMCAL_DONE)
+		build_done(m, c);
+	else
+		build_rest(m, c);
 	footer_set(m->footer, "B", tr(S_BACK), "A", tr(S_OK), NULL);
 	show_focused(m);
 }
@@ -266,16 +345,21 @@ static void *memcal_init(lv_obj_t *parent, lv_obj_t **root)
 	m->group = lv_group_get_default();
 	m->seq_shown = (unsigned)-1;
 	m->state_shown = (enum memcal_state)-1;
-	m->unfinished_shown = -1;
+	m->unfinished_shown = m->kind_shown = -1;
 	m->scr = console_screen(LV_SYMBOL_SETTINGS, tr(S_MEMCAL));
 	m->footer = footer_create(m->scr);
 	m->list = screen_body(m->scr);
 	lv_obj_set_style_pad_row(m->list, 0, 0);
 	lv_obj_set_scroll_dir(m->list, LV_DIR_VER);
 	*root = m->scr;
-	note(m->list, tr(S_MC_ABOUT), UI_COLOR_DIM);
-	m->kept = row(m, m->list, tr(S_MC_CORRECTIONS), NULL);
-	m->not_used = note(m->list, tr(S_MC_NOT_USED), UI_COLOR_WARN);
+	m->info = lv_obj_create(m->list);
+	lv_obj_remove_style_all(m->info);
+	lv_obj_set_size(m->info, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(m->info, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_scrollable(m->info, false);
+	m->about = note(m->info, tr(S_MC_ABOUT), UI_COLOR_DIM);
+	m->kept = row(m, m->info, tr(S_MC_CORRECTIONS), NULL);
+	m->not_used = note(m->info, tr(S_MC_NOT_USED), UI_COLOR_WARN);
 	lv_obj_set_hidden(m->not_used, true);
 	m->dyn = lv_obj_create(m->list);
 	lv_obj_remove_style_all(m->dyn);
@@ -293,20 +377,23 @@ static void memcal_update(void *self, const struct gui_ctx *ctx, uint32_t change
 	char text[64];
 
 	(void)changed;
-	if (ctx->memcal.kept < 0)
+	if (ctx->memcal.kept < 0) {
 		ui_set_text(m->kept, "...");
-	else if (!ctx->memcal.kept)
+	} else if (!ctx->memcal.kept) {
 		ui_set_text(m->kept, tr(S_MC_NONE));
-	else {
-		snprintf(text, sizeof(text), tr(S_MC_LANES_FMT), ctx->memcal.kept);
+	} else {
+		lines_text(text, sizeof(text), ctx->memcal.kept);
 		ui_set_text(m->kept, text);
 	}
-	lv_obj_set_hidden(m->not_used, ctx->memcal.kept < 0 || ctx->memcal.kept_used);
+	/* SAVED says the same itself */
+	lv_obj_set_hidden(m->not_used, ctx->memcal.kept < 0 || ctx->memcal.kept_used || ctx->memcal.state == MEMCAL_SAVED);
 	if (ctx->memcal.seq != m->seq_shown || ctx->memcal.state != m->state_shown ||
-	    ctx->memcal.unfinished != m->unfinished_shown) {
+	    ctx->memcal.unfinished != m->unfinished_shown || (int)ctx->memcal.unfinished_kind != m->kind_shown) {
 		m->seq_shown = ctx->memcal.seq;
 		m->state_shown = ctx->memcal.state;
 		m->unfinished_shown = ctx->memcal.unfinished;
+		m->kind_shown = (int)ctx->memcal.unfinished_kind;
+		LOGD("memcal", "built: state %d, seq %u", ctx->memcal.state, ctx->memcal.seq);
 		build(m, ctx);
 	} else if (ctx->memcal.state == MEMCAL_RUNNING) {
 		show_progress(m, ctx);

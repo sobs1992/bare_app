@@ -7,16 +7,23 @@
  * ACT_MEMCAL_STATUS (the screen opened): the corrections kept ("ddr-tune":
  * "kept: LINE|none", "applied by U-Boot at this start: CSR:was>now ...")
  * and whether this start uses them, an interrupted run ("ddr-calibrate
- * -s": "unfinished N"). ACT_MEMCAL_START runs "ddr-calibrate -p [-r]" in
- * the background, its lines read in the control loop into the context:
- * "progress P", "lane CSR BIT STEPS" (the result's lanes), "result LINE",
- * "fail WHY". ACT_MEMCAL_SAVE keeps the result ("ddr-tune set LINE"), then
+ * -s": "unfinished N this|before|running"). ACT_MEMCAL_START runs
+ * "ddr-calibrate -p [-r]" in the background, its lines read in the control
+ * loop into the context: "progress P", "lane CSR BIT STEPS" (the result's
+ * lanes), "result LINE", "fail WHY". ACT_MEMCAL_SAVE keeps the result
+ * ("ddr-tune set LINE", or "ddr-tune clear" when nothing needs one), then
  * restarts if asked; ACT_MEMCAL_CLEAR "ddr-tune clear"; ACT_MEMCAL_STOP
- * ends the run (SIGTERM: it puts the memory's registers back).
+ * ends the run (SIGTERM: it puts the memory's registers back). After every
+ * end of a run, "ddr-calibrate -R": a run that was killed (SIGKILL, out of
+ * memory) left its registers moved and /data frozen; it puts them back.
+ * Each event is one update of the context: the screen is built once.
  *
  * While it runs /data is frozen (ddr-calibrate: a word read wrong must not
- * reach the disk): memcal_running() tells the battery's history, written
- * there from this loop, to wait.
+ * reach the disk): nothing of this loop may write there meanwhile, or it
+ * waits with the loop (Stop with it) until the next part of the run thaws
+ * it. memcal_running() tells the battery's history to wait, config_hold()
+ * the settings; the view keeps the device awake and starts no game
+ * (memcal.state, MEMCAL_RUNNING).
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -32,8 +39,10 @@
 #include "control.h"
 #include "core/log.h"
 #include "core/mainloop.h"
+#include "core/util.h"
 #include "gui/ctx.h"
 #include "hal/platform.h"
+#include "services/config.h"
 
 #define TAG "memcal"
 
@@ -45,6 +54,7 @@ static struct {
 	char line[512];
 	size_t len;
 	bool stopped;		/* ACT_MEMCAL_STOP: its end is no failure of its own */
+	bool percent_seen;	/* its first "progress P" taken (memcal.percent_start) */
 	char why[16];		/* its "fail WHY" */
 	char result[256];	/* its "result LINE" */
 	int n_lanes;
@@ -144,56 +154,95 @@ static int kept_lanes(const char *kept, const char *applied, bool *used)
 	return n;
 }
 
-static void status(void)
+/* What is kept and an interrupted run, read outside the context's lock */
+struct status {
+	int kept;
+	bool used;
+	int unfinished;
+	enum memcal_unfinished kind;
+};
+
+static void read_status(struct status *st)
 {
-	char out[1024], kept[256], applied[512], unf[16];
+	char out[1024], kept[256], applied[512], unf[32];
 	const char *tune[] = { mc.tune, NULL };
 	const char *cal[] = { mc.calibrate, "-s", NULL };
-	int n = -1, unfinished = 0;
-	bool used = false;
-	struct gui_ctx *c;
 
+	*st = (struct status){ .kept = -1 };
 	if (run(tune, out, sizeof(out)) == 0) {
 		after(out, "kept: ", kept, sizeof(kept));
 		after(out, "applied by U-Boot at this start: ", applied, sizeof(applied));
 		if (!strcmp(kept, "none")) {
-			n = 0;
-			used = !strcmp(applied, "nothing");
+			st->kept = 0;
+			st->used = !strcmp(applied, "nothing");
 		} else {
-			n = kept_lanes(kept, applied, &used);
+			st->kept = kept_lanes(kept, applied, &st->used);
 		}
 	}
 	if (!mc.pid && run(cal, out, sizeof(out)) == 0) {
 		after(out, "unfinished ", unf, sizeof(unf));
-		unfinished = atoi(unf);
+		st->unfinished = atoi(unf);
+		st->kind = strstr(unf, " running") ? MEMCAL_UNF_RUNNING :
+			   strstr(unf, " this") ? MEMCAL_UNF_THIS : MEMCAL_UNF_BEFORE;
+		if (st->unfinished <= 0 && st->kind != MEMCAL_UNF_RUNNING)
+			st->kind = MEMCAL_UNF_NONE;
 	}
+	LOGI(TAG, "kept: %d lane(s)%s, interrupted run: %d part(s) (%d)", st->kept,
+	     st->used ? "" : " (not used yet)", st->unfinished, st->kind);
+}
+
+/*
+ * One update of the context: the state (-1: as it is) with what goes with
+ * it, and if with_status what is kept and an interrupted run, read anew
+ */
+static void publish(int state, int percent, bool with_status)
+{
+	struct status st;
+	struct gui_ctx *c;
+
+	if (with_status)
+		read_status(&st);
 	c = ctx_lock();
-	c->memcal.kept = n;
-	c->memcal.kept_used = used;
-	if (!mc.pid)
-		c->memcal.unfinished = unfinished;
-	c->memcal.seq++;
+	if (state >= 0) {
+		c->memcal.state = (enum memcal_state)state;
+		c->memcal.percent = percent;
+		if (state == MEMCAL_RUNNING) {
+			c->memcal.started_ms = now_ms();
+			c->memcal.percent_start = -1;
+		}
+		if (state == MEMCAL_DONE) {
+			c->memcal.n_lanes = mc.n_lanes;
+			memcpy(c->memcal.lanes, mc.lanes, sizeof(mc.lanes));
+			snprintf(c->memcal.line, sizeof(c->memcal.line), "%s", mc.result);
+		}
+		if (state == MEMCAL_FAILED)
+			snprintf(c->memcal.why, sizeof(c->memcal.why), "%s", mc.why);
+	}
+	if (with_status) {
+		c->memcal.kept = st.kept;
+		c->memcal.kept_used = st.used;
+		if (!mc.pid) {
+			c->memcal.unfinished = st.unfinished;
+			c->memcal.unfinished_kind = st.kind;
+		}
+		c->memcal.seq++;
+	}
 	ctx_unlock(CTX_MEMCAL);
-	LOGI(TAG, "kept: %d lane(s)%s, interrupted run: %d part(s)", n, used ? "" : " (not used yet)", unfinished);
+}
+
+/* "ddr-calibrate -R": a killed run's registers back, /data thawed */
+static void restore(void)
+{
+	char out[256];
+	const char *argv[] = { mc.calibrate, "-R", NULL };
+	int rc = run(argv, out, sizeof(out));
+
+	out[strcspn(out, "\n")] = '\0';
+	if (rc != 0 || strncmp(out, "nothing", 7))
+		LOGW(TAG, "%s -R: %s (exit %d)", mc.calibrate, out, rc);
 }
 
 /* ---- the run --------------------------------------------------------------- */
-
-static void set_state(enum memcal_state state, int percent)
-{
-	struct gui_ctx *c = ctx_lock();
-
-	c->memcal.state = state;
-	c->memcal.percent = percent;
-	if (state == MEMCAL_DONE) {
-		c->memcal.n_lanes = mc.n_lanes;
-		memcpy(c->memcal.lanes, mc.lanes, sizeof(mc.lanes));
-		snprintf(c->memcal.line, sizeof(c->memcal.line), "%s", mc.result);
-	}
-	if (state == MEMCAL_FAILED)
-		snprintf(c->memcal.why, sizeof(c->memcal.why), "%s", mc.why);
-	ctx_unlock(CTX_MEMCAL);
-}
 
 /* One line of ddr-calibrate -p */
 static void line(const char *l)
@@ -203,9 +252,12 @@ static void line(const char *l)
 
 	if (sscanf(l, "progress %d", &p) == 1) {
 		struct gui_ctx *c = ctx_lock();
-		bool changed = c->memcal.percent != p;
+		bool changed = c->memcal.percent != p || !mc.percent_seen;
 
 		c->memcal.percent = p;
+		if (!mc.percent_seen)
+			c->memcal.percent_start = p;	/* a run gone on with starts past 0 */
+		mc.percent_seen = true;
 		ctx_unlock(changed ? CTX_MEMCAL : 0);
 	} else if (sscanf(l, "lane %x %d %d", &csr, &bit, &steps) == 3) {
 		if (mc.n_lanes < MEMCAL_LANES_MAX)
@@ -249,16 +301,19 @@ static void on_output(int fd, short revents, void *unused)
 	while (waitpid(mc.pid, &st, 0) < 0 && errno == EINTR)
 		;
 	mc.pid = 0;
-	if (WIFEXITED(st) && WEXITSTATUS(st) == 0 && !mc.stopped) {
+	restore();		/* killed: its registers were left moved */
+	config_hold(false);	/* /data thawed: the settings that waited */
+	if (WIFEXITED(st) && WEXITSTATUS(st) == 0 && !mc.stopped && !mc.why[0]) {
 		LOGI(TAG, "done: %d lane(s) to correct", mc.n_lanes);
-		set_state(MEMCAL_DONE, 100);
+		publish(MEMCAL_DONE, 100, true);
 	} else {
 		if (mc.stopped)
 			snprintf(mc.why, sizeof(mc.why), "stopped");
+		else if (!mc.why[0] && WIFSIGNALED(st))
+			snprintf(mc.why, sizeof(mc.why), "killed");
 		LOGW(TAG, "%s ended (status %#x): %s", mc.calibrate, st, mc.why[0] ? mc.why : "?");
-		set_state(MEMCAL_FAILED, -1);
+		publish(MEMCAL_FAILED, -1, true);	/* with an interrupted run left, or not */
 	}
-	status();	/* an interrupted run left, or not */
 }
 
 static void start(bool resume)
@@ -294,11 +349,13 @@ static void start(bool resume)
 	mc.out = fds[0];
 	mc.len = 0;
 	mc.stopped = false;
+	mc.percent_seen = false;
 	mc.why[0] = '\0';
 	mc.result[0] = '\0';
 	mc.n_lanes = 0;
+	config_hold(true);	/* it freezes /data */
 	LOGI(TAG, "%s -p%s", mc.calibrate, resume ? " -r" : "");
-	set_state(MEMCAL_RUNNING, 0);
+	publish(MEMCAL_RUNNING, 0, false);
 	mainloop_add_fd(mc.ml, mc.out, POLLIN, on_output, NULL);
 }
 
@@ -317,13 +374,12 @@ static void save(bool restart)
 		if (run(keep[0] ? set : none, out, sizeof(out)) != 0) {
 			LOGW(TAG, "ddr-tune %s failed", keep[0] ? "set" : "clear");
 			snprintf(mc.why, sizeof(mc.why), "save");
-			set_state(MEMCAL_FAILED, -1);
+			publish(MEMCAL_FAILED, -1, true);
 			return;
 		}
 	}
 	LOGI(TAG, "kept: %s", keep[0] ? keep : "none");
-	set_state(MEMCAL_SAVED, -1);
-	status();
+	publish(MEMCAL_SAVED, -1, true);
 	if (restart)
 		gui_action_post(ACT_REBOOT, 0);
 }
@@ -335,7 +391,7 @@ static void clear(void)
 
 	if (run(argv, out, sizeof(out)) != 0)
 		LOGW(TAG, "ddr-tune clear failed");
-	status();
+	publish(-1, 0, true);
 }
 
 static int memcal_init(const struct control_env *env)
@@ -367,7 +423,7 @@ static void memcal_action(const struct gui_action *a)
 		return;
 	switch (a->type) {
 	case ACT_MEMCAL_STATUS:
-		status();
+		publish(-1, 0, true);
 		break;
 	case ACT_MEMCAL_START:
 		start(a->arg != 0);
@@ -383,10 +439,8 @@ static void memcal_action(const struct gui_action *a)
 			save(a->arg != 0);
 		break;
 	case ACT_MEMCAL_DISCARD:
-		if (!mc.pid) {
-			set_state(MEMCAL_IDLE, -1);
-			status();
-		}
+		if (!mc.pid)
+			publish(MEMCAL_IDLE, -1, true);
 		break;
 	case ACT_MEMCAL_CLEAR:
 		if (!mc.pid)
@@ -400,10 +454,13 @@ static void memcal_action(const struct gui_action *a)
 static void memcal_deinit(void)
 {
 	if (mc.pid) {
+		/* it puts the registers back and thaws /data before the power goes */
 		kill(mc.pid, SIGTERM);
 		while (waitpid(mc.pid, NULL, 0) < 0 && errno == EINTR)
 			;
 		mc.pid = 0;
+		restore();
+		config_hold(false);
 	}
 	if (mc.out >= 0) {
 		mainloop_remove_fd(mc.ml, mc.out);

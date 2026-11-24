@@ -6,10 +6,17 @@
  */
 #pragma once
 
+#include <stdbool.h>
+
 struct mainloop;
 
 int config_open(struct mainloop *ml, const char *path);	/* "~/" means $HOME */
 void config_close(void);	/* writes pending changes */
+/*
+ * true: the file is not written (its disk is frozen: the memory calibration,
+ * ctl_memcal); changes wait in memory. false: what waited is written now.
+ */
+void config_hold(bool hold);
 
 const char *config_get(const char *key);		/* NULL if unset */
 int config_get_int(const char *key, int def);

@@ -114,6 +114,13 @@ struct memcal_lane {
 	int steps;		/* the correction, delay steps from what the start trained */
 };
 enum memcal_state { MEMCAL_IDLE, MEMCAL_RUNNING, MEMCAL_DONE, MEMCAL_SAVED, MEMCAL_FAILED };
+/* The last run that did not end (ddr-calibrate -s) */
+enum memcal_unfinished {
+	MEMCAL_UNF_NONE,
+	MEMCAL_UNF_THIS,	/* it was killed at this start */
+	MEMCAL_UNF_BEFORE,	/* the device went down in it */
+	MEMCAL_UNF_RUNNING,	/* one goes on that this application did not start */
+};
 #define WIFI_SSID_MAX 32
 #define WIFI_MAX_NETS 16
 #define RECENT_MAX 16		/* games the home screen remembers the order of */
@@ -300,13 +307,16 @@ struct gui_ctx {
 		unsigned seq;		/* status reads (ACT_MEMCAL_STATUS) */
 		int kept;		/* lanes with a kept correction, -1 not known */
 		bool kept_used;		/* ...and this start uses them (U-Boot applied them) */
-		int unfinished;		/* parts an interrupted run did (the device went down), 0 none */
+		int unfinished;		/* parts an interrupted run did, 0 none */
+		enum memcal_unfinished unfinished_kind;
 		enum memcal_state state;
 		int percent;		/* RUNNING: of the whole run */
+		int percent_start;	/* RUNNING: its first percent (a run gone on with: past 0), -1 none yet */
+		uint64_t started_ms;	/* RUNNING: now_ms() at its start */
 		int n_lanes;		/* DONE: the lanes to correct */
 		struct memcal_lane lanes[MEMCAL_LANES_MAX];
 		char line[256];		/* DONE: ddr-tune's line, "" nothing to correct */
-		char why[16];		/* FAILED: "trained", "lowering", "stopped", "" other */
+		char why[16];		/* FAILED: "trained", "lowering", "stopped", "killed", "busy", "save", "" other */
 	} memcal;
 	struct {
 		bool available;		/* the platform installs games (game_install) */

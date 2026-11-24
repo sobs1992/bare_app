@@ -45,6 +45,7 @@
  */
 #include <limits.h>
 #include <math.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -608,6 +609,8 @@ static void launch(struct game_screen *g)
 		lv_label_set_text(g->loading, tr(S_GAME_LOADING));
 		lv_obj_center(g->loading);
 		g->wait = lv_timer_create(on_wait, WAIT_MS, g);
+	} else if (errno == EBUSY) {	/* view_video_set()'s: the memory calibration runs */
+		show_message(g, tr(S_MC_GAME_BLOCKED));
 	} else if (!view_video_available()) {
 		show_message(g, tr(S_LAYERS_NO_VIDEO));
 	} else if (game_missing_text(g->game, text, sizeof(text))) {

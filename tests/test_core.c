@@ -2730,6 +2730,11 @@ static void test_uevent(void)
 	CHECK(uevent_parse(buf, sizeof(udev), &ev) < 0);	/* udev monitor format ignored */
 }
 
+static void quit_cb(void *ud)
+{
+	mainloop_quit(ud);
+}
+
 static void test_config(void)
 {
 	const char *path = "test_config.conf";
@@ -2758,6 +2763,45 @@ static void test_config(void)
 	config_set("lang", "en");
 	CHECK(!strcmp(config_get("lang"), "en"));
 	config_close();
+
+	/* held (the memory calibration freezes /data): the delayed save waits,
+	 * the file stays as it was; let go, what waited is written at once */
+	{
+		char line[64] = "";
+		struct stat st0, st1;
+
+		unlink(path);
+		config_open(ml, path);
+		config_set("lang", "ru");
+		config_close();
+		CHECK(stat(path, &st0) == 0);
+		config_open(ml, path);
+		config_hold(true);
+		config_set("lang", "en");
+		mainloop_add_timer(ml, 1300, 0, quit_cb, ml);	/* the 1 s save timer fires, held */
+		mainloop_run(ml);
+		f = fopen(path, "r");
+		while (f && fgets(line, sizeof(line), f) && strncmp(line, "lang=", 5))
+			;
+		if (f)
+			fclose(f);
+		CHECK(!strcmp(line, "lang=ru\n"));	/* not written while held */
+		CHECK(stat(path, &st1) == 0 && st1.st_ino == st0.st_ino);
+		config_hold(false);			/* written now, no timer needed */
+		f = fopen(path, "r");
+		while (f && fgets(line, sizeof(line), f) && strncmp(line, "lang=", 5))
+			;
+		if (f)
+			fclose(f);
+		CHECK(!strcmp(line, "lang=en\n"));
+		CHECK(stat(path, &st1) == 0 && st1.st_ino != st0.st_ino);
+		/* held and let go with nothing changed: no write */
+		config_hold(true);
+		config_hold(false);
+		CHECK(stat(path, &st0) == 0 && st0.st_ino == st1.st_ino);
+		config_close();
+		unlink(path);
+	}
 	mainloop_free(ml);
 }
 

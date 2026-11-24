@@ -233,20 +233,24 @@ enum str_id {
 	S_BT_PAIR_HINT,
 	/* the memory calibration (screens/memcal.c) */
 	S_MEMCAL, S_MC_ABOUT, S_MC_CORRECTIONS, S_MC_NONE,
-	S_MC_LANES_FMT,		/* "%d": lanes */
+	S_MC_LINES_ONE_FMT, S_MC_LINES_FEW_FMT, S_MC_LINES_MANY_FMT,	/* "%d": lines (1, 2-4, 5-) */
 	S_MC_NOT_USED,
-	S_MC_INTERRUPTED_FMT,	/* "%d": parts of 8 done */
+	S_MC_INTERRUPTED_THIS_FMT, S_MC_INTERRUPTED_BEFORE_FMT,	/* "%d": parts of 8 done */
+	S_MC_RUNNING_ELSEWHERE,
 	S_MC_START, S_MC_RESUME, S_MC_START_ASK, S_MC_GAME_FMT,	/* "%s": the game */
+	S_MC_OTHER_MINIMISED,
 	S_MC_CLEAR, S_MC_CLEAR_ASK, S_MC_CLEARED,
 	S_MC_RUNNING_FMT,	/* "%d": percent */
+	S_MC_LEFT_FMT,		/* "%d": minutes */
 	S_MC_RUNNING_NOTE, S_MC_STOP,
 	S_MC_DONE_NONE,
-	S_MC_DONE_FMT,		/* "%d": lanes */
-	S_MC_LANE_FMT,		/* "%d": the bit */
+	S_MC_DONE_CLEARS_FMT,	/* "%s": "N lines" kept now */
+	S_MC_DONE_FMT,		/* "%s": "N lines", "%s": their bits */
 	S_MC_SAVE_RESTART, S_MC_SAVE, S_MC_DISCARD,
-	S_MC_SAVED, S_MC_SAVED_NONE,
+	S_MC_SAVED, S_MC_SAVED_NONE, S_MC_STOPPED,
 	S_MC_FAILED_FMT,	/* "%s": why */
-	S_MC_WHY_TRAINED, S_MC_WHY_LOWERING, S_MC_WHY_STOPPED, S_MC_WHY_SAVE, S_MC_WHY_OTHER,
+	S_MC_WHY_TRAINED, S_MC_WHY_LOWERING, S_MC_WHY_KILLED, S_MC_WHY_BUSY, S_MC_WHY_SAVE, S_MC_WHY_OTHER,
+	S_MC_GAME_BLOCKED,
 	S_COUNT
 };
 

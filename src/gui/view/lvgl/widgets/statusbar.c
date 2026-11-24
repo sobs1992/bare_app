@@ -20,6 +20,8 @@
 
 struct statusbar {
 	lv_obj_t *title_icon, *title, *devices, *volume, *wifi, *bt, *clock;
+	lv_obj_t *memcal;	/* the memory calibration runs: its percent */
+	int shown_memcal;	/* percent shown, -1 hidden */
 	lv_obj_t *battery, *bat_bolt, *bat_icon;
 	lv_timer_t *tick;
 	int shown_minute;	/* minutes since the epoch, -1 none */
@@ -167,6 +169,13 @@ static void *statusbar_init(lv_obj_t *parent, lv_obj_t **root)
 	lv_obj_set_flex_align(right, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	s->right = right;
 	lv_obj_set_style_pad_column(right, ui_px(GAP_PX), 0);
+	/* first: it says what the device does now, the others what it has */
+	s->memcal = lv_label_create(right);
+	lv_obj_set_style_text_font(s->memcal, UI_FONT_MID, 0);
+	lv_obj_set_style_text_color(s->memcal, UI_COLOR_ACCENT, 0);
+	lv_label_set_text(s->memcal, "");
+	lv_obj_set_hidden(s->memcal, true);
+	s->shown_memcal = -1;
 	s->devices = icon_new(right, LV_SYMBOL_USB);
 	/* as wide at every level: the gaps stay even */
 	s->volume = ui_volume_icon_create(right, UI_FONT_MID);
@@ -231,11 +240,26 @@ static void update_devices(struct statusbar *s, const struct gui_ctx *c)
 	lv_obj_set_hidden(s->devices, !d);
 }
 
+/* While the memory calibration runs, on every screen: how far it is */
+static void update_memcal(struct statusbar *s, const struct gui_ctx *c)
+{
+	int p = c->memcal.state == MEMCAL_RUNNING ? (c->memcal.percent > 0 ? c->memcal.percent : 0) : -1;
+
+	if (p == s->shown_memcal)
+		return;
+	s->shown_memcal = p;
+	lv_obj_set_hidden(s->memcal, p < 0);
+	if (p >= 0)
+		lv_label_set_text_fmt(s->memcal, LV_SYMBOL_REFRESH " %d%%", p);
+}
+
 static void statusbar_update(void *self, const struct gui_ctx *c, uint32_t changed)
 {
 	struct statusbar *s = self;
 	int flags = c->power.charging | c->power.online << 1 | c->power.available << 2;
 
+	if (changed & CTX_MEMCAL)
+		update_memcal(s, c);
 	if (changed & CTX_INPUT)
 		update_devices(s, c);
 	if (changed & CTX_AUDIO)
@@ -262,7 +286,7 @@ static void statusbar_deinit(void *self)
 
 const struct widget_ops statusbar_widget = {
 	.name = "statusbar",
-	.deps = CTX_POWER | CTX_AUDIO | CTX_WIFI | CTX_INPUT | CTX_BT,
+	.deps = CTX_POWER | CTX_AUDIO | CTX_WIFI | CTX_INPUT | CTX_BT | CTX_MEMCAL,
 	.init = statusbar_init,
 	.update = statusbar_update,
 	.deinit = statusbar_deinit,

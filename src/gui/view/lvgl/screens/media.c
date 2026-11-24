@@ -14,6 +14,7 @@
  * the bars go away after HIDE_MS without a button; any button brings them
  * back.
  */
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -314,7 +315,8 @@ static void *media_init(lv_obj_t *parent, lv_obj_t **root)
 	} else {
 		m->ended = true;
 		snprintf(m->middle_text, sizeof(m->middle_text), LV_SYMBOL_WARNING "  %s",
-			 tr(view_video_available() ? S_MEDIA_NO_PLAYER : S_LAYERS_NO_VIDEO));
+			 tr(errno == EBUSY ? S_MC_GAME_BLOCKED :
+			    view_video_available() ? S_MEDIA_NO_PLAYER : S_LAYERS_NO_VIDEO));
 		lv_label_set_text(m->middle, m->middle_text);
 		lv_obj_set_hidden(m->middle, false);
 	}

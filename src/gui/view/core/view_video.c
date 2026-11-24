@@ -571,6 +571,12 @@ int view_video_set(enum video_source src)
 			errno = EINVAL;
 			return -1;
 		}
+		/* the memory calibration: /data frozen, the memory at its limits */
+		if (vcore.snap.memcal.state == MEMCAL_RUNNING) {
+			LOGW(TAG, "%s not started: the memory calibration runs", vcore.game_sel.def->id);
+			errno = EBUSY;
+			return -1;
+		}
 		log = (struct game_log_req){ .dir = view_game_logs(),
 					     .name = game_log_name(vcore.game_sel, name, sizeof(name)),
 					     .title = game_title(vcore.game_sel),

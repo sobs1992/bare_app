@@ -21,6 +21,7 @@ static struct {
 	struct { char key[32], value[256]; } kv[MAX_KEYS];
 	int n;
 	struct ml_timer *save;
+	bool held, pending;	/* config_hold(): not written; a write waits */
 } cf;
 
 static int find(const char *key)
@@ -79,6 +80,12 @@ static void save(void *ud)
 	cf.save = NULL;
 	if (!*cf.path)
 		return;
+	if (cf.held) {
+		cf.pending = true;
+		LOGI(TAG, "held: %s is written later", cf.path);
+		return;
+	}
+	cf.pending = false;
 	snprintf(dir, sizeof(dir), "%s", cf.path);
 	slash = strrchr(dir, '/');
 	if (slash && slash != dir) {
@@ -130,6 +137,13 @@ void config_close(void)
 		mainloop_timer_cancel(cf.ml, cf.save);
 		save(NULL);
 	}
+}
+
+void config_hold(bool hold)
+{
+	cf.held = hold;
+	if (!hold && cf.pending && !cf.save)
+		save(NULL);
 }
 
 const char *config_get(const char *key)
