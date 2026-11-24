@@ -36,6 +36,9 @@
 
 #include "../widget.h"
 #include "games/game.h"
+/* lv_image_cache_drop(), lv_image_header_cache_drop(): LVGL's private API */
+#include "src/misc/cache/instance/lv_image_cache.h"
+#include "src/misc/cache/instance/lv_image_header_cache.h"
 #include "gui/action.h"
 
 #define MENU_MAX 64
@@ -618,6 +621,18 @@ static void *screen_init(lv_obj_t **root, bool library)
 #ifdef CONFIG_GAMES
 	/* before the scan: a change while it reads shows up at the next look */
 	home->stamp = game_list_stamp();
+	{
+		/* the games' directories changed since the last home (a game
+		 * installed again: a new cover.png under the same name): the
+		 * decoded covers go, else a tile keeps the old picture */
+		static uint32_t covers_stamp;
+
+		if (home->stamp != covers_stamp) {
+			lv_image_cache_drop(NULL);
+			lv_image_header_cache_drop(NULL);
+			covers_stamp = home->stamp;
+		}
+	}
 #endif
 	build_menu();
 	home->group = lv_group_get_default();

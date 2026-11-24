@@ -165,6 +165,9 @@ static void build(struct update *u, const struct gui_ctx *c)
 
 	lv_group_remove_all_objs(u->group);
 	lv_obj_clean(u->dyn);
+	/* from the top: what an install ended with is above the rows, then to
+	 * the focus (show_focused()) only if it is below the screen */
+	lv_obj_scroll_to_y(u->list, 0, LV_ANIM_OFF);
 	u->progress = NULL;
 	u->n_files = c->update.n_files;
 	memcpy(u->files, c->update.files, sizeof(u->files));
