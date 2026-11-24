@@ -771,6 +771,68 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				"Headphones: hold the power button. Then pick it below."
 				RU("Геймпады: держите кнопку сопряжения, пока не замигает огонёк. "
 				   "Наушники: держите кнопку питания. Затем выберите его ниже.") },
+	[S_MEMCAL]          = { "Memory calibration" RU("Калибровка памяти") },
+	[S_MC_ABOUT]        = { "The device sets its memory up at every start. Sometimes a line of it is set right "
+				"at the edge: under a heavy game the memory then now and then reads wrong, and a "
+				"game or the whole device crashes. The calibration checks every line and finds "
+				"such ones; their corrections work from the next start on."
+				RU("Приставка настраивает память при каждом включении. Иногда одна из её линий "
+				   "настраивается на самом краю: тогда под тяжёлой игрой память изредка читается "
+				   "неверно, и падает игра или вся приставка. Калибровка проверяет каждую линию и "
+				   "находит такие; поправки начинают действовать со следующего включения.") },
+	[S_MC_CORRECTIONS]  = { "Corrections" RU("Поправки") },
+	[S_MC_NONE]         = { "none" RU("нет") },
+	[S_MC_LANES_FMT]    = { "%d line(s)" RU("линий: %d") },
+	[S_MC_NOT_USED]     = { "Saved corrections work after the next restart."
+				RU("Сохранённые поправки заработают после перезагрузки.") },
+	[S_MC_INTERRUPTED_FMT] = { "The last calibration was interrupted (the device restarted): %d of 8 "
+				   "parts are done."
+				   RU("Прошлая калибровка прервалась (приставка перезагрузилась): готово %d "
+				      "частей из 8.") },
+	[S_MC_START]        = { "Start the calibration" RU("Начать калибровку") },
+	[S_MC_RESUME]       = { "Continue the calibration" RU("Продолжить калибровку") },
+	[S_MC_START_ASK]    = { "The calibration takes about 8 minutes: leave the device alone meanwhile. It "
+				"checks the memory at its limits, so the device may restart by itself; then "
+				"open this screen again and the calibration goes on. Start?"
+				RU("Калибровка займёт около 8 минут, всё это время не трогайте приставку. Она "
+				   "проверяет память на пределе, поэтому приставка может сама перезагрузиться — "
+				   "тогда откройте этот экран снова, и калибровка продолжится. Начать?") },
+	[S_MC_GAME_FMT]     = { "%s is minimised: the calibration needs the device to itself. Close the game "
+				"and start?"
+				RU("Игра «%s» свёрнута, а калибровке нужна вся приставка. Закрыть игру и "
+				   "начать?") },
+	[S_MC_CLEAR]        = { "Remove the corrections" RU("Убрать поправки") },
+	[S_MC_CLEAR_ASK]    = { "Remove the memory corrections? From the next start the memory works as the "
+				"device sets it up."
+				RU("Убрать поправки памяти? Со следующего включения память будет работать так, "
+				   "как её настраивает приставка.") },
+	[S_MC_CLEARED]      = { "Removed. The memory works without corrections after the next restart."
+				RU("Убраны. Без поправок память заработает после перезагрузки.") },
+	[S_MC_RUNNING_FMT]  = { "Checking the memory: %d%%" RU("Проверка памяти: %d%%") },
+	[S_MC_RUNNING_NOTE] = { "Do not touch the device and do not turn it off. If it restarts by itself, "
+				"open this screen again: the calibration goes on where it stopped."
+				RU("Не трогайте и не выключайте приставку. Если она сама перезагрузится — "
+				   "откройте этот экран снова, калибровка продолжится с того же места.") },
+	[S_MC_STOP]         = { "Stop" RU("Остановить") },
+	[S_MC_DONE_NONE]    = { "Every memory line is in place: no corrections are needed."
+				RU("Все линии памяти в порядке: поправки не нужны.") },
+	[S_MC_DONE_FMT]     = { "Memory lines that need a correction: %d"
+				RU("Линий памяти, которым нужна поправка: %d") },
+	[S_MC_LANE_FMT]     = { "Line of bit %d" RU("Линия бита %d") },
+	[S_MC_SAVE_RESTART] = { "Save and restart" RU("Сохранить и перезагрузить") },
+	[S_MC_SAVE]         = { "Save" RU("Сохранить") },
+	[S_MC_DISCARD]      = { "Do not save" RU("Не сохранять") },
+	[S_MC_SAVED]        = { "Saved. The corrections work after the next restart."
+				RU("Сохранено. Поправки заработают после перезагрузки.") },
+	[S_MC_SAVED_NONE]   = { "Nothing to correct: no corrections are kept."
+				RU("Поправлять нечего, поправки не сохраняются.") },
+	[S_MC_FAILED_FMT]   = { "The calibration stopped: %s" RU("Калибровка остановилась: %s") },
+	[S_MC_WHY_TRAINED]  = { "the memory reads wrong even as the device set it up"
+				RU("память ошибается даже без поправок") },
+	[S_MC_WHY_LOWERING] = { "a check went wrong" RU("сбой во время проверки") },
+	[S_MC_WHY_STOPPED]  = { "stopped" RU("остановлена") },
+	[S_MC_WHY_SAVE]     = { "the corrections could not be saved" RU("не удалось сохранить поправки") },
+	[S_MC_WHY_OTHER]    = { "an error" RU("ошибка") },
 };
 
 static int lang = LANG_EN;

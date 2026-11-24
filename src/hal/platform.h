@@ -78,6 +78,13 @@ struct platform {
 	 * NULL: no updates. */
 	const char *ab_state;
 	const char *system_update;
+	/* The memory's read delays measured and corrected: "<ddr_calibrate>
+	 * -p [-r]" measures (progress lines; -r goes on with an interrupted
+	 * run), "-s" says if one was; "<ddr_tune> [set LINE|clear]" keeps the
+	 * result for the boot loader (the SDK's /usr/sbin/ddr-calibrate,
+	 * /usr/sbin/ddr-tune). NULL: none. */
+	const char *ddr_calibrate;
+	const char *ddr_tune;
 	/* Installs the games copied onto the card: "<cmd> scan", "<cmd>
 	 * install PATH ..." (the SDK's /usr/bin/game-install). NULL: none. */
 	const char *game_install;

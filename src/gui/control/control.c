@@ -38,6 +38,7 @@ static const struct control_ops *const modules[] = {
 #endif
 	&ctl_update,
 	&ctl_install,
+	&ctl_memcal,
 };
 
 static struct mainloop *loop;

@@ -153,7 +153,10 @@ static void tick(void *unused)
 	(void)unused;
 	if (!now_of(&n))
 		return;
-	battlog_tick(bt.log, &n);
+	/* the memory calibration holds /data frozen: a write there would wait
+	 * for it here, this whole loop with it (a gap in the history instead) */
+	if (!memcal_running())
+		battlog_tick(bt.log, &n);
 	check_cutoff(&n);
 	if (bt.shown)
 		publish();

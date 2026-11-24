@@ -94,6 +94,7 @@ static int screen_by_name(const char *name)
 		{ "settings", SCREEN_SETTINGS }, { "wifi", SCREEN_WIFI }, { "bluetooth", SCREEN_BLUETOOTH },
 		{ "battery", SCREEN_BATTERY }, { "files", SCREEN_FILES }, { "tasks", SCREEN_TASKS },
 		{ "input", SCREEN_INPUT_TEST }, { "update", SCREEN_UPDATE }, { "install", SCREEN_INSTALL },
+		{ "memcal", SCREEN_MEMCAL },
 	};
 	size_t i;
 

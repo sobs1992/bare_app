@@ -116,6 +116,12 @@ const char *action_name(enum gui_action_type type)
 	case ACT_INSTALL_SCAN:   return "install-scan";
 	case ACT_INSTALL_GAME:   return "install-game";
 	case ACT_INSTALL_REMOVE: return "install-remove";
+	case ACT_MEMCAL_STATUS:  return "memcal-status";
+	case ACT_MEMCAL_START:   return "memcal-start";
+	case ACT_MEMCAL_STOP:    return "memcal-stop";
+	case ACT_MEMCAL_SAVE:    return "memcal-save";
+	case ACT_MEMCAL_DISCARD: return "memcal-discard";
+	case ACT_MEMCAL_CLEAR:   return "memcal-clear";
 	case ACT_OPEN_SCREEN:    return "open-screen";
 	case ACT_SET_BRIGHTNESS: return "set-brightness";
 	case ACT_SET_LANG:       return "set-lang";

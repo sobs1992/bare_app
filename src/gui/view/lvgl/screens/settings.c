@@ -25,6 +25,8 @@
  *             has it), the GPU's top clock (CTX_SYSTEM, if there is a
  *             choice), device, platform (CTX_SYSTEM); "System update" if
  *             the platform has A/B slots (CTX_UPDATE: opens its screen);
+ *             "Memory calibration" if it can calibrate its memory
+ *             (CTX_MEMCAL: opens its screen);
  *             "Save a report" if the platform writes them (ACT_REPORT
  *             without a game)
  *   Tests     the input test (opens its screen), the stress test (a game:
@@ -52,7 +54,7 @@
 enum row_id {
 	R_BRIGHTNESS, R_AUTO_SLEEP, R_VOLUME, R_OUTPUT, R_WIFI, R_IP, R_STREAM, R_BT, R_BT_ADAPTER,
 	R_GAME_HINT, R_MOTION, R_LANG, R_CLOCK,
-	R_HIBERNATE, R_LOCK, R_GPU, R_DEVICE, R_PLATFORM, R_UPDATE, R_REPORT, R_BATTERY, R_CHARGE, R_INPUT_TEST, R_BENCH,
+	R_HIBERNATE, R_LOCK, R_GPU, R_DEVICE, R_PLATFORM, R_UPDATE, R_MEMCAL, R_REPORT, R_BATTERY, R_CHARGE, R_INPUT_TEST, R_BENCH,
 	R_COUNT
 };
 
@@ -380,6 +382,10 @@ static void row_change(struct row *r, int dir)
 		kept_row = R_UPDATE;
 		gui_action_post(ACT_OPEN_SCREEN, SCREEN_UPDATE);
 		break;
+	case R_MEMCAL:
+		kept_row = R_MEMCAL;
+		gui_action_post(ACT_OPEN_SCREEN, SCREEN_MEMCAL);
+		break;
 	case R_REPORT:
 		gui_action_post_str(ACT_REPORT, "");
 		ui_toast(tr(S_REPORT_SAVING));
@@ -656,6 +662,10 @@ static void build_system(struct settings *s)
 	if (c && c->update.available) {
 		row_new(s, R_UPDATE, ROW_LINK, S_UPDATE);
 		ui_set_text(s->rows[R_UPDATE].value, LV_SYMBOL_RIGHT);
+	}
+	if (c && c->memcal.available) {
+		row_new(s, R_MEMCAL, ROW_LINK, S_MEMCAL);
+		ui_set_text(s->rows[R_MEMCAL].value, LV_SYMBOL_RIGHT);
 	}
 #ifdef CONFIG_GAMES
 	if (view_platform() && game_setting("BARE_APP_REPORT", view_platform()->report))

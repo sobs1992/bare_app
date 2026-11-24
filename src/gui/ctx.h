@@ -40,6 +40,7 @@ enum screen_id {
 	SCREEN_BLUETOOTH,	/* Bluetooth: devices paired and nearby, pairing */
 	SCREEN_UPDATE,		/* the system's version, updates into the other A/B slot */
 	SCREEN_INSTALL,		/* games copied onto the card installed (game-install) */
+	SCREEN_MEMCAL,		/* the memory calibration (ddr-calibrate, ddr-tune) */
 	SCREEN_COUNT
 };
 
@@ -60,6 +61,7 @@ enum ctx_section {
 	CTX_BT		= 1u << 13,
 	CTX_UPDATE	= 1u << 14,
 	CTX_INSTALL	= 1u << 15,
+	CTX_MEMCAL	= 1u << 16,
 	CTX_ALL		= 0xffffffffu,
 };
 
@@ -105,6 +107,13 @@ enum install_fail {
 	INSTALL_FAIL_CARD,	/* the card cannot be written */
 	INSTALL_FAIL_SETUP,	/* the installer could not be unpacked */
 };
+/* The memory calibration (ctl_memcal): the lanes its result moves */
+#define MEMCAL_LANES_MAX 16
+struct memcal_lane {
+	int bit;		/* the bit of the 64-bit word the lane carries (odd beat) */
+	int steps;		/* the correction, delay steps from what the start trained */
+};
+enum memcal_state { MEMCAL_IDLE, MEMCAL_RUNNING, MEMCAL_DONE, MEMCAL_SAVED, MEMCAL_FAILED };
 #define WIFI_SSID_MAX 32
 #define WIFI_MAX_NETS 16
 #define RECENT_MAX 16		/* games the home screen remembers the order of */
@@ -286,6 +295,19 @@ struct gui_ctx {
 		int percent;		/* of the unpacking, -1 none */
 		char result[160];	/* the version installed, or what went wrong */
 	} update;
+	struct {
+		bool available;		/* the platform calibrates its memory (ddr_calibrate, ddr_tune) */
+		unsigned seq;		/* status reads (ACT_MEMCAL_STATUS) */
+		int kept;		/* lanes with a kept correction, -1 not known */
+		bool kept_used;		/* ...and this start uses them (U-Boot applied them) */
+		int unfinished;		/* parts an interrupted run did (the device went down), 0 none */
+		enum memcal_state state;
+		int percent;		/* RUNNING: of the whole run */
+		int n_lanes;		/* DONE: the lanes to correct */
+		struct memcal_lane lanes[MEMCAL_LANES_MAX];
+		char line[256];		/* DONE: ddr-tune's line, "" nothing to correct */
+		char why[16];		/* FAILED: "trained", "lowering", "stopped", "" other */
+	} memcal;
 	struct {
 		bool available;		/* the platform installs games (game_install) */
 		int n;			/* entries of the install folder */

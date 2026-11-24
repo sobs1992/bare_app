@@ -65,6 +65,12 @@ enum gui_action_type {
 	ACT_INSTALL_SCAN,	/* what the card's install folder holds again (ctl_install) */
 	ACT_INSTALL_GAME,	/* arg = INSTALL_ARG(entry, program or -1, replace) */
 	ACT_INSTALL_REMOVE,	/* arg = install.entries[] index: deleted from the install folder */
+	ACT_MEMCAL_STATUS,	/* what is kept, an interrupted run (ctl_memcal) */
+	ACT_MEMCAL_START,	/* arg = 1: go on with the interrupted run, 0: a new one */
+	ACT_MEMCAL_STOP,	/* the run that goes on stopped (the memory as it was) */
+	ACT_MEMCAL_SAVE,	/* the result kept (ddr-tune set); arg = 1: then restart */
+	ACT_MEMCAL_DISCARD,	/* the result not kept: back to the start of the screen */
+	ACT_MEMCAL_CLEAR,	/* no corrections from the next start on (ddr-tune clear) */
 };
 
 /* ACT_SET_CONTROL: button of the device, enum gp_button it is for the game (GP_NONE: none) */
