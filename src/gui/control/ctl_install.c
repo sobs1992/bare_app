@@ -312,7 +312,11 @@ static void on_output(int fd, short revents, void *unused)
 		;
 	in.pid = 0;
 	if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
-		LOGI(TAG, "installed");
+		struct gui_ctx *c = ctx_lock();
+		bool removing = c->install.removing;
+
+		ctx_unlock(0);
+		LOGI(TAG, "%s", removing ? "removed" : "installed");
 		set_state(INSTALL_DONE, INSTALL_FAIL_OTHER, NULL);
 	} else {
 		LOGW(TAG, "%s failed (status %#x): %s", in.cmd, status, in.error);

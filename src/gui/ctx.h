@@ -85,7 +85,7 @@ enum install_entry_state {
 struct install_entry {
 	char path[256];			/* the folder (or file) in the install folder */
 	char recipe[32];		/* its games.manifest section, "" none */
-	char title[64];			/* the game's name, or the folder's */
+	char title[96];			/* the game's name, or the folder's (Russian: 2 bytes a letter) */
 	enum install_entry_state state;
 	int n_exes;			/* UNKNOWN: its programs, the likeliest first */
 	char exes[INSTALL_EXES_MAX][96];

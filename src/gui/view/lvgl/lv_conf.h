@@ -957,7 +957,9 @@
 #define LV_TXT_ENC LV_TXT_ENC_UTF8
 
 /** Characters to break (wrap) text on */
-#define LV_TXT_BREAK_CHARS " ,.;:-_)]}"
+/* No break after a comma or a full stop: a number of the Russian UI
+ * ("3,0 МБ") stays whole; text breaks at its spaces anyway */
+#define LV_TXT_BREAK_CHARS " ;:-_)]}"
 
 /** If a word is at least this long, will break wherever 'prettiest'.
  *  To disable, set to a value <= 0.

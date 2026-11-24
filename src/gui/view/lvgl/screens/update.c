@@ -46,7 +46,8 @@ static lv_obj_t *note(lv_obj_t *parent, const char *text, lv_color_t color)
 
 static void on_focused(lv_event_t *e)
 {
-	lv_obj_scroll_to_view(lv_event_get_target_obj(e), LV_ANIM_ON);
+	/* the rows' parent does not scroll, the screen's body does: up the tree */
+	lv_obj_scroll_to_view_recursive(lv_event_get_target_obj(e), LV_ANIM_ON);
 }
 
 /* A row: its name and its value at the right (returned); in the group if

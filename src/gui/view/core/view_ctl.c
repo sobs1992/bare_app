@@ -10,8 +10,9 @@
  *                   tile)
  *   back            what B does on a screen: back one screen
  *   open SCREEN     open settings, wifi, bluetooth, battery, files, tasks,
- *                   update (system updates) or input (the input test) over
- *                   the one shown
+ *                   update (system updates), install (games of the card's
+ *                   install folder) or input (the input test) over the one
+ *                   shown
  *   press NAME      a button of the device held down, as its driver
  *   release NAME    reports it (gp_button_name(): a, l2, f1, up...): a
  *                   test's press for exactly as long as it wants (writing
