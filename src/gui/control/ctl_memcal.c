@@ -129,9 +129,10 @@ static void after(const char *text, const char *prefix, char *buf, size_t size)
 }
 
 /*
- * The kept line's lanes, and whether this start applied them all: each
- * "CSR+N" of the line is "CSR:was>now" in what U-Boot did, now = was + N
- * (a lane at the end of its range counts as applied too: U-Boot stops there)
+ * The kept line's lanes, and whether this start applied them all (an
+ * older U-Boot, which does not say the line it read): each "CSR+N" of the
+ * line is "CSR:was>now" in what U-Boot did, now = was + N (a lane at the
+ * end of its range counts as applied too: U-Boot stops there)
  */
 static int kept_lanes(const char *kept, const char *applied, bool *used)
 {
@@ -169,7 +170,7 @@ struct status {
 
 static void read_status(struct status *st)
 {
-	char out[1024], kept[256], applied[512], unf[32];
+	char out[1024], kept[256], applied[512], read_line[256], unf[32];
 	const char *tune[] = { mc.tune, NULL };
 	const char *cal[] = { mc.calibrate, "-s", NULL };
 
@@ -177,12 +178,17 @@ static void read_status(struct status *st)
 	if (run(tune, out, sizeof(out)) == 0) {
 		after(out, "kept: ", kept, sizeof(kept));
 		after(out, "applied by U-Boot at this start: ", applied, sizeof(applied));
+		after(out, "line U-Boot read at this start: ", read_line, sizeof(read_line));
 		if (!strcmp(kept, "none")) {
 			st->kept = 0;
 			st->used = !strcmp(applied, "nothing");
 		} else {
 			st->kept = kept_lanes(kept, applied, &st->used);
 		}
+		/* U-Boot says the line it read (patch 0020 of 2026-11-25): in use = the line kept;
+		 * a "CSR@+N" lane BL2 trained where it belongs is not moved, so not in "applied" */
+		if (read_line[0])
+			st->used = !strcmp(read_line, kept);
 	}
 	if (!mc.pid && run(cal, out, sizeof(out)) == 0) {
 		after(out, "unfinished ", unf, sizeof(unf));
