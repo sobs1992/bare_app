@@ -287,6 +287,11 @@ const struct hal_fb *game_proc_full(struct game_proc *g)
 	return g->full_fb.width && g->full_fb.height ? &g->full_fb : NULL;
 }
 
+int game_proc_pid(const struct game_proc *g)
+{
+	return (int)g->pid;
+}
+
 int game_proc_fd(struct game_proc *g)
 {
 	return g->sock;

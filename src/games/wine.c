@@ -4,6 +4,9 @@
  * which runs Wine with the SDK's winebare.drv driver, turns its windows
  * into frames of the video layer and the gamepad into mouse and keyboard
  * (the [keys] of wine.ini). Nothing of Wine is linked into bare_app.
+ * The player's changes are a layer over wine.ini (<recipes>/<directory's
+ * name>/wine.ini, ini_layer.h): merged into <run>/ini/<name>.ini, which
+ * this file reads then, and bare_app_wine too (BARE_APP_WINE_INI).
  */
 #include <ctype.h>
 #include <dirent.h>
@@ -18,6 +21,8 @@
 #include "core/log.h"
 #include "game.h"
 #include "ini.h"
+#include "ini_layer.h"
+#include "wine.h"
 #include "wine_defaults.h"
 
 #define TAG "wine"
@@ -49,6 +54,9 @@ struct wine_game {
 	char keys[GAME_CONTROLS][48];
 	char dpad[12], stick_dir[2][4][32];
 	char labels[2][GAME_CONTROLS][64];	/* [labels], [labels.ru] */
+	/* the recipe's layer (ini_layer.h): enum ini_layer_state, why not used */
+	int layer;
+	char layer_err[96];
 };
 
 static struct wine_game found[WINE_MAX_GAMES];
@@ -142,13 +150,41 @@ static bool ini_value(const char *section, const char *key, const char *value, v
 	return true;
 }
 
-/* false if there is no wine.ini */
-static bool read_ini(struct wine_game *g)
+/* <dir>/wine.ini, <recipes>/<folder>/wine.ini, <run>/ini/<folder>.ini of g
+ * (layer, out "" if none) */
+static void ini_paths(const struct wine_game *g, char *base, char *layer, char *out, size_t size)
 {
-	char path[PATH_MAX + 16];
+	const char *folder = strrchr(g->dir, '/'), *recipes = game_recipes();
+	char name[PATH_MAX];
 
-	snprintf(path, sizeof(path), "%s/wine.ini", g->dir);
-	return ini_read(path, ini_value, g) == 0;
+	folder = folder ? folder + 1 : g->dir;
+	layer[0] = out[0] = '\0';
+	if (snprintf(base, size, "%s/wine.ini", g->dir) >= (int)size)
+		base[0] = '\0';	/* no such file */
+	if (!recipes || !*recipes || !*folder ||
+	    snprintf(name, sizeof(name), "%s.ini", folder) >= (int)sizeof(name))
+		return;
+	/* no layer where its merge cannot be put for bare_app_wine */
+	if (!game_effective_ini(name, out, size))
+		return;
+	if (snprintf(layer, size, "%s/%s/wine.ini", recipes, folder) >= (int)size)
+		layer[0] = out[0] = '\0';
+}
+
+/* Its wine.ini with the recipe's layer over it (merged into the
+ * effective file); false if there is no wine.ini. cb NULL: only the
+ * effective file made again */
+static bool read_ini(struct wine_game *g, bool values)
+{
+	char base[PATH_MAX], layer[PATH_MAX], out[PATH_MAX];
+	enum ini_layer_state st;
+	int rc;
+
+	ini_paths(g, base, layer, out, sizeof(base));
+	rc = ini_layer_read(base, layer[0] ? layer : NULL, out[0] ? out : NULL, values ? ini_value : NULL, g,
+			    &st, g->layer_err, sizeof(g->layer_err));
+	g->layer = st;
+	return rc == 0;
 }
 
 static int by_name(const void *a, const void *b)
@@ -190,7 +226,7 @@ static int wine_scan(void)
 		g->fps_limit = 0;
 		g->gpu_top = false;
 		g->n_saves = 0;
-		if (!read_ini(g))
+		if (!read_ini(g, true))
 			continue;
 		if (g->cover[0] != '/') {	/* relative to the game, cover.png by default */
 			char cover[PATH_MAX];
@@ -396,12 +432,25 @@ static const char *wine_missing(int i)
 	return NULL;
 }
 
+bool wine_effective_ini(int i, char *buf, size_t size)
+{
+	const struct wine_game *g = i >= 0 && i < count ? &found[i] : NULL;
+	char base[PATH_MAX], layer[PATH_MAX], out[PATH_MAX];
+
+	if (!g || g->layer != INI_LAYER_APPLIED)
+		return false;
+	ini_paths(g, base, layer, out, sizeof(out));
+	if (!out[0] || snprintf(buf, size, "%s", out) >= (int)size)
+		return false;
+	return true;
+}
+
 static struct game_proc *wine_start(int i, const struct game_env *ge)
 {
 	char host[PATH_MAX];
 	struct game_vars env = { 0 };
 	const char *missing = wine_missing(i);
-	const struct wine_game *g;
+	struct wine_game *g;
 
 	if (missing) {
 		LOGE(TAG, "%s: %s", missing, strerror(ENOENT));
@@ -409,6 +458,10 @@ static struct game_proc *wine_start(int i, const struct game_env *ge)
 		return NULL;
 	}
 	g = &found[i];
+	/* the layer as it is now: merged again into the effective file, which
+	 * bare_app_wine reads instead of the game's wine.ini (paths in it stay
+	 * relative to the game's directory, its argument) */
+	read_ini(g, false);
 	game_proc_sibling(HOST, host, sizeof(host));
 	const char *prefix = game_setting("BARE_APP_WINE_PREFIX", CONFIG_GAME_WINE_PREFIX);
 	const char *slash = strrchr(prefix, '/');
@@ -421,6 +474,12 @@ static struct game_proc *wine_start(int i, const struct game_env *ge)
 	game_vars_add(&env, "XDG_CACHE_HOME=%.*s/cache",
 		      slash && slash != prefix ? (int)(slash - prefix) : (int)strlen(prefix), prefix);
 	game_vars_add(&env, "BARE_APP_WINE_BIN=%s", game_setting("BARE_APP_WINE_BIN", CONFIG_GAME_WINE_BIN));
+	{
+		char out[PATH_MAX];
+
+		if (wine_effective_ini(i, out, sizeof(out)))
+			game_vars_add(&env, "BARE_APP_WINE_INI=%s", out);
+	}
 
 	char *const argv[] = { (char *)HOST, (char *)g->dir, NULL };
 	struct game_spawn s = { .log = ge->log, .path = host, .argv = argv, .env = env.v, .dir = g->dir,
@@ -457,6 +516,19 @@ static void wine_storage(int i, struct game_storage *st)
 		game_storage_add(st, "%s/drive_c/users/%s/%s", prefix, pw->pw_name, g->saves[k]);
 }
 
+static int wine_layer(int i, bool again, char *err, size_t err_size)
+{
+	struct wine_game *g = i >= 0 && i < count ? &found[i] : NULL;
+
+	if (!g)
+		return INI_LAYER_NONE;
+	if (again)
+		read_ini(g, false);
+	if (err && err_size)
+		snprintf(err, err_size, "%s", g->layer == INI_LAYER_BROKEN ? g->layer_err : "");
+	return g->layer;
+}
+
 const struct game_def game_wine = {
 	.id = "wine",
 	.hint = S_WINE_HINT,
@@ -467,4 +539,5 @@ const struct game_def game_wine = {
 	.start = wine_start,
 	.label = wine_label,
 	.storage = wine_storage,
+	.layer = wine_layer,
 };

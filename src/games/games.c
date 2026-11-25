@@ -1,6 +1,7 @@
 /* The games of this build (game.h): one line each, in menu order */
 #include "game.h"
 
+#include <errno.h>
 #include <limits.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -354,4 +355,147 @@ uint32_t game_list_stamp(void)
 		}
 	}
 	return h;
+}
+
+/* ---- what bare_app says of the games: games.json, the effective ini ---- */
+
+static const char *run_dir, *recipes_dir;
+
+void game_dirs_set(const char *run, const char *recipes)
+{
+	run_dir = run;
+	recipes_dir = recipes;
+}
+
+const char *game_run_dir(void)
+{
+	const char *env = getenv("BARE_APP_RUN");
+
+	return env && *env ? env : run_dir;
+}
+
+const char *game_recipes(void)
+{
+	const char *env = getenv("BARE_APP_RECIPES");
+
+	return env && *env ? env : recipes_dir;
+}
+
+const char *game_effective_ini(const char *name, char *buf, size_t size)
+{
+	const char *run = game_run_dir();
+
+	if (!run || !*run || snprintf(buf, size, "%s/ini/%s", run, name) >= (int)size) {
+		if (size)
+			buf[0] = '\0';
+		return NULL;
+	}
+	return buf;
+}
+
+/* s as a JSON string */
+static void json_str(FILE *f, const char *s)
+{
+	fputc('"', f);
+	for (; s && *s; s++) {
+		unsigned char c = (unsigned char)*s;
+
+		if (c == '"' || c == '\\')
+			fprintf(f, "\\%c", c);
+		else if (c == '\n')
+			fputs("\\n", f);
+		else if (c < 0x20)
+			fprintf(f, "\\u%04x", c);
+		else
+			fputc(c, f);
+	}
+	fputc('"', f);
+}
+
+static void publish_entry(FILE *f, struct game_ref r, bool first)
+{
+	static const char *const states[] = { "none", "applied", "broken" };
+	char folder[128], key[GAME_KEY_SIZE], err[160] = "";
+	struct game_storage st;
+	struct game_info gi = info(r);
+	int layer = r.def->layer ? r.def->layer(r.entry, false, err, sizeof(err)) : 0;
+	bool known = game_storage(r, &st);
+
+	fputs(first ? "\n  {" : ",\n  {", f);
+	fputs("\"folder\": ", f);
+	json_str(f, game_log_name(r, folder, sizeof(folder)));
+	fputs(", \"name\": ", f);
+	json_str(f, game_title(r));
+	fputs(", \"kind\": ", f);
+	json_str(f, r.def->id);
+	fputs(", \"key\": ", f);
+	json_str(f, game_key(r, key));
+	fputs(", \"dir\": ", f);
+	json_str(f, gi.dir ? gi.dir : known ? st.files : "");
+	fputs(", \"files\": ", f);
+	json_str(f, known ? st.files : "");
+	fputs(", \"storage\": [", f);
+	for (int i = 0; known && i < st.n_data; i++) {
+		if (i)
+			fputs(", ", f);
+		json_str(f, st.data[i]);
+	}
+	fprintf(f, "], \"available\": %s, \"has_layer\": %s", game_available(r) ? "true" : "false",
+		layer == 1 ? "true" : "false");
+	fputs(", \"layer\": ", f);
+	json_str(f, layer >= 0 && layer <= 2 ? states[layer] : "none");
+	if (err[0]) {
+		fputs(", \"layer_error\": ", f);
+		json_str(f, err);
+	}
+	fputc('}', f);
+}
+
+void games_publish(struct game_ref running, int running_pid)
+{
+	char path[PATH_MAX], tmp[PATH_MAX + 16], folder[128], key[GAME_KEY_SIZE];
+	const char *run = game_run_dir();
+	bool first = true;
+	FILE *f;
+	int bad;
+
+	if (!run || !*run)
+		return;
+	if (snprintf(path, sizeof(path), "%s/games.json", run) >= (int)sizeof(path))
+		return;
+	if (mkdir(run, 0755) < 0 && errno != EEXIST) {
+		LOGW(TAG, "%s: %s", run, strerror(errno));
+		return;
+	}
+	snprintf(tmp, sizeof(tmp), "%s.tmp%d", path, (int)getpid());
+	f = fopen(tmp, "w");
+	if (!f) {
+		LOGW(TAG, "%s: %s", tmp, strerror(errno));
+		return;
+	}
+	fprintf(f, "{\"version\": 1, \"pid\": %d, \"running\": ", (int)getpid());
+	if (running.def) {
+		fputs("{\"folder\": ", f);
+		json_str(f, game_log_name(running, folder, sizeof(folder)));
+		fputs(", \"key\": ", f);
+		json_str(f, game_key(running, key));
+		fprintf(f, ", \"pid\": %d}", running_pid);
+	} else {
+		fputs("null", f);
+	}
+	fputs(",\n \"games\": [", f);
+	for (const struct game_def *const *g = games; *g; g++) {
+		int n = game_entries(*g, false);
+
+		for (int e = 0; e < n; e++) {
+			publish_entry(f, (struct game_ref){ *g, e }, first);
+			first = false;
+		}
+	}
+	fputs("\n]}\n", f);
+	bad = ferror(f);
+	if (fclose(f) != 0 || bad || rename(tmp, path) < 0) {
+		LOGW(TAG, "%s: %s", path, strerror(errno ? errno : EIO));
+		unlink(tmp);
+	}
 }

@@ -122,6 +122,15 @@ struct game_def {
 	/* Optional: where the entry's files and saved games are; NULL: not known
 	 * (its options offer no deleting) */
 	void (*storage)(int entry, struct game_storage *st);
+	/*
+	 * Optional: the entry's recipe layer (<game_recipes()>/<its
+	 * directory's name>/wine.ini or game.ini, ini_layer.h): whether one
+	 * is merged into its ini (enum ini_layer_state), why not into err (if
+	 * err). again: merged again first, the effective file written anew
+	 * (the entry's number and the menu stay; what the menu shows of it
+	 * follows at the next scan).
+	 */
+	int (*layer)(int entry, bool again, char *err, size_t err_size);
 };
 
 /* game_def.label(): the sticks after the buttons */
@@ -205,3 +214,22 @@ bool game_available(struct game_ref g);
  * mounted or not, another file system, other names in them. Cheap enough
  * to be read every few seconds (a stat and a readdir each) */
 uint32_t game_list_stamp(void);
+
+/*
+ * Where bare_app keeps what it says of the games (BARE_APP_RUN, else the
+ * platform's game_run_set() gave): games.json, the effective ini files
+ * (ini/<folder>.ini); NULL none (nothing written). The recipes' layers
+ * (BARE_APP_RECIPES, else the platform's); NULL none.
+ */
+void game_dirs_set(const char *run, const char *recipes);
+const char *game_run_dir(void);
+const char *game_recipes(void);
+/* <run>/ini/<name> into buf, NULL if there is no run directory */
+const char *game_effective_ini(const char *name, char *buf, size_t size);
+/*
+ * <run>/games.json, written anew (a temporary, then renamed): every entry
+ * of games[] with its folder (game_log_name()), name, kind (game_def.id),
+ * key, directory, files and data (game_def.storage), layer; pid: bare_app's
+ * process; running: the game that runs (def NULL none) and its process.
+ */
+void games_publish(struct game_ref running, int running_pid);

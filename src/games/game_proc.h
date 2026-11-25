@@ -37,6 +37,8 @@ struct game_spawn {
 struct game_proc *game_proc_start(const struct game_spawn *s);
 /* Readable when a frame is published or the game has ended */
 int game_proc_fd(struct game_proc *g);
+/* Its process */
+int game_proc_pid(const struct game_proc *g);
 /* After game_proc_fd() was readable: the newest frame or NULL; *ended is
  * set once the game process is gone, *same when the game made frames that
  * did not change (GAME_FRAME_SAME) */

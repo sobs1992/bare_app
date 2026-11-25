@@ -4786,6 +4786,263 @@ static void test_wine_storage(void)
 }
 #endif
 
+#if defined(CONFIG_GAME_WINE) || defined(CONFIG_GAME_NATIVE)
+#include <dirent.h>
+#include "games/ini_layer.h"
+
+/* text into root/rel, the directories made */
+static void lput(const char *root, const char *rel, const char *text)
+{
+	char path[1024];
+	FILE *f;
+
+	snprintf(path, sizeof(path), "%s/%s", root, rel);
+	CHECK(ini_layer_mkdirs(path) == 0);
+	f = fopen(path, "w");
+	CHECK(f != NULL);
+	if (f) {
+		fputs(text, f);
+		fclose(f);
+	}
+}
+
+/* root/rel whole ("" if it is not there) */
+static const char *lget(const char *root, const char *rel)
+{
+	static char text[16384];
+	char path[1024];
+	size_t n = 0;
+	FILE *f;
+
+	snprintf(path, sizeof(path), "%s/%s", root, rel);
+	text[0] = '\0';
+	f = fopen(path, "r");
+	if (f) {
+		n = fread(text, 1, sizeof(text) - 1, f);
+		fclose(f);
+	}
+	text[n] = '\0';
+	return text;
+}
+
+static bool lexists(const char *root, const char *rel)
+{
+	char path[1024];
+
+	snprintf(path, sizeof(path), "%s/%s", root, rel);
+	return access(path, F_OK) == 0;
+}
+
+/* how many times needle is in text */
+static int count_of(const char *text, const char *needle)
+{
+	int n = 0;
+
+	for (const char *p = text; (p = strstr(p, needle)); p += strlen(needle))
+		n++;
+	return n;
+}
+
+/* path and what is in it, never through a link or into another file system */
+static void lrm_tree(const char *path, dev_t dev)
+{
+	struct stat st;
+	struct dirent *e;
+	DIR *d;
+
+	if (lstat(path, &st) < 0 || st.st_dev != dev)
+		return;
+	if (!S_ISDIR(st.st_mode)) {
+		unlink(path);
+		return;
+	}
+	d = opendir(path);
+	while (d && (e = readdir(d))) {
+		char sub[1024];
+
+		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
+			continue;
+		snprintf(sub, sizeof(sub), "%s/%s", path, e->d_name);
+		lrm_tree(sub, dev);
+	}
+	if (d)
+		closedir(d);
+	rmdir(path);
+}
+
+/* the test's own tree under /tmp, never past its file system */
+static void lrm(const char *root)
+{
+	struct stat st;
+
+	if (!strncmp(root, "/tmp/bare_app_test_", 19) && lstat(root, &st) == 0)
+		lrm_tree(root, st.st_dev);
+}
+#endif
+
+#ifdef CONFIG_GAME_WINE
+#include "games/wine.h"
+
+static const char layer_base[] =
+	"name = Pirates\nexe = Pirates!.exe\nargs =\nmode = 800x600\nmodes = 1280x960\n"
+	"reg = HKCU\\A\\x=1\nreg = HKCU\\A\\y=2\nreg = HKCU\\A\\z=3\n"
+	"saves = Documents/My Games/pirates\n"
+	"[keys]\nstick = mouse\na = lbutton ; a comment\nb = esc\n"
+	"[labels]\nb = back\n"
+	"[labels.ru]\nb = назад\n";
+
+/* the entry of the wine game in folder, -1 none */
+static int wine_entry(const char *folder)
+{
+	extern const struct game_def game_wine;
+	int n = game_entries(&game_wine, false);
+
+	for (int i = 0; i < n; i++) {
+		struct game_ref r = { &game_wine, i };
+		char name[64];
+
+		if (!strcmp(game_log_name(r, name, sizeof(name)), folder))
+			return i;
+	}
+	return -1;
+}
+
+/*
+ * The recipe's layer over a game's wine.ini (ini_layer.h), through the
+ * real scan (game_entries(rescan)), game_def.layer (what FIFO "reload"
+ * calls) and what wine_start hands bare_app_wine (wine_effective_ini())
+ */
+static void test_ini_layer(void)
+{
+	extern const struct game_def game_wine;
+	char root[] = "/tmp/bare_app_test_layerXXXXXX", games_dir[256], recipes[256], run[256], want[1024];
+	char eff[512], err[128];
+	struct game_storage st;
+	const char *t;
+	int i;
+
+	CHECK(mkdtemp(root) != NULL);
+	snprintf(games_dir, sizeof(games_dir), "%s/games", root);
+	snprintf(recipes, sizeof(recipes), "%s/games/recipes", root);
+	snprintf(run, sizeof(run), "%s/run", root);
+	lput(root, "games/pirates/wine.ini", layer_base);
+	setenv("BARE_APP_WINE_GAMES", games_dir, 1);
+	setenv("BARE_APP_RECIPES", recipes, 1);
+	setenv("BARE_APP_RUN", run, 1);
+	setenv("BARE_APP_WINE_PREFIX", "/data/wine/prefix", 1);
+
+	/* no layer: nothing given to bare_app_wine, no effective file (a stale
+	 * one goes), the game as its wine.ini says */
+	lput(root, "run/ini/pirates.ini", "mode = 1x1\n");
+	CHECK(game_entries(&game_wine, true) == 1);	/* recipes/ has no wine.ini: no game */
+	i = wine_entry("pirates");
+	CHECK(i == 0);
+	CHECK(game_wine.layer(i, false, err, sizeof(err)) == INI_LAYER_NONE && !err[0]);
+	CHECK(!wine_effective_ini(i, eff, sizeof(eff)));
+	CHECK(!lexists(root, "run/ini/pirates.ini"));
+	CHECK(!strcmp(game_title((struct game_ref){ &game_wine, i }), "Pirates"));
+
+	/* a scalar: replaced once, the rest as it was; the file starts with
+	 * where it came from; bare_app_wine is given it */
+	lput(root, "games/recipes/pirates/wine.ini", "; mine\nmode = 1024x768\n");
+	CHECK(game_entries(&game_wine, true) == 1);
+	CHECK(game_wine.layer(0, false, NULL, 0) == INI_LAYER_APPLIED);
+	snprintf(want, sizeof(want), "%s/ini/pirates.ini", run);
+	CHECK(wine_effective_ini(0, eff, sizeof(eff)) && !strcmp(eff, want));
+	t = lget(root, "run/ini/pirates.ini");
+	snprintf(want, sizeof(want), "; merged by bare_app from %s/pirates/wine.ini + %s/pirates/wine.ini\n",
+		 games_dir, recipes);
+	CHECK(!strncmp(t, want, strlen(want)));
+	CHECK(count_of(t, "mode = ") == 1 && strstr(t, "\nmode = 1024x768\n"));
+	CHECK(strstr(t, "\nmodes = 1280x960\n") && count_of(t, "\nreg = ") == 3 && strstr(t, "\nargs = \n"));
+	CHECK(strstr(t, "\n[keys]\nstick = mouse\na = lbutton\nb = esc\n"));
+	CHECK(strstr(t, "\n[labels.ru]\nb = назад\n"));
+
+	/* a list: its first line in the layer drops the game's (3 -> 2) */
+	lput(root, "games/recipes/pirates/wine.ini", "reg = HKCU\\B\\p=7\nmode = 640x480\nreg = HKCU\\B\\q=8\n");
+	game_wine.layer(0, true, NULL, 0);		/* as "reload" */
+	t = lget(root, "run/ini/pirates.ini");
+	CHECK(count_of(t, "\nreg = ") == 2 && strstr(t, "\nreg = HKCU\\B\\p=7\nreg = HKCU\\B\\q=8\n"));
+	CHECK(!strstr(t, "HKCU\\A") && strstr(t, "\nmode = 640x480\n"));
+	/* "saves" too: the menu's storage follows */
+	lput(root, "games/recipes/pirates/wine.ini", "saves = Saved Games/p1\nsaves = Saved Games/p2\n");
+	CHECK(game_entries(&game_wine, true) == 1);
+	CHECK(game_storage((struct game_ref){ &game_wine, 0 }, &st) && st.n_data == 3);
+	CHECK(strstr(st.data[1], "/Saved Games/p1") && strstr(st.data[2], "/Saved Games/p2"));
+	/* an empty list line: no lines of it at all */
+	lput(root, "games/recipes/pirates/wine.ini", "reg =\n");
+	game_wine.layer(0, true, NULL, 0);
+	t = lget(root, "run/ini/pirates.ini");
+	CHECK(!strstr(t, "reg") && strstr(t, "\nmode = 800x600\n"));
+
+	/* [keys] by key, in any case: a replaced, b kept; "b =" drops it;
+	 * sections and keys nobody here knows go through */
+	lput(root, "games/recipes/pirates/wine.ini",
+	     "[KEYS]\nA = pad_b\nx = enter\n[labels]\nb =\n[other]\nk = v\n");
+	CHECK(game_entries(&game_wine, true) == 1);
+	t = lget(root, "run/ini/pirates.ini");
+	CHECK(strstr(t, "\n[keys]\nstick = mouse\na = pad_b\nb = esc\nx = enter\n"));
+	CHECK(!strstr(t, "b = back") && strstr(t, "\n[other]\nk = v\n"));
+	CHECK(!strcmp(game_control_label((struct game_ref){ &game_wine, 0 }, GP_B, NULL), "Esc"));
+	lput(root, "games/recipes/pirates/wine.ini", "[keys]\nb =\n");
+	game_wine.layer(0, true, NULL, 0);
+	t = lget(root, "run/ini/pirates.ini");
+	CHECK(strstr(t, "\n[keys]\nstick = mouse\na = lbutton\n\n[") && !strstr(t, "b = esc"));
+
+	/* a layer of a game not on the card: nothing of it */
+	lput(root, "games/recipes/ghost/wine.ini", "name = Ghost\nexe = g.exe\n");
+	CHECK(game_entries(&game_wine, true) == 1 && wine_entry("ghost") < 0);
+	CHECK(!lexists(root, "run/ini/ghost.ini"));
+
+	/* a broken layer: said so, the game's wine.ini as it is */
+	lput(root, "games/recipes/pirates/wine.ini", "name = Broken\n\x01\x02\x7f garbage\n");
+	CHECK(game_entries(&game_wine, true) == 1);
+	CHECK(game_wine.layer(0, false, err, sizeof(err)) == INI_LAYER_BROKEN && strstr(err, "line 2"));
+	CHECK(!wine_effective_ini(0, eff, sizeof(eff)) && !lexists(root, "run/ini/pirates.ini"));
+	CHECK(!strcmp(game_title((struct game_ref){ &game_wine, 0 }), "Pirates"));
+	lput(root, "games/recipes/pirates/wine.ini", "mode = 1024x768\njust words\n");
+	CHECK(game_entries(&game_wine, true) == 1 && game_wine.layer(0, false, NULL, 0) == INI_LAYER_BROKEN);
+
+	/* the layer changed: "reload" (layer(again)) writes it anew; games.json says so */
+	lput(root, "games/recipes/pirates/wine.ini", "name = Pirates!\n");
+	CHECK(game_wine.layer(0, true, NULL, 0) == INI_LAYER_APPLIED);
+	CHECK(strstr(lget(root, "run/ini/pirates.ini"), "\nname = Pirates!\n"));
+	games_publish((struct game_ref){ 0 }, 0);
+	t = lget(root, "run/games.json");
+	CHECK(strstr(t, "\"folder\": \"pirates\"") && strstr(t, "\"kind\": \"wine\"") &&
+	      strstr(t, "\"has_layer\": true") && strstr(t, "\"running\": null"));
+	snprintf(want, sizeof(want), "\"storage\": [\"/data/wine/games/pirates\"");
+	CHECK(strstr(t, want) != NULL);
+	games_publish((struct game_ref){ &game_wine, 0 }, 4242);
+	CHECK(strstr(lget(root, "run/games.json"), "\"running\": {\"folder\": \"pirates\", \"key\": \"") &&
+	      strstr(lget(root, "run/games.json"), "\"pid\": 4242}"));
+	/* its name from the layer once scanned */
+	CHECK(game_entries(&game_wine, true) == 1);
+	CHECK(!strcmp(game_title((struct game_ref){ &game_wine, 0 }), "Pirates!"));
+
+	/* the game installed again (its directory new): the layer stays */
+	lrm(games_dir);	/* not the recipes': they are inside, made again below */
+	lput(root, "games/pirates/wine.ini", layer_base);
+	CHECK(game_entries(&game_wine, true) == 0 || wine_entry("pirates") == 0);
+	lput(root, "games/recipes/pirates/wine.ini", "mode = 1024x768\n");
+	CHECK(game_entries(&game_wine, true) == 1 && game_wine.layer(0, false, NULL, 0) == INI_LAYER_APPLIED);
+	lput(root, "games/pirates/wine.ini", "name = Pirates\nexe = Pirates!.exe\nmode = 800x600\n");
+	CHECK(game_entries(&game_wine, true) == 1);
+	CHECK(strstr(lget(root, "run/ini/pirates.ini"), "\nmode = 1024x768\n") &&
+	      lexists(root, "games/recipes/pirates/wine.ini"));
+
+	/* no run directory: no layer at all (bare_app_wine could not be given it) */
+	unsetenv("BARE_APP_RUN");
+	CHECK(game_entries(&game_wine, true) == 1 && game_wine.layer(0, false, NULL, 0) == INI_LAYER_NONE);
+
+	unsetenv("BARE_APP_RECIPES");
+	unsetenv("BARE_APP_WINE_PREFIX");
+	unsetenv("BARE_APP_WINE_GAMES");
+	lrm(root);
+	game_entries(&game_wine, true);
+}
+#endif
+
 int main(void)
 {
 	test_joystick();
@@ -4821,6 +5078,7 @@ int main(void)
 #ifdef CONFIG_GAME_WINE
 	test_game_labels();
 	test_wine_storage();
+	test_ini_layer();
 #ifdef CONFIG_GAME_HALFLIFE
 	test_halflife_labels();
 #endif

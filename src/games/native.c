@@ -21,6 +21,7 @@
 #include "core/log.h"
 #include "game.h"
 #include "ini.h"
+#include "ini_layer.h"
 
 #define TAG "native"
 #define MAX_GAMES 32
@@ -49,6 +50,11 @@ struct native_game {
 	char env[MAX_ENV][STR];		/* "NAME=value" of [env] */
 	int n_env;
 	char labels[2][GAME_CONTROLS][64];	/* [labels], [labels.ru]: what the controls do */
+	char ini[STR];			/* the ini it was found by */
+	/* the recipe's layer (<recipes>/<id>/game.ini, ini_layer.h): enum
+	 * ini_layer_state, why not used */
+	int layer;
+	char layer_err[96];
 };
 
 static struct native_game *found;
@@ -121,6 +127,27 @@ static bool ini_value(const char *section, const char *key, const char *value, v
 	return true;
 }
 
+/* Its ini with the recipe's layer over it (merged into <run>/ini/<id>.game.ini,
+ * which nobody but the player's tools reads: bare_app starts the game from
+ * what it read); values false: only the merge made again */
+static int read_ini(struct native_game *g, bool values)
+{
+	const char *recipes = game_recipes();
+	char layer[PATH_MAX], name[STR], out[PATH_MAX];
+	enum ini_layer_state st;
+	int rc;
+
+	layer[0] = out[0] = '\0';
+	snprintf(name, sizeof(name), "%s.game.ini", g->id);
+	if (recipes && *recipes && game_effective_ini(name, out, sizeof(out)) &&
+	    snprintf(layer, sizeof(layer), "%s/%s/game.ini", recipes, g->id) >= (int)sizeof(layer))
+		layer[0] = '\0';
+	rc = ini_layer_read(g->ini, layer[0] ? layer : NULL, out[0] ? out : NULL, values ? ini_value : NULL, g,
+			    &st, g->layer_err, sizeof(g->layer_err));
+	g->layer = st;
+	return rc;
+}
+
 /* One more game from path (in dir), named id unless the ini names it */
 static void add(const char *path, const char *dir, const char *id)
 {
@@ -135,7 +162,8 @@ static void add(const char *path, const char *dir, const char *id)
 	memset(g, 0, sizeof(*g));
 	COPY(g->id, id);
 	COPY(g->dir, dir);
-	if (ini_read(path, ini_value, g) < 0)
+	COPY(g->ini, path);
+	if (read_ini(g, true) < 0)
 		return;
 	if (!g->exe[0]) {
 		LOGW(TAG, "%s: no exe", path);
@@ -427,6 +455,19 @@ static void native_storage(int i, struct game_storage *st)
 	game_storage_add(st, "%s/%s", game_setting("BARE_APP_NATIVE_DATA", CONFIG_GAME_NATIVE_DATA), g->id);
 }
 
+static int native_layer(int i, bool again, char *err, size_t err_size)
+{
+	struct native_game *g = i >= 0 && i < count ? &found[i] : NULL;
+
+	if (!g)
+		return INI_LAYER_NONE;
+	if (again)
+		read_ini(g, false);
+	if (err && err_size)
+		snprintf(err, err_size, "%s", g->layer == INI_LAYER_BROKEN ? g->layer_err : "");
+	return g->layer;
+}
+
 const struct game_def game_native = {
 	.id = "native",
 	.hint = S_NATIVE_HINT,
@@ -437,4 +478,5 @@ const struct game_def game_native = {
 	.start = native_start,
 	.label = native_label,
 	.storage = native_storage,
+	.layer = native_layer,
 };

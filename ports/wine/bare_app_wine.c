@@ -5,7 +5,8 @@
  *
  * Started by bare_app's src/games/wine.c with the socket and the frame
  * memory of game_ipc.h. Reads <game directory>/wine.ini (see wine.ini in
- * this directory), prepares the Wine prefix ($BARE_APP_WINE_PREFIX, made
+ * this directory; $BARE_APP_WINE_INI instead if set: bare_app's merge of it
+ * and the recipe's layer on the card, src/games/ini_layer.h), prepares the Wine prefix ($BARE_APP_WINE_PREFIX, made
  * by wineboot on the first start; drive D: is the parent of the game
  * directory) and starts Wine with WINEBARE_SOCKET. The winebare.drv driver
  * of every Wine process connects there and hands over the pixels of its
@@ -3021,6 +3022,7 @@ static int listen_socket(char *path, size_t size)
 int main(int argc, char **argv)
 {
 	char ini[PATH_MAX + 16], sock_path[108], exe[PATH_MAX * 2], *wargv[64];
+	const char *merged;
 	struct pollfd pfd[5 + MAX_CLIENTS];
 	pid_t game = -1, waiter = -1;
 	int listen_fd, sig_fd, tick_fd, status = 0, wargc = 0, i;
@@ -3036,10 +3038,19 @@ int main(int argc, char **argv)
 	if (open_shm() < 0)
 		return 2;
 	snprintf(cfg.dir, sizeof(cfg.dir), "%s", argv[1]);
-	snprintf(ini, sizeof(ini), "%s/wine.ini", cfg.dir);
+	/* bare_app's merge of the game's wine.ini and the recipe's layer
+	 * (BARE_APP_WINE_INI), else the game's own; exe, writable, profile
+	 * stay relative to the game's directory either way */
+	merged = getenv("BARE_APP_WINE_INI");
+	if (merged && *merged)
+		snprintf(ini, sizeof(ini), "%s", merged);
+	else
+		snprintf(ini, sizeof(ini), "%s/wine.ini", cfg.dir);
 	set_defaults();
 	if (read_ini(ini) < 0)
 		return 1;
+	if (merged && *merged)
+		msg("settings from %s: mode %ux%u", ini, cfg.mode.width, cfg.mode.height);
 	set_env();
 	make_tables();
 	init_gamma();
