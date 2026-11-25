@@ -76,7 +76,7 @@ static const char *setting(const char *name, const char *def)
 	return env && *env ? env : def;
 }
 
-/* argv run, its output (first size - 1 bytes) into out; exit status, -1 */
+/* argv run, its output (first size - 1 bytes, the rest read away) into out; exit status, -1 */
 static int run(const char *const argv[], char *out, size_t size)
 {
 	int fd[2], status;
@@ -108,6 +108,9 @@ static int run(const char *const argv[], char *out, size_t size)
 		if (n > 0)
 			len += (size_t)n;
 	out[len] = '\0';
+	/* the rest read away: closed early, it would die of SIGPIPE and its status be lost */
+	for (char rest[256]; (n = read(fd[0], rest, sizeof(rest))) > 0 || (n < 0 && errno == EINTR);)
+		;
 	close(fd[0]);
 	while (waitpid(pid, &status, 0) < 0)
 		if (errno != EINTR)
