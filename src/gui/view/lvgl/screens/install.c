@@ -295,6 +295,9 @@ static void build(struct install *u, const struct gui_ctx *c)
 		case INSTALL_FAIL_SETUP:
 			snprintf(why, sizeof(why), "%s", tr(S_INST_ERR_SETUP));
 			break;
+		case INSTALL_FAIL_BUSY:
+			snprintf(why, sizeof(why), "%s", tr(S_INST_ERR_BUSY));
+			break;
 		default:	/* game-install's own words */
 			snprintf(why, sizeof(why), "%s", c->install.result);
 			break;

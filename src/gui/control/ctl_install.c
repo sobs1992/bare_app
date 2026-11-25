@@ -209,13 +209,16 @@ static void set_state(enum install_state state, enum install_fail fail, const ch
 	ctx_unlock(CTX_INSTALL);
 }
 
-/* "fail CODE ARG" of game-install */
+/* "fail CODE ARG" of game-install. The SDK's bare-web (the device in a
+ * browser, board/common/buildroot/rootfs-overlay/usr/sbin/bare-web) says
+ * these codes in the words of i18n.c's S_INST_ERR_* too, a copy of them:
+ * a code or its words changed here are changed there. */
 static void fail_line(const char *l)
 {
 	static const char *const codes[] = {
 		[INSTALL_FAIL_GONE] = "gone", [INSTALL_FAIL_UNKNOWN] = "unknown",
 		[INSTALL_FAIL_EXISTS] = "exists", [INSTALL_FAIL_ROOM] = "room", [INSTALL_FAIL_CARD] = "card",
-		[INSTALL_FAIL_SETUP] = "setup",
+		[INSTALL_FAIL_SETUP] = "setup", [INSTALL_FAIL_BUSY] = "busy",
 	};
 	const char *arg = strchr(l, ' ');
 	size_t len = arg ? (size_t)(arg - l) : strlen(l);

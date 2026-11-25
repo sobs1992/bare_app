@@ -245,6 +245,8 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				    RU("Подготовка игры для приставки прошла не до конца: игра может работать не "
 				       "так, как задумано.") },
 	[S_INST_FAILED_FMT] = { "The game could not be installed: %s" RU("Не удалось установить игру: %s") },
+	/* S_INST_ERR_* and S_INST_STEP_*: bare-web of the SDK has a copy of
+	 * their Russian words (ctl_install.c's fail_line()) */
 	[S_INST_ERR_GONE]   = { "its folder or its program is not in the install folder any more."
 				RU("её папки или программы больше нет в папке install.") },
 	[S_INST_ERR_UNKNOWN] = { "the device does not know this game: choose its program."
@@ -279,6 +281,10 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_INST_STEP_UNPACK] = { "unpacking the installer" RU("распаковка установщика") },
 	[S_INST_ERR_CARD]   = { "the games card cannot be written. It may be damaged: check it on a computer."
 				RU("на карту игр не удаётся записать. Возможно, она повреждена: проверьте её на компьютере.") },
+	[S_INST_ERR_BUSY]   = { "another game is being installed or removed (on the device's screen or in a "
+				"browser): wait until it is done."
+				RU("сейчас уже идёт установка или удаление другой игры (на экране приставки или в "
+				   "браузере), дождитесь её окончания.") },
 	[S_INST_STEP_FIND]  = { "finding the game" RU("поиск игры") },
 	[S_INST_STEP_FILES] = { "moving its files" RU("перенос файлов") },
 	[S_INST_STEP_EXTRAS] = { "the device's settings" RU("настройки для приставки") },

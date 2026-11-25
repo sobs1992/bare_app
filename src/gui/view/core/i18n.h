@@ -79,7 +79,7 @@ enum str_id {
 	S_INST_ERR_GONE, S_INST_ERR_UNKNOWN,
 	S_INST_ERR_EXISTS_FMT,	/* "%s": the card's folder */
 	S_INST_ERR_ROOM_FMT,	/* "%s": MiB */
-	S_INST_ERR_CARD, S_INST_ERR_SETUP,
+	S_INST_ERR_CARD, S_INST_ERR_SETUP, S_INST_ERR_BUSY,
 	S_INST_SETUP_ASK_FMT,	/* "%s %d": the game, MB to unpack */
 	S_INST_SETUP_NOTE_FMT,	/* "%d": MB to unpack; appended to a question */
 	S_INST_RUNNING_PCT_FMT,	/* "%s %d %d %s %d": the game, step, steps, what it does, percent */

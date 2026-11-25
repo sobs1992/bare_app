@@ -106,6 +106,7 @@ enum install_fail {
 	INSTALL_FAIL_ROOM,	/* result: the MiB the game needs */
 	INSTALL_FAIL_CARD,	/* the card cannot be written */
 	INSTALL_FAIL_SETUP,	/* the installer could not be unpacked */
+	INSTALL_FAIL_BUSY,	/* another install or removal runs (bare-web's) */
 };
 /* The memory calibration (ctl_memcal): the lanes its result moves */
 #define MEMCAL_LANES_MAX 16
