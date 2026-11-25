@@ -1,7 +1,11 @@
 #include "shot.h"
 
+#include <errno.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <string.h>
+#include <unistd.h>
 
 #include "core/log.h"
 
@@ -33,13 +37,21 @@ void shot_compose(struct hal_fb *dst, const struct hal_fb *ui, const struct hal_
 	}
 }
 
+/* Written whole beside path, then renamed onto it: a reader (the web
+ * service's screenshot) never sees half of a picture */
 int shot_write_ppm(const char *path, const struct hal_fb *ui, const struct hal_fb *video)
 {
-	FILE *f = fopen(path, "wb");
-	int x, y, sh;
+	char tmp[PATH_MAX];
+	FILE *f;
+	int x, y, sh, bad;
 
+	if (snprintf(tmp, sizeof(tmp), "%s.%d.tmp", path, (int)getpid()) >= (int)sizeof(tmp)) {
+		LOGE("shot", "%s: too long a path", path);
+		return -1;
+	}
+	f = fopen(tmp, "wb");
 	if (!f) {
-		LOGE("shot", "%s: cannot write", path);
+		LOGE("shot", "%s: cannot write", tmp);
 		return -1;
 	}
 	fprintf(f, "P6\n%d %d\n255\n", ui->width, ui->height);
@@ -56,7 +68,12 @@ int shot_write_ppm(const char *path, const struct hal_fb *ui, const struct hal_f
 				fputc((((u[x] >> sh) & 0xff) * a + ((b >> sh) & 0xff) * (255 - a)) / 255, f);
 		}
 	}
-	fclose(f);
+	bad = ferror(f);
+	if (fclose(f) != 0 || bad || rename(tmp, path) < 0) {
+		LOGE("shot", "%s: %s", path, strerror(errno ? errno : EIO));
+		unlink(tmp);
+		return -1;
+	}
 	LOGI("shot", "composed picture saved to %s", path);
 	return 0;
 }
