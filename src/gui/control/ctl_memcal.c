@@ -136,7 +136,7 @@ static void after(const char *text, const char *prefix, char *buf, size_t size)
  */
 static int kept_lanes(const char *kept, const char *applied, bool *used)
 {
-	char buf[256], *save = NULL;
+	char buf[512], *save = NULL;
 	int n = 0;
 
 	*used = true;
@@ -170,7 +170,7 @@ struct status {
 
 static void read_status(struct status *st)
 {
-	char out[1024], kept[256], applied[512], read_line[256], unf[32];
+	char out[2048], kept[512], applied[768], read_line[512], unf[32];
 	const char *tune[] = { mc.tune, NULL };
 	const char *cal[] = { mc.calibrate, "-s", NULL };
 
