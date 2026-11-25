@@ -228,6 +228,25 @@ static void game_active(void)
 	gui_action_post_str(ACT_GAME_ACTIVE, key);
 }
 
+/* What bare_app says of the games (games.json) with the game running now */
+void view_games_publish(void)
+{
+	games_publish(vcore.game, vcore.video_game ? game_proc_pid(vcore.video_game) : 0);
+}
+
+/* The game in the layer ends (vcore.game still names it): its saved games
+ * copied if they changed (ctl_backup), games.json without it once it is gone */
+static void game_ending(void)
+{
+	char folder[128], *data;
+
+	if (!vcore.game.def)
+		return;
+	data = strdup(game_log_name(vcore.game, folder, sizeof(folder)));
+	if (data)
+		gui_action_post_data(ACT_GAME_ENDED, 0, data);
+}
+
 /* A frame from the game, or the game has ended */
 static void on_game(int fd, short revents, void *ud)
 {
@@ -251,14 +270,22 @@ static void on_game(int fd, short revents, void *ud)
 	vcore.video_minimized = false;
 	held_for_sleep = false;
 	frames_end_log(vcore.game.def->id, game_title(vcore.game));
+	game_ending();
 	vcore.game = (struct game_ref){ 0 };
 	game_active();
+	view_games_publish();
 	if (l)
 		video_clear(l);
 	vcore.video_src = VIDEO_NONE;
 	/* a minimised game has no screen that would listen */
 	if (vcore.video_end && !minimized)
 		vcore.video_end(status, false, vcore.video_end_ud);
+}
+#endif
+
+#ifndef HAVE_GAMES
+void view_games_publish(void)
+{
 }
 #endif
 
@@ -348,8 +375,10 @@ static void video_stop(struct hal_layer *l)
 		vcore.video_minimized = false;
 		held_for_sleep = false;
 		frames_end_log(vcore.game.def->id, game_title(vcore.game));
+		game_ending();
 		vcore.game = (struct game_ref){ 0 };
 		game_active();
+		view_games_publish();
 	}
 #endif
 	video_clear(l);	/* leave the layer black */
@@ -600,6 +629,7 @@ int view_video_set(enum video_source src)
 #endif
 		vcore.game = vcore.game_sel;
 		game_active();
+		view_games_publish();
 		mainloop_add_fd(vcore.ml, game_proc_fd(vcore.video_game), POLLIN, on_game, NULL);
 		LOGI(TAG, "game %s, entry %d", vcore.game.def->id, vcore.game.entry);
 		break;

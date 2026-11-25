@@ -142,7 +142,7 @@ list(APPEND CORE_SOURCES src/games/games.c)
 # snapshots and the stream compose the layers
 list(APPEND CORE_SOURCES src/media/shot.c)
 add_if(CONFIG_GAMES             src/games/game_proc.c src/games/game_log.c src/games/game_errors.c
-				 src/gui/control/ctl_report.c)
+				 src/gui/control/ctl_report.c src/gui/control/ctl_backup.c)
 if(CONFIG_DISPLAY_DRM OR CONFIG_DISPLAY_FBDEV)
 	list(APPEND CORE_SOURCES src/drivers/blit.c src/drivers/console.c)
 elseif(CONFIG_BUILD_TESTS)
@@ -333,6 +333,10 @@ if(CONFIG_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
 			COMMAND ${CMAKE_COMMAND} -DBARE_APP=$<TARGET_FILE:bare_app>
 				-DGAMES_DIR=${CMAKE_CURRENT_BINARY_DIR}/test-games
 				-P ${CMAKE_CURRENT_SOURCE_DIR}/tests/game_data.cmake)
+		add_test(NAME game_layer
+			COMMAND ${CMAKE_COMMAND} -DBARE_APP=$<TARGET_FILE:bare_app>
+				-DGAMES_DIR=${CMAKE_CURRENT_BINARY_DIR}/test-games
+				-P ${CMAKE_CURRENT_SOURCE_DIR}/tests/game_layer.cmake)
 		add_test(NAME game_log
 			COMMAND ${CMAKE_COMMAND} -DBARE_APP=$<TARGET_FILE:bare_app>
 				-DGAMES_DIR=${CMAKE_CURRENT_BINARY_DIR}/test-games

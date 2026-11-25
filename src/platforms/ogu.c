@@ -163,6 +163,9 @@ const struct platform platform_ogu = {
 	.ab_state = "/usr/sbin/ab-state",
 	.system_update = "/usr/sbin/system-update",
 	.game_install = "/usr/bin/game-install",
+	.run_dir = "/run/bare_app",
+	.recipes = "/games/recipes",
+	.backup = "/usr/sbin/bare-backup",
 	/* one memory lane trained at the edge of its eye (bit 42) */
 	.ddr_calibrate = "/usr/sbin/ddr-calibrate",
 	.ddr_tune = "/usr/sbin/ddr-tune",

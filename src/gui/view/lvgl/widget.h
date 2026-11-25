@@ -54,6 +54,9 @@ extern const struct widget_ops home_screen, settings_screen, input_test_screen, 
 	bluetooth_screen, update_screen, install_screen, memcal_screen;
 /* A game screen is up: it says a low battery itself (screens/game.c) */
 bool game_screen_battery(void);
+/* home.c: the games' ini changed (FIFO "reload"): home or the library built
+ * again with them if on screen (a scan there), else nothing (the next one scans) */
+void home_games_changed(void);
 
 /* widgets/console.c: what every screen shares (the grid: lvgl_view.h) */
 /* A new screen: the background, the header with symbol and title, a line under it */

@@ -88,6 +88,14 @@ struct platform {
 	/* Installs the games copied onto the card: "<cmd> scan", "<cmd>
 	 * install PATH ..." (the SDK's /usr/bin/game-install). NULL: none. */
 	const char *game_install;
+	/* What bare_app says of the games for the device's tools (games.json,
+	 * the effective ini files: games/game.h game_run_dir()) and where the
+	 * recipes' layers are (games/ini_layer.h). NULL: none. */
+	const char *run_dir;
+	const char *recipes;
+	/* Copies of a game's saved games: "<cmd> auto FOLDER" after it ends
+	 * (the SDK's /usr/sbin/bare-backup). NULL: none. */
+	const char *backup;
 	/* settings file ("~/" = $HOME), NULL: nothing is kept between runs */
 	const char *config_path;
 	/* the battery's history ("~/" = $HOME): "<path>.hist", "<path>.procs"

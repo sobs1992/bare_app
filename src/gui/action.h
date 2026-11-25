@@ -71,6 +71,11 @@ enum gui_action_type {
 	ACT_MEMCAL_SAVE,	/* the result kept (ddr-tune set); arg = 1: then restart */
 	ACT_MEMCAL_DISCARD,	/* the result not kept: back to the start of the screen */
 	ACT_MEMCAL_CLEAR,	/* no corrections from the next start on (ddr-tune clear) */
+	ACT_GAME_ENDED,		/* data = the folder of the game that has ended (game_log_name(),
+				 * a string): its saved games copied if they changed (ctl_backup) */
+	ACT_IMPORT_SETTINGS,	/* data = the path of a file of "controls.<key>=", "options.<key>=",
+				 * "game=<key>" lines: those games' controls and options
+				 * replaced by the file's (ctl_settings) */
 };
 
 /* ACT_SET_CONTROL: button of the device, enum gp_button it is for the game (GP_NONE: none) */

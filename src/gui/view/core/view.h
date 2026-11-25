@@ -152,6 +152,9 @@ struct game_ref view_game_selected(void);
 struct game_ref view_game(void);
 /* What this platform starts games with: the platform, its PCM device */
 const struct platform *view_platform(void);
+/* games.json written anew (games/game.h games_publish()) with the game in
+ * the layer now; nothing without games */
+void view_games_publish(void);
 /* Where the games' launch logs go (games/game_log.h): the platform's, or
  * BARE_APP_GAME_LOGS if set; NULL none */
 const char *view_game_logs(void);

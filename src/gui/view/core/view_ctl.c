@@ -18,6 +18,15 @@
  *                   test's press for exactly as long as it wants (writing
  *                   into gpio-keys-polled's evdev device lasts only until
  *                   its next poll, 16 ms, which reports the real button)
+ *   reload [FOLDER] the games' ini and their recipes' layers read again
+ *                   (of the game in FOLDER, a directory's name, or all):
+ *                   the effective ini files (<run>/ini) and games.json
+ *                   written anew, home built again if it is on screen
+ *                   (which reads every game's ini again: its tiles)
+ *   import-settings FILE  the "controls.<key>=", "options.<key>=" lines
+ *                   of FILE (as in bare_app.conf; "game=<key>" names a game
+ *                   with none of them) replace those games' own controls
+ *                   and options; the settings file is written by bare_app
  * Windows games take their own commands: bare_app_wine's CTL_PATH.
  */
 #include <errno.h>
@@ -87,6 +96,50 @@ static void options(const char *what)
 #endif
 }
 
+/* reload [FOLDER]: what does not renumber the entries (a screen may hold
+ * one) here, the scan itself when home is built again */
+static void reload(const char *folder)
+{
+#ifdef CONFIG_GAMES
+	int done = 0;
+
+	for (const struct game_def *const *g = games; *g; g++) {
+		int n = game_entries(*g, false);
+
+		for (int e = 0; e < n && (*g)->layer; e++) {
+			struct game_ref r = { *g, e };
+			char name[128];
+
+			if (folder && strcmp(game_log_name(r, name, sizeof(name)), folder))
+				continue;
+			(*g)->layer(e, true, NULL, 0);
+			done++;
+		}
+	}
+	if (folder && !done)
+		LOGW(TAG, "reload %s: no such game with an ini", folder);
+	else
+		LOGI(TAG, "reload %s: %d games", folder ? folder : "(all)", done);
+	view_games_publish();
+	view_notify_backend(NOTIFY_GAMES_CHANGED, 0);
+#else
+	(void)folder;
+#endif
+}
+
+static void import_settings(const char *file)
+{
+	char *data;
+
+	if (file[0] != '/' || access(file, R_OK) < 0) {
+		LOGW(TAG, "import-settings %s: %s", file, file[0] != '/' ? "not a full path" : strerror(errno));
+		return;
+	}
+	data = strdup(file);
+	if (data)
+		gui_action_post_data(ACT_IMPORT_SETTINGS, 0, data);
+}
+
 /* A screen "open" names, -1 if none */
 static int screen_by_name(const char *name)
 {
@@ -130,6 +183,10 @@ static void line(char *l)
 			view_game_quit();
 		else if (view_video_minimized() != VIDEO_NONE)
 			view_video_set(VIDEO_NONE);
+	} else if (!strcmp(l, "reload")) {
+		reload(arg && *arg ? arg : NULL);
+	} else if (!strcmp(l, "import-settings") && arg && *arg) {
+		import_settings(arg);
 	} else if (!strcmp(l, "back")) {
 		gui_action_post(ACT_BACK, 0);
 	} else if (!strcmp(l, "open") && arg && screen_by_name(arg) >= 0) {

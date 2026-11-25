@@ -177,6 +177,8 @@ static void build_menu(void)
 	(void)running;
 #endif
 	n_games = n_menu;
+	/* what was found, for the device's tools (games.json) */
+	view_games_publish();
 	sort_games();
 	for (i = 0; i < N_ENTRIES; i++) {
 		const struct gui_ctx *c = view_ctx();
@@ -553,6 +555,12 @@ static void rebuild(void *unused)
 	(void)unused;
 	if (home)	/* still home or the library on screen */
 		screens_rebuild();
+}
+
+void home_games_changed(void)
+{
+	if (home)
+		lv_async_call(rebuild, NULL);
 }
 
 static void on_watch(lv_timer_t *t)

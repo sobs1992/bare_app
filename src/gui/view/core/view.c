@@ -279,6 +279,8 @@ int view_start(const struct view_backend_ops *be, const struct platform *pf)
 	memset(&vcore, 0, sizeof(vcore));
 	vcore.be = be;
 	vcore.pf = pf;
+	game_dirs_set(game_setting("BARE_APP_RUN", pf ? pf->run_dir : NULL),
+		      game_setting("BARE_APP_RECIPES", pf ? pf->recipes : NULL));
 	sem_init(&vcore.ready, 0, 0);
 	err = pthread_create(&vcore.thread, NULL, view_thread, NULL);
 	if (err) {

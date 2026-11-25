@@ -483,6 +483,11 @@ static void backend_notify(const struct gui_notify *n)
 	case NOTIFY_QUIT_HOLD:
 		hold(S_QUIT_HOLD, n->value);
 		return;
+	case NOTIFY_GAMES_CHANGED:
+#ifdef CONFIG_GAMES
+		home_games_changed();
+#endif
+		return;
 	case NOTIFY_POWER_HOLD:
 		hold(S_POWER_HOLD, n->value);
 		return;

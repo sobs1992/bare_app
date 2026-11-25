@@ -296,6 +296,153 @@ static void change_fps_limit(const char *game, int fps)
 		config_unset(key);
 }
 
+/* ---- the settings of games from a file (ACT_IMPORT_SETTINGS) ---------- */
+
+#define IMPORT_MAX 64	/* games of one file */
+
+struct import {
+	char games[IMPORT_MAX][GAME_KEY_LEN];
+	int n;
+};
+
+static bool import_game(struct import *im, const char *game)
+{
+	if (!game_key_ok(game))
+		return false;
+	for (int i = 0; i < im->n; i++)
+		if (!strcmp(im->games[i], game))
+			return true;
+	if (im->n == IMPORT_MAX)
+		return false;
+	snprintf(im->games[im->n++], GAME_KEY_LEN, "%s", game);
+	return true;
+}
+
+static char *trim(char *s)
+{
+	char *e;
+
+	while (*s == ' ' || *s == '\t')
+		s++;
+	e = s + strlen(s);
+	while (e > s && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\n' || e[-1] == '\r'))
+		*--e = '\0';
+	return s;
+}
+
+static bool imported(const struct import *im, const char *game)
+{
+	for (int i = 0; i < im->n; i++)
+		if (!strcmp(im->games[i], game))
+			return true;
+	return false;
+}
+
+/* A "key=value" line of the file into *k, *v; false: none (blank, comment, section) */
+static bool import_line(char *line, char **k, char **v)
+{
+	char *key = trim(line), *eq = strchr(key, '=');
+
+	if (!*key || *key == '#' || *key == ';' || *key == '[' || !eq)
+		return false;
+	*eq = '\0';
+	*k = trim(key);
+	*v = trim(eq + 1);
+	return true;
+}
+
+/* The game a key of the file is about, NULL none */
+static const char *import_key_game(const char *k)
+{
+	if (!strncmp(k, CONTROLS_KEY, strlen(CONTROLS_KEY)))
+		return k + strlen(CONTROLS_KEY);
+	if (!strncmp(k, OPTIONS_KEY, strlen(OPTIONS_KEY)))
+		return k + strlen(OPTIONS_KEY);
+	return NULL;
+}
+
+/*
+ * The games the file names ("game=<key>", "controls.<key>=", "options.<key>=")
+ * lose their own controls and options, then get the file's: nothing else of
+ * the settings changes, whatever else the file says
+ */
+static void import_settings(const char *path)
+{
+	struct import im = { 0 };
+	struct import_out { char key[sizeof(CONTROLS_KEY) + GAME_KEY_LEN]; char text[256]; } *out;
+	char line[512], *k, *v;
+	struct gui_ctx *c;
+	FILE *f = fopen(path, "r");
+	int i, n_out = 0, lines = 0;
+
+	if (!f) {
+		LOGW(TAG, "import %s: cannot be read", path);
+		return;
+	}
+	while (fgets(line, sizeof(line), f)) {
+		const char *game;
+
+		if (!import_line(line, &k, &v))
+			continue;
+		game = !strcmp(k, "game") ? v : import_key_game(k);
+		if (!game || !import_game(&im, game))
+			LOGW(TAG, "import %s: %s left out", path, k);
+	}
+	out = im.n ? calloc(2 * (size_t)im.n, sizeof(*out)) : NULL;
+	if (!out) {
+		fclose(f);
+		LOGW(TAG, "import %s: %s", path, im.n ? "no memory" : "no games in it");
+		return;
+	}
+	/* those games' entries go, then the file's come in */
+	c = ctx_lock();
+	for (i = 0; i < im.n; i++) {
+		struct game_controls *gc = controls_of(c, im.games[i], false);
+		struct game_options *o = options_of(c, im.games[i], false);
+
+		if (gc)
+			*gc = c->settings.controls[--c->settings.ncontrols];
+		if (o)
+			*o = c->settings.options[--c->settings.noptions];
+	}
+	rewind(f);
+	while (fgets(line, sizeof(line), f)) {
+		const char *game;
+
+		if (!import_line(line, &k, &v) || !(game = import_key_game(k)) || !imported(&im, game))
+			continue;
+		if (k[0] == 'c')
+			load_controls(k, v, c);
+		else
+			load_options(k, v, c);
+		lines++;
+	}
+	fclose(f);
+	/* the settings file as the context now says of those games */
+	for (i = 0; i < im.n; i++) {
+		struct game_controls *gc = controls_of(c, im.games[i], false);
+		struct game_options *o = options_of(c, im.games[i], false);
+
+		snprintf(out[n_out].key, sizeof(out[0].key), CONTROLS_KEY "%s", im.games[i]);
+		if (gc)
+			gp_remap_format(&gc->map, out[n_out].text, sizeof(out[0].text));
+		n_out++;
+		snprintf(out[n_out].key, sizeof(out[0].key), OPTIONS_KEY "%s", im.games[i]);
+		if (o)
+			snprintf(out[n_out].text, sizeof(out[0].text), "fps=%d", o->fps_limit);
+		n_out++;
+	}
+	ctx_unlock(CTX_SETTINGS);
+	for (i = 0; i < n_out; i++) {
+		if (out[i].text[0])
+			config_set(out[i].key, out[i].text);
+		else
+			config_unset(out[i].key);
+	}
+	free(out);
+	LOGI(TAG, "import %s: %d games, %d settings", path, im.n, lines);
+}
+
 static int settings_init(const struct control_env *env)
 {
 	const char *lang = env->lang && *env->lang ? env->lang : config_get("lang");
@@ -366,6 +513,11 @@ static void settings_action(const struct gui_action *a)
 	}
 	if (a->type == ACT_SET_FPS_LIMIT) {
 		change_fps_limit(a->str, a->arg);
+		return;
+	}
+	if (a->type == ACT_IMPORT_SETTINGS) {
+		if (a->data)
+			import_settings(a->data);
 		return;
 	}
 	if (!a->str[0] || strchr(a->str, ','))
