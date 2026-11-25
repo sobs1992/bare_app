@@ -228,10 +228,55 @@ static void game_active(void)
 	gui_action_post_str(ACT_GAME_ACTIVE, key);
 }
 
+/*
+ * The game running now for the tools beside bare_app (ACT_GAME_STATE:
+ * ctl_state writes <run>/state.json): once a second while one runs, its
+ * frames a second over the last second as the system monitor's FPS row
+ * counts them, and once when it has ended
+ */
+#define STATE_PERIOD_MS 1000
+static struct ml_timer *state_timer;
+
+static void state_send(void *unused)
+{
+	static uint64_t t[FRAMETIMES_MAX];
+	struct frametimes_summary s;
+	struct game_state *st;
+	uint64_t now = now_us();
+	unsigned n;
+
+	(void)unused;
+	if (!vcore.video_game || !(st = calloc(1, sizeof(*st))))
+		return;
+	game_log_name(vcore.game, st->folder, sizeof(st->folder));
+	st->pid = game_proc_pid(vcore.video_game);
+	st->minimized = vcore.video_minimized;
+	n = frametimes_last(&vcore.frame_times, t, FRAMETIMES_MAX);
+	frametimes_summarize(t, n, now - 1000000, view_video_paced() ? 0 : FRAMETIMES_IDLE_US, &s);
+	st->fps_x10 = s.fps_x10;
+	/* no frame for a second (minimised, held, loading, a still picture):
+	 * the rate is that, not the last stretch's */
+	if (st->minimized || held_for_sleep || !n || now - t[n - 1] > 1000000)
+		st->fps_x10 = 0;
+	gui_action_post_data(ACT_GAME_STATE, 0, st);
+}
+
+static void state_follow(void)
+{
+	if (vcore.video_game && !state_timer) {
+		state_timer = mainloop_add_timer(vcore.ml, STATE_PERIOD_MS, STATE_PERIOD_MS, state_send, NULL);
+	} else if (!vcore.video_game && state_timer) {
+		mainloop_timer_cancel(vcore.ml, state_timer);
+		state_timer = NULL;
+		gui_action_post_data(ACT_GAME_STATE, 0, NULL);	/* it has ended */
+	}
+}
+
 /* What bare_app says of the games (games.json) with the game running now */
 void view_games_publish(void)
 {
 	games_publish(vcore.game, vcore.video_game ? game_proc_pid(vcore.video_game) : 0);
+	state_follow();
 }
 
 /* The game in the layer ends (vcore.game still names it): its saved games

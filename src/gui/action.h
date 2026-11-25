@@ -76,6 +76,16 @@ enum gui_action_type {
 	ACT_IMPORT_SETTINGS,	/* data = the path of a file of "controls.<key>=", "options.<key>=",
 				 * "game=<key>" lines: those games' controls and options
 				 * replaced by the file's (ctl_settings) */
+	ACT_GAME_STATE,		/* data = struct game_state of the game running, once a second;
+				 * NULL once it has ended: <run>/state.json (ctl_state) */
+};
+
+/* ACT_GAME_STATE: what the view knows of the game running now */
+struct game_state {
+	char folder[128];	/* game_log_name() */
+	int pid;		/* its process (group) */
+	int fps_x10;		/* frames a second * 10 over the last second, -1 unknown */
+	bool minimized;
 };
 
 /* ACT_SET_CONTROL: button of the device, enum gp_button it is for the game (GP_NONE: none) */

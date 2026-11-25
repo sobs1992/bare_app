@@ -131,8 +131,9 @@ add_if(CONFIG_SCREEN_FILES      src/services/files.c src/gui/control/ctl_files.c
 add_if(CONFIG_SCREEN_TASKS      src/services/tasks.c src/gui/control/ctl_tasks.c)
 add_if(CONFIG_SCREEN_BATTERY    src/services/battlog.c src/gui/control/ctl_battery.c
 				src/gui/view/core/battgraph.c)
-if(CONFIG_SCREEN_TASKS AND NOT CONFIG_SYSMON)
-	list(APPEND CORE_SOURCES src/services/sysmon.c)	# its readings of the cores, memory...
+if((CONFIG_SCREEN_TASKS OR CONFIG_GAMES) AND NOT CONFIG_SYSMON)
+	# its readings of the cores, memory... (the tasks screen, ctl_state)
+	list(APPEND CORE_SOURCES src/services/sysmon.c)
 endif()
 add_if(CONFIG_STREAM            src/stream/stream.c src/stream/rtp.c src/stream/ts.c src/stream/h264.c src/stream/h264_v4l2.c
 				src/media/mailbox.c src/drivers/pcm_alsa.c)
@@ -142,7 +143,8 @@ list(APPEND CORE_SOURCES src/games/games.c)
 # snapshots and the stream compose the layers
 list(APPEND CORE_SOURCES src/media/shot.c)
 add_if(CONFIG_GAMES             src/games/game_proc.c src/games/game_log.c src/games/game_errors.c
-				 src/gui/control/ctl_report.c src/gui/control/ctl_backup.c)
+				 src/gui/control/ctl_report.c src/gui/control/ctl_backup.c
+				 src/gui/control/ctl_state.c)
 if(CONFIG_DISPLAY_DRM OR CONFIG_DISPLAY_FBDEV)
 	list(APPEND CORE_SOURCES src/drivers/blit.c src/drivers/console.c)
 elseif(CONFIG_BUILD_TESTS)
@@ -342,6 +344,10 @@ if(CONFIG_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
 			COMMAND ${CMAKE_COMMAND} -DBARE_APP=$<TARGET_FILE:bare_app>
 				-DGAMES_DIR=${CMAKE_CURRENT_BINARY_DIR}/test-games
 				-P ${CMAKE_CURRENT_SOURCE_DIR}/tests/game_layer.cmake)
+		add_test(NAME game_state
+			COMMAND ${CMAKE_COMMAND} -DBARE_APP=$<TARGET_FILE:bare_app>
+				-DGAMES_DIR=${CMAKE_CURRENT_BINARY_DIR}/test-games
+				-P ${CMAKE_CURRENT_SOURCE_DIR}/tests/game_state.cmake)
 		add_test(NAME game_log
 			COMMAND ${CMAKE_COMMAND} -DBARE_APP=$<TARGET_FILE:bare_app>
 				-DGAMES_DIR=${CMAKE_CURRENT_BINARY_DIR}/test-games

@@ -124,6 +124,7 @@ const char *action_name(enum gui_action_type type)
 	case ACT_MEMCAL_CLEAR:   return "memcal-clear";
 	case ACT_GAME_ENDED:     return "game-ended";
 	case ACT_IMPORT_SETTINGS: return "import-settings";
+	case ACT_GAME_STATE:     return "game-state";
 	case ACT_OPEN_SCREEN:    return "open-screen";
 	case ACT_SET_BRIGHTNESS: return "set-brightness";
 	case ACT_SET_LANG:       return "set-lang";
