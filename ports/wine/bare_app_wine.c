@@ -195,7 +195,7 @@ static const char *const mouse_actions[] = { "lbutton", "rbutton", "mbutton", "w
 /* "lbutton", "wheelup", "esc", "ctrl+s", "none" */
 static int parse_action(const char *value, struct action *a)
 {
-	char buf[64], *p, *save = NULL;
+	char buf[64], *p;
 	int vk;
 
 	memset(a, 0, sizeof(*a));
@@ -230,11 +230,24 @@ static int parse_action(const char *value, struct action *a)
 	}
 	snprintf(buf, sizeof(buf), "%s", value);
 	a->kind = ACT_KEYS;
-	/* "+" alone is a key name too: kp+ */
-	for (p = strtok_r(buf, "+", &save); p; p = strtok_r(NULL, "+", &save)) {
-		if ((vk = key_vk(p)) < 0 || a->count == 4)
+	/* keys joined by "+"; the "+" of kp+ is its name's (kp+, ctrl+kp+, kp++shift) */
+	for (p = buf; *p;) {
+		size_t n = strcspn(p, "+");
+		char sep;
+
+		if (n == 2 && !strncmp(p, "kp", 2) && p[2] == '+')
+			n = 3;
+		sep = p[n];
+		if (sep && sep != '+')
 			return -1;
-		a->vk[a->count++] = vk;
+		p[n] = '\0';
+		if (n && ((vk = key_vk(p)) < 0 || a->count == 4))
+			return -1;
+		if (n)
+			a->vk[a->count++] = vk;
+		if (!sep)
+			break;
+		p += n + 1;
 	}
 	return a->count ? 0 : -1;
 }
