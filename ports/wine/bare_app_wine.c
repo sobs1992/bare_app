@@ -2,6 +2,8 @@
  * bare_app_wine: a Windows game under Wine as a game of bare_app.
  *
  *   bare_app_wine <game directory>
+ *   bare_app_wine --actions     what [keys] takes (print_actions())
+ *   bare_app_wine --defaults    what a wine.ini without a key gets
  *
  * Started by bare_app's src/games/wine.c with the socket and the frame
  * memory of game_ipc.h. Reads <game directory>/wine.ini (see wine.ini in
@@ -179,6 +181,17 @@ static int key_vk(const char *name)
 	return -1;
 }
 
+/* pad_<name>: the gamepad's buttons (enum wb_pad_button), its triggers */
+static const char *const pad_names[] = {
+	[WB_PAD_A] = "a", [WB_PAD_B] = "b", [WB_PAD_X] = "x", [WB_PAD_Y] = "y",
+	[WB_PAD_LB] = "lb", [WB_PAD_RB] = "rb", [WB_PAD_BACK] = "back",
+	[WB_PAD_START] = "start", [WB_PAD_LS] = "ls", [WB_PAD_RS] = "rs",
+	[PAD_LT] = "lt", [PAD_RT] = "rt",
+};
+
+/* The mouse's actions (parse_action()) */
+static const char *const mouse_actions[] = { "lbutton", "rbutton", "mbutton", "wheelup", "wheeldown" };
+
 /* "lbutton", "wheelup", "esc", "ctrl+s", "none" */
 static int parse_action(const char *value, struct action *a)
 {
@@ -199,16 +212,10 @@ static int parse_action(const char *value, struct action *a)
 		return 0;
 	}
 	if (!strncmp(value, "pad_", 4)) {
-		static const char *const names[] = {
-			[WB_PAD_A] = "a", [WB_PAD_B] = "b", [WB_PAD_X] = "x", [WB_PAD_Y] = "y",
-			[WB_PAD_LB] = "lb", [WB_PAD_RB] = "rb", [WB_PAD_BACK] = "back",
-			[WB_PAD_START] = "start", [WB_PAD_LS] = "ls", [WB_PAD_RS] = "rs",
-			[PAD_LT] = "lt", [PAD_RT] = "rt",
-		};
 		unsigned i;
 
-		for (i = 0; i < sizeof(names) / sizeof(names[0]); i++)
-			if (names[i] && !strcmp(value + 4, names[i])) {
+		for (i = 0; i < sizeof(pad_names) / sizeof(pad_names[0]); i++)
+			if (pad_names[i] && !strcmp(value + 4, pad_names[i])) {
 				a->kind = ACT_PAD;
 				a->pad = i;
 				cfg.pad = true;
@@ -254,12 +261,30 @@ static void add_mode(struct wb_mode m)
 		cfg.modes[cfg.mode_count++] = m;
 }
 
+/* What stick, rstick and dpad may be (wine.ini [keys]), and which of them
+ * takes it: the one table of parse_stick() and --actions */
+static const struct { const char *name; enum stick_use use; const char *takes; } stick_uses[] = {
+	{ "mouse", STICK_MOUSE, "stick,rstick,dpad" }, { "arrows", STICK_ARROWS, "stick,rstick,dpad" },
+	{ "wheel", STICK_WHEEL, "stick,rstick" }, { "numpad", STICK_NUMPAD, "rstick" },
+	{ "turn", STICK_TURN, "rstick" }, { "scroll", STICK_SCROLL, "rstick,dpad" },
+	{ "pad", STICK_PAD, "stick,rstick,dpad" }, { "none", STICK_NONE, "stick,rstick" },
+};
+#define STICK_USES (sizeof(stick_uses) / sizeof(stick_uses[0]))
+
 static enum stick_use parse_stick(const char *v)
 {
-	return !strcmp(v, "mouse") ? STICK_MOUSE : !strcmp(v, "arrows") ? STICK_ARROWS :
-	       !strcmp(v, "wheel") ? STICK_WHEEL : !strcmp(v, "numpad") ? STICK_NUMPAD :
-	       !strcmp(v, "turn") ? STICK_TURN : !strcmp(v, "scroll") ? STICK_SCROLL :
-	       !strcmp(v, "pad") ? STICK_PAD : STICK_NONE;
+	for (size_t i = 0; i < STICK_USES; i++)
+		if (!strcmp(v, stick_uses[i].name))
+			return stick_uses[i].use;
+	return STICK_NONE;
+}
+
+static const char *stick_use_name(enum stick_use u)
+{
+	for (size_t i = 0; i < STICK_USES; i++)
+		if (stick_uses[i].use == u)
+			return stick_uses[i].name;
+	return "none";
 }
 
 static char *trim(char *s)
@@ -304,6 +329,65 @@ static void set_defaults(void)
 		parse_action(gp_button_name(GP_UP + i), &cfg.stick_dir[0][i]);
 		parse_action(gp_button_name(GP_UP + i), &cfg.stick_dir[1][i]);
 	}
+}
+
+/*
+ * --actions: what [keys] takes, a line each, "GROUP<tab>NAME" (GROUP key,
+ * mouse, pad, special) and "stick<tab>NAME<tab>WHERE" (what stick, rstick,
+ * dpad may be, WHERE of them): for the web service's editor
+ * (docs/web-service-plan.md, stage 4). The keys are what key_vk() takes;
+ * keys pressed together are written with "+" (ctrl+s).
+ */
+static void print_actions(void)
+{
+	size_t i;
+	int c;
+
+	printf("special\tnone\nspecial\tmagnify\n");
+	for (i = 0; i < sizeof(mouse_actions) / sizeof(mouse_actions[0]); i++)
+		printf("mouse\t%s\n", mouse_actions[i]);
+	for (i = 0; i < sizeof(pad_names) / sizeof(pad_names[0]); i++)
+		if (pad_names[i])
+			printf("pad\tpad_%s\n", pad_names[i]);
+	for (i = 0; i < sizeof(key_names) / sizeof(key_names[0]); i++)
+		printf("key\t%s\n", key_names[i].name);
+	for (c = 'a'; c <= 'z'; c++)
+		printf("key\t%c\n", c);
+	for (c = '0'; c <= '9'; c++)
+		printf("key\t%c\n", c);
+	for (c = 1; c <= 24; c++)
+		printf("key\tf%d\n", c);
+	for (c = 0; c <= 9; c++)
+		printf("key\tkp%d\n", c);
+	printf("key\tkp.\n");
+	for (i = 0; i < STICK_USES; i++)
+		printf("stick\t%s\t%s\n", stick_uses[i].name, stick_uses[i].takes);
+}
+
+/* --defaults: what set_defaults() gives, as wine.ini lines (the keys a
+ * wine.ini need not have) */
+static void print_defaults(void)
+{
+	unsigned i;
+	int b;
+
+	set_defaults();
+	printf("; bare_app_wine's defaults: what a wine.ini without these keys gets\n");
+	printf("mode = %ux%u\n", cfg.mode.width, cfg.mode.height);
+	for (i = 0; i < cfg.mode_count; i++)
+		printf("modes = %ux%u\n", cfg.modes[i].width, cfg.modes[i].height);
+	printf("scale = %s\nmouse = %s\ncursor = %s\ngamma = %.1f\nesc_delay = 0\n",
+	       cfg.fill ? "fill" : "aspect", cfg.relative ? "relative" : "absolute",
+	       cfg.no_cursor ? "hidden" : "shown", cfg.gamma);
+	printf("\n[keys]\nstick = %s\nrstick = %s\ndpad = %s\narrows = %s\n", stick_use_name(cfg.lstick),
+	       stick_use_name(cfg.rstick), stick_use_name(cfg.dpad), cfg.cursor_keys ? "cursor" : "keypad");
+	printf("cursor_speed = %.1f\nmouse_speed = %.1f\nedge_zone = %d\n", cfg.cursor_speed,
+	       cfg.mouse_speed, cfg.edge_zone);
+	for (i = 0; i < WINE_DEFAULT_KEYS; i++)
+		if ((b = gp_button_from_name(wine_default_keys[i].control)) != GP_NONE)
+			printf("%s = %s\n", wine_default_keys[i].control, wine_default_keys[i].action);
+	for (b = 0; b < 8; b++)
+		printf("%s = %s\n", stick_dir_names[b / 4][b % 4], gp_button_name(GP_UP + b % 4));
 }
 
 static int read_ini(const char *path)
@@ -3031,8 +3115,16 @@ int main(int argc, char **argv)
 	setvbuf(stderr, NULL, _IOLBF, 0);
 	clock_gettime(CLOCK_MONOTONIC, &started);
 	trace = getenv("BARE_APP_WINE_TRACE") != NULL;
+	if (argc == 2 && !strcmp(argv[1], "--actions")) {
+		print_actions();
+		return 0;
+	}
+	if (argc == 2 && !strcmp(argv[1], "--defaults")) {
+		print_defaults();
+		return 0;
+	}
 	if (argc != 2) {
-		fprintf(stderr, "usage: bare_app_wine <game directory>\n");
+		fprintf(stderr, "usage: bare_app_wine <game directory> | --actions | --defaults\n");
 		return 2;
 	}
 	if (open_shm() < 0)

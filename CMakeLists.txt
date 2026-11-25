@@ -315,6 +315,11 @@ if(CONFIG_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
 		target_link_libraries(test_bt PRIVATE bare_app_core m)
 		add_test(NAME bt COMMAND test_bt)
 	endif()
+	if(CONFIG_GAME_WINE)
+		add_test(NAME wine_actions
+			COMMAND ${CMAKE_COMMAND} -DWINE=$<TARGET_FILE:bare_app_wine>
+				-P ${CMAKE_CURRENT_SOURCE_DIR}/tests/wine_actions.cmake)
+	endif()
 	add_test(NAME headless_smoke
 		COMMAND ${CMAKE_COMMAND} -DBARE_APP=$<TARGET_FILE:bare_app>
 			-P ${CMAKE_CURRENT_SOURCE_DIR}/tests/headless_smoke.cmake)
