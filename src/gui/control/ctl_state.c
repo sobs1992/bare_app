@@ -9,15 +9,14 @@
  *   {"running": "<folder>"|null, "pid": N, "minimized": bool,
  *    "fps": F|null, "cpu_pct": N|null, "cpu_total": N|null, "gpu_pct": N|null,
  *    "gpu_mhz": N, "mem_mb": N|null, "mem_used_mb": N,
- *    "stream": {"running": bool, "viewers": N, "kbps": N, "sound": bool,
- *               "sound_direct": bool}, "time": <epoch s>}
+ *    "stream": {"running": bool, "viewers": N, "kbps": N, "sound": bool},
+ *    "time": <epoch s>}
  * cpu_pct is of one CPU (a game's threads and processes add up), null
  * while unknown (the first second). The readings are taken only while a
  * game runs: nothing is read otherwise. While the stream runs the file is
  * written once a second as well, "running": null without a game.
  * "sound": the game's sound goes into the stream (it was started while the
- * sound's route ran: audio/route.h); "sound_direct": it never does (a
- * Windows game plays to the device itself); both false without a game.
+ * sound's route ran: audio/route.h), false without a game.
  */
 #include <errno.h>
 #include <limits.h>
@@ -126,8 +125,7 @@ static void write_state(const struct game_state *st)
 	fprintf(f, ", \"stream\": {\"running\": %s, \"viewers\": %d, \"kbps\": %d",
 		st && st->stream ? "true" : "false", st && st->stream ? st->stream_viewers : 0,
 		st && st->stream ? st->stream_kbps : 0);
-	fprintf(f, ", \"sound\": %s, \"sound_direct\": %s}", game && st->sound ? "true" : "false",
-		game && st->sound_direct ? "true" : "false");
+	fprintf(f, ", \"sound\": %s}", game && st->sound ? "true" : "false");
 	fprintf(f, ", \"time\": %lld}\n", (long long)time(NULL));
 	bad = ferror(f);
 	if (fclose(f) != 0 || bad || rename(tmp, path) < 0) {

@@ -11,3 +11,12 @@
  * applied: bare_app_wine reads the game's wine.ini, as before layers).
  */
 bool wine_effective_ini(int entry, char *buf, size_t size);
+
+/*
+ * What entry's bare_app_wine is started with besides ours (the prefix, its
+ * cache, Wine's programs, the effective ini; ALSA_CARD and ALSA_PCM_DEVICE
+ * of game_env.pcm: the sound where bare_app sends the games')
+ */
+struct game_env;
+struct game_vars;
+void wine_vars(int entry, const struct game_env *ge, struct game_vars *env);

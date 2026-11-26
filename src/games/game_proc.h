@@ -98,3 +98,9 @@ void game_vars_add(struct game_vars *gv, const char *fmt, ...) __attribute__((fo
 /* SDL's sound on the ALSA PCM device node pcm (AUDIODEV), none if NULL;
  * the device name alsa-lib opens into alsa (may be NULL) */
 void game_vars_sdl_audio(struct game_vars *gv, const char *pcm, char *alsa, size_t size);
+/* alsa-lib's "default" on the card of the ALSA PCM device node pcm
+ * ("/dev/snd/pcmC1D0p": ALSA_CARD=1, ALSA_PCM_DEVICE=0; alsa.conf takes the
+ * default card, and hw's and plughw's device, from them), for a program
+ * that names no device of its own (Wine's winealsa); nothing if pcm is NULL
+ * or no such node */
+void game_vars_alsa_default(struct game_vars *gv, const char *pcm);

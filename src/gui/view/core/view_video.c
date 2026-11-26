@@ -270,9 +270,8 @@ static void state_send(void *unused)
 	}
 	game_log_name(vcore.game, st->folder, sizeof(st->folder));
 	st->pid = game_proc_pid(vcore.video_game);
-	st->sound_direct = vcore.game.def && vcore.game.def->sound_direct;
 #ifdef CONFIG_AUDIO_ROUTE
-	st->sound = vcore.route_game && !st->sound_direct;
+	st->sound = vcore.route_game;
 #endif
 	st->minimized = vcore.video_minimized;
 	n = frametimes_last(&vcore.frame_times, t, FRAMETIMES_MAX);

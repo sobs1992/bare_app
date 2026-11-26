@@ -5421,6 +5421,50 @@ static int wine_entry(const char *folder)
  * real scan (game_entries(rescan)), game_def.layer (what FIFO "reload"
  * calls) and what wine_start hands bare_app_wine (wine_effective_ini())
  */
+/* var of a game_vars: its value, NULL if it is not there */
+static const char *var_of(const struct game_vars *v, const char *name)
+{
+	size_t n = strlen(name);
+
+	for (int k = 0; k < v->n; k++)
+		if (!strncmp(v->v[k], name, n) && v->v[k][n] == '=')
+			return v->v[k] + n + 1;
+	return NULL;
+}
+
+/* A Windows game's sound where bare_app sends the games' (game_env.pcm):
+ * winealsa plays to alsa-lib's "default", whose card (and hw's device)
+ * alsa.conf takes from ALSA_CARD, ALSA_PCM_DEVICE */
+static void wine_sound_vars(int i)
+{
+	struct game_env loop = { .pcm = "/dev/snd/pcmC1D0p" }, dev = { .pcm = "/dev/snd/pcmC0D0p" };
+	struct game_env odd = { .pcm = "/dev/snd/pcmC2D3p" }, none = { 0 }, bad = { .pcm = "/dev/dsp" };
+	struct game_vars v = { 0 };
+	const char *c, *d;
+
+	wine_vars(i, &loop, &v);	/* the route runs: the loopback */
+	c = var_of(&v, "ALSA_CARD");
+	d = var_of(&v, "ALSA_PCM_DEVICE");
+	CHECK(c && !strcmp(c, "1") && d && !strcmp(d, "0"));
+	CHECK(var_of(&v, "BARE_APP_WINE_PREFIX") != NULL);	/* the rest as before */
+	memset(&v, 0, sizeof(v));
+	wine_vars(i, &dev, &v);		/* it does not: the device, as "default" was */
+	c = var_of(&v, "ALSA_CARD");
+	CHECK(c && !strcmp(c, "0"));
+	memset(&v, 0, sizeof(v));
+	wine_vars(i, &odd, &v);
+	c = var_of(&v, "ALSA_CARD");
+	d = var_of(&v, "ALSA_PCM_DEVICE");
+	CHECK(c && !strcmp(c, "2") && d && !strcmp(d, "3"));
+	memset(&v, 0, sizeof(v));
+	wine_vars(i, &none, &v);	/* no sound device: nothing of ALSA */
+	CHECK(!var_of(&v, "ALSA_CARD") && !var_of(&v, "ALSA_PCM_DEVICE"));
+	CHECK(var_of(&v, "BARE_APP_WINE_PREFIX") != NULL);
+	memset(&v, 0, sizeof(v));
+	wine_vars(i, &bad, &v);		/* no ALSA node */
+	CHECK(!var_of(&v, "ALSA_CARD") && !var_of(&v, "ALSA_PCM_DEVICE"));
+}
+
 static void test_ini_layer(void)
 {
 	extern const struct game_def game_wine;
@@ -5450,6 +5494,7 @@ static void test_ini_layer(void)
 	CHECK(!wine_effective_ini(i, eff, sizeof(eff)));
 	CHECK(!lexists(root, "run/ini/pirates.ini"));
 	CHECK(!strcmp(game_title((struct game_ref){ &game_wine, i }), "Pirates"));
+	wine_sound_vars(i);
 
 	/* a scalar: replaced once, the rest as it was; the file starts with
 	 * where it came from; bare_app_wine is given it */
@@ -6517,9 +6562,8 @@ static void test_ctl_saves(void)
 #endif
 
 #ifdef CONFIG_GAMES
-/* state.json (ctl_state): the stream's "sound" and "sound_direct" as the view
- * says them while a game runs, both false without a game whatever the view
- * left in them; the Windows games' definition plays to the device itself */
+/* state.json (ctl_state): the stream's "sound" as the view says it while a
+ * game runs, false without a game whatever the view left in it */
 static void state_of(const char *run, const struct game_state *st, char *text, size_t size)
 {
 	struct gui_action a = { .type = ACT_GAME_STATE, .data = (void *)st };
@@ -6553,42 +6597,25 @@ static void test_ctl_state_sound(void)
 	st.sound = true;
 	state_of(run, &st, text, sizeof(text));
 	CHECK(strstr(text, "\"stream\": {\"running\": true, \"viewers\": 1, \"kbps\": 3000, "
-			   "\"sound\": true, \"sound_direct\": false}, \"time\": ") != NULL);
+			   "\"sound\": true}, \"time\": ") != NULL);
 	/* started before it */
 	st.sound = false;
 	state_of(run, &st, text, sizeof(text));
-	CHECK(strstr(text, "\"kbps\": 3000, \"sound\": false, \"sound_direct\": false}") != NULL);
-	/* a game that plays to the device itself */
-	st.sound_direct = true;
-	state_of(run, &st, text, sizeof(text));
-	CHECK(strstr(text, "\"sound\": false, \"sound_direct\": true}") != NULL);
-	/* no game (the stream alone): neither */
+	CHECK(strstr(text, "\"kbps\": 3000, \"sound\": false}") != NULL);
+	/* no game (the stream alone): no sound of one */
 	st.folder[0] = '\0';
 	st.sound = true;
 	state_of(run, &st, text, sizeof(text));
 	CHECK(strstr(text, "{\"running\": null") == text);
-	CHECK(strstr(text, "\"kbps\": 3000, \"sound\": false, \"sound_direct\": false}") != NULL);
+	CHECK(strstr(text, "\"kbps\": 3000, \"sound\": false}") != NULL);
 	/* nothing at all (both have ended) */
 	state_of(run, NULL, text, sizeof(text));
-	CHECK(strstr(text, "\"stream\": {\"running\": false, \"viewers\": 0, \"kbps\": 0, "
-			   "\"sound\": false, \"sound_direct\": false}") != NULL);
+	CHECK(strstr(text, "\"stream\": {\"running\": false, \"viewers\": 0, \"kbps\": 0, \"sound\": false}") != NULL);
 	ctl_state.deinit();
 	unsetenv("BARE_APP_RUN");
 	snprintf(path, sizeof(path), "%s/state.json", run);
 	unlink(path);
 	CHECK(rmdir(run) == 0);		/* no temporary left */
-	/* only the Windows games play past the device they are given */
-	int wine = 0;
-
-	for (int i = 0; games[i]; i++) {
-		bool is_wine = !strcmp(games[i]->id, "wine");
-
-		wine += is_wine;
-		CHECK(games[i]->sound_direct == is_wine);
-	}
-#ifdef CONFIG_GAME_WINE
-	CHECK(wine == 1);
-#endif
 }
 #endif
 

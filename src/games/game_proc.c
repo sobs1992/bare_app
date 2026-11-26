@@ -522,6 +522,16 @@ void game_vars_add(struct game_vars *gv, const char *fmt, ...)
 	gv->used += (size_t)n + 1;
 }
 
+void game_vars_alsa_default(struct game_vars *gv, const char *pcm)
+{
+	unsigned card, dev;
+
+	if (!pcm || sscanf(pcm, "/dev/snd/pcmC%uD%up", &card, &dev) != 2)
+		return;
+	game_vars_add(gv, "ALSA_CARD=%u", card);
+	game_vars_add(gv, "ALSA_PCM_DEVICE=%u", dev);
+}
+
 void game_vars_sdl_audio(struct game_vars *gv, const char *pcm, char *alsa, size_t size)
 {
 	char name[32];

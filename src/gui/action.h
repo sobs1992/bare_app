@@ -108,10 +108,8 @@ struct game_state {
 	int stream_viewers;	/* its players */
 	int stream_kbps;	/* the bit rate it aims at */
 	/* the game's sound goes into the loopback, so into the stream: it was
-	 * started while the route ran (audio/route.h) and plays to the device
-	 * it was given; false without a game */
+	 * started while the route ran (audio/route.h); false without a game */
 	bool sound;
-	bool sound_direct;	/* its sound never goes there (game_def) */
 };
 
 /* ACT_SET_CONTROL: button of the device, enum gp_button it is for the game (GP_NONE: none) */

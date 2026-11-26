@@ -445,6 +445,36 @@ bool wine_effective_ini(int i, char *buf, size_t size)
 	return true;
 }
 
+void wine_vars(int i, const struct game_env *ge, struct game_vars *env)
+{
+	struct wine_game *g = &found[i];
+
+	/* the layer as it is now: merged again into the effective file, which
+	 * bare_app_wine reads instead of the game's wine.ini (paths in it stay
+	 * relative to the game's directory, its argument) */
+	read_ini(g, false);
+	const char *prefix = game_setting("BARE_APP_WINE_PREFIX", CONFIG_GAME_WINE_PREFIX);
+	const char *slash = strrchr(prefix, '/');
+
+	game_vars_add(env, "BARE_APP_WINE_PREFIX=%s", prefix);
+	/* Mesa's compiled shaders (and GStreamer's registry) beside the prefix,
+	 * /data/wine/cache, kept from one start to the next: not in ~/.cache
+	 * on the system partition, which a reflash wipes. A game's shaders are
+	 * compiled once, the first time each effect is drawn, then read back */
+	game_vars_add(env, "XDG_CACHE_HOME=%.*s/cache",
+		      slash && slash != prefix ? (int)(slash - prefix) : (int)strlen(prefix), prefix);
+	game_vars_add(env, "BARE_APP_WINE_BIN=%s", game_setting("BARE_APP_WINE_BIN", CONFIG_GAME_WINE_BIN));
+	{
+		char out[PATH_MAX];
+
+		if (wine_effective_ini(i, out, sizeof(out)))
+			game_vars_add(env, "BARE_APP_WINE_INI=%s", out);
+	}
+	/* the sound where bare_app sends the games' (the loopback while the
+	 * route runs, the device otherwise): winealsa plays to "default" */
+	game_vars_alsa_default(env, ge->pcm);
+}
+
 static struct game_proc *wine_start(int i, const struct game_env *ge)
 {
 	char host[PATH_MAX];
@@ -458,28 +488,8 @@ static struct game_proc *wine_start(int i, const struct game_env *ge)
 		return NULL;
 	}
 	g = &found[i];
-	/* the layer as it is now: merged again into the effective file, which
-	 * bare_app_wine reads instead of the game's wine.ini (paths in it stay
-	 * relative to the game's directory, its argument) */
-	read_ini(g, false);
+	wine_vars(i, ge, &env);
 	game_proc_sibling(HOST, host, sizeof(host));
-	const char *prefix = game_setting("BARE_APP_WINE_PREFIX", CONFIG_GAME_WINE_PREFIX);
-	const char *slash = strrchr(prefix, '/');
-
-	game_vars_add(&env, "BARE_APP_WINE_PREFIX=%s", prefix);
-	/* Mesa's compiled shaders (and GStreamer's registry) beside the prefix,
-	 * /data/wine/cache, kept from one start to the next: not in ~/.cache
-	 * on the system partition, which a reflash wipes. A game's shaders are
-	 * compiled once, the first time each effect is drawn, then read back */
-	game_vars_add(&env, "XDG_CACHE_HOME=%.*s/cache",
-		      slash && slash != prefix ? (int)(slash - prefix) : (int)strlen(prefix), prefix);
-	game_vars_add(&env, "BARE_APP_WINE_BIN=%s", game_setting("BARE_APP_WINE_BIN", CONFIG_GAME_WINE_BIN));
-	{
-		char out[PATH_MAX];
-
-		if (wine_effective_ini(i, out, sizeof(out)))
-			game_vars_add(&env, "BARE_APP_WINE_INI=%s", out);
-	}
 
 	char *const argv[] = { (char *)HOST, (char *)g->dir, NULL };
 	struct game_spawn s = { .log = ge->log, .path = host, .argv = argv, .env = env.v, .dir = g->dir,
@@ -532,8 +542,6 @@ static int wine_layer(int i, bool again, char *err, size_t err_size)
 const struct game_def game_wine = {
 	.id = "wine",
 	.hint = S_WINE_HINT,
-	/* bare_app_wine names no sound device: winealsa plays to "default" */
-	.sound_direct = true,
 	.entries = wine_entries,
 	.info = wine_info,
 	.missing = wine_missing,
