@@ -105,6 +105,12 @@ struct platform {
 	 * computer's (Wi-Fi; the SDK's bare-web reads it): six digits written
 	 * there (mode 0600) when its settings screen first opens. NULL: none */
 	const char *web_pin;
+	/* Starts and stops that server: "<script> up" (whatever the mode the
+	 * system started it by), "<script> stop" (the SDK's /etc/init.d/S43web,
+	 * which at the start of the system starts it only when /data/bare-web.mode
+	 * says "always"); bare_app keeps it on or off by the setting "web".
+	 * NULL: the platform has none (no setting) */
+	const char *web_service;
 	/* settings file ("~/" = $HOME), NULL: nothing is kept between runs */
 	const char *config_path;
 	/* the battery's history ("~/" = $HOME): "<path>.hist", "<path>.procs"

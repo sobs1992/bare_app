@@ -1,5 +1,6 @@
 /* Host unit tests for the toolkit independent core. */
 #include <math.h>
+#include <signal.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -5447,6 +5448,375 @@ static void test_ctl_web(void)
 	rmdir(root);
 }
 
+/* ---- ctl_web: the server kept on or off ------------------------------------ */
+
+static void test_web_rule(void)
+{
+	struct web_rule w;
+	const int64_t D = WEB_STOP_DELAY_MS, R = WEB_RETRY_MS;
+
+	/* always: started when not running; a start that did not hold, again
+	 * only after WEB_RETRY_MS; never stopped */
+	web_rule_init(&w);
+	CHECK(web_rule_step(&w, WEB_MODE_ALWAYS, false, false, false, 1000) == WEB_STEP_START);
+	CHECK(web_rule_step(&w, WEB_MODE_ALWAYS, false, false, false, 1000 + R - 1) == WEB_STEP_NONE);
+	CHECK(web_rule_step(&w, WEB_MODE_ALWAYS, false, false, false, 1000 + R) == WEB_STEP_START);
+	CHECK(web_rule_step(&w, WEB_MODE_ALWAYS, false, true, false, 50000) == WEB_STEP_NONE);
+	CHECK(web_rule_step(&w, WEB_MODE_ALWAYS, true, true, true, 60000) == WEB_STEP_NONE);
+	/* off: stopped at once, not while busy, nothing when not running */
+	web_rule_init(&w);
+	CHECK(web_rule_step(&w, WEB_MODE_OFF, true, true, true, 1000) == WEB_STEP_NONE);
+	CHECK(web_rule_step(&w, WEB_MODE_OFF, true, true, false, 1001) == WEB_STEP_STOP);
+	CHECK(web_rule_step(&w, WEB_MODE_OFF, true, false, false, 1002) == WEB_STEP_NONE);
+	/* auto: started with a reason, kept while it lasts */
+	web_rule_init(&w);
+	CHECK(web_rule_step(&w, WEB_MODE_AUTO, false, false, false, 1000) == WEB_STEP_NONE);
+	CHECK(web_rule_step(&w, WEB_MODE_AUTO, true, false, false, 2000) == WEB_STEP_START);
+	CHECK(web_rule_step(&w, WEB_MODE_AUTO, true, true, false, 4000) == WEB_STEP_NONE);
+	/* the reason gone: stopped after WEB_STOP_DELAY_MS, not before */
+	CHECK(web_rule_step(&w, WEB_MODE_AUTO, false, true, false, 10000) == WEB_STEP_NONE);
+	CHECK(web_rule_step(&w, WEB_MODE_AUTO, false, true, false, 10000 + D - 1) == WEB_STEP_NONE);
+	CHECK(web_rule_step(&w, WEB_MODE_AUTO, false, true, false, 10000 + D) == WEB_STEP_STOP);
+	/* a cable plugged out and in within the delay: kept; out again: the delay anew */
+	web_rule_init(&w);
+	CHECK(web_rule_step(&w, WEB_MODE_AUTO, false, true, false, 0) == WEB_STEP_NONE);
+	CHECK(web_rule_step(&w, WEB_MODE_AUTO, true, true, false, D - 2000) == WEB_STEP_NONE);
+	CHECK(web_rule_step(&w, WEB_MODE_AUTO, false, true, false, D - 1000) == WEB_STEP_NONE);
+	CHECK(web_rule_step(&w, WEB_MODE_AUTO, false, true, false, D + 1000) == WEB_STEP_NONE);
+	CHECK(web_rule_step(&w, WEB_MODE_AUTO, false, true, false, 2 * D - 1000) == WEB_STEP_STOP);
+	/* busy when it is due: kept until the job ends */
+	web_rule_init(&w);
+	CHECK(web_rule_step(&w, WEB_MODE_AUTO, false, true, true, 0) == WEB_STEP_NONE);
+	CHECK(web_rule_step(&w, WEB_MODE_AUTO, false, true, true, D + 5000) == WEB_STEP_NONE);
+	CHECK(web_rule_step(&w, WEB_MODE_AUTO, false, true, false, D + 7000) == WEB_STEP_STOP);
+	/* the mode changed to auto without a reason: stopped at once, no delay */
+	web_rule_init(&w);
+	CHECK(web_rule_step(&w, WEB_MODE_ALWAYS, false, true, false, 0) == WEB_STEP_NONE);
+	web_rule_changed(&w);
+	CHECK(web_rule_step(&w, WEB_MODE_AUTO, false, true, false, 100) == WEB_STEP_STOP);
+	/* ...but only that step: the next loss of the reason waits again */
+	CHECK(web_rule_step(&w, WEB_MODE_AUTO, true, false, false, 200) == WEB_STEP_START);
+	CHECK(web_rule_step(&w, WEB_MODE_AUTO, false, true, false, 300) == WEB_STEP_NONE);
+	CHECK(web_rule_step(&w, WEB_MODE_AUTO, false, true, false, 300 + D) == WEB_STEP_STOP);
+	/* a changed mode starts again at once (no retry pause of the old one) */
+	web_rule_init(&w);
+	CHECK(web_rule_step(&w, WEB_MODE_ALWAYS, false, false, false, 1000) == WEB_STEP_START);
+	web_rule_changed(&w);
+	CHECK(web_rule_step(&w, WEB_MODE_AUTO, true, false, false, 1500) == WEB_STEP_START);
+	/* off and on again: the start is not held back by the one before */
+	web_rule_init(&w);
+	CHECK(web_rule_step(&w, WEB_MODE_ALWAYS, false, false, false, 0) == WEB_STEP_START);
+	CHECK(web_rule_step(&w, WEB_MODE_OFF, false, true, false, 100) == WEB_STEP_STOP);
+	CHECK(web_rule_step(&w, WEB_MODE_ALWAYS, false, false, false, 200) == WEB_STEP_START);
+}
+
+/* the real ctl_web with a script and a server of the test's (its places all named) */
+struct web_run {
+	struct mainloop *ml;
+	char root[64], calls[128], pid[128], udc[128], mode[128], card[128];
+	int phase, ticks;
+	int64_t at;		/* when the phase began */
+	unsigned ups, stops;	/* calls seen when the phase began */
+	struct gui_ctx snap;
+	bool ok;
+};
+
+static unsigned web_calls(struct web_run *w, const char *verb)
+{
+	char line[64];
+	unsigned n = 0;
+	FILE *f = fopen(w->calls, "r");
+
+	while (f && fgets(line, sizeof(line), f))
+		n += !strncmp(line, verb, strlen(verb)) && line[strlen(verb)] == '\n';
+	if (f)
+		fclose(f);
+	return n;
+}
+
+static void web_file(const char *path, const char *text)
+{
+	FILE *f = fopen(path, "w");
+
+	if (f) {
+		fputs(text, f);
+		fclose(f);
+	}
+}
+
+static bool web_file_is(const char *path, const char *text)
+{
+	char buf[64] = "";
+	FILE *f = fopen(path, "r");
+
+	if (!f)
+		return false;
+	if (!fgets(buf, sizeof(buf), f))
+		buf[0] = '\0';
+	fclose(f);
+	return !strcmp(buf, text);
+}
+
+static void web_mode(enum web_mode m)
+{
+	struct gui_action a = { .type = ACT_SET_WEB_MODE, .arg = m };
+
+	ctl_web.on_action(&a);
+}
+
+static void web_next(struct web_run *w)
+{
+	w->phase++;
+	w->at = (int64_t)now_ms();
+	w->ups = web_calls(w, "up");
+	w->stops = web_calls(w, "stop");
+}
+
+static void web_step_test(void *ud)
+{
+	struct web_run *w = ud;
+	int64_t t = (int64_t)now_ms() - w->at;
+	char path[400];
+
+	ctx_snapshot(&w->snap);
+	if (++w->ticks > 600) {		/* 60 s */
+		CHECK(!"ctl_web: a phase never ended");
+		fprintf(stderr, "web phase %d\n", w->phase);
+		mainloop_quit(w->ml);
+		return;
+	}
+	switch (w->phase) {
+	case 0:	/* auto (unset), a computer on the cable: started at once */
+		if (!w->snap.web.running)
+			return;
+		CHECK(web_calls(w, "up") == 1 && t < 1500);
+		CHECK(web_file_is(w->mode, "auto\n"));
+		web_next(w);
+		web_mode(WEB_MODE_OFF);	/* off: stopped at once */
+		return;
+	case 1:
+		if (w->snap.web.running)
+			return;
+		CHECK(web_calls(w, "stop") == w->stops + 1 && t < 1500);
+		CHECK(web_file_is(w->mode, "off\n") && config_get("web") && !strcmp(config_get("web"), "off"));
+		CHECK(w->snap.web.mode == WEB_MODE_OFF);
+		web_next(w);
+		web_mode(WEB_MODE_ALWAYS);
+		return;
+	case 2:
+		if (!w->snap.web.running)
+			return;
+		CHECK(web_calls(w, "up") == w->ups + 1 && t < 1500);
+		CHECK(web_file_is(w->mode, "always\n"));
+		/* writing on the card (card-rw's writer): off waits for it */
+		{
+			char pid[32] = "";
+			FILE *f = fopen(w->pid, "r");
+
+			if (f) {
+				if (!fgets(pid, sizeof(pid), f))
+					pid[0] = '\0';
+				fclose(f);
+			}
+			pid[strcspn(pid, "\n")] = '\0';
+			snprintf(path, sizeof(path), "%s/%s", w->card, pid);
+			web_file(path, "1 2 1\n");
+		}
+		web_next(w);
+		web_mode(WEB_MODE_OFF);
+		return;
+	case 3:
+		if (t < 4500)
+			return;
+		CHECK(w->snap.web.running && web_calls(w, "stop") == w->stops);
+		/* a child process of it there too (a job): then the card's writer gone */
+		snprintf(path, sizeof(path), "%s/child", w->root);
+		web_file(path, "");
+		w->phase = 29;	/* web_next(): phase 30 */
+		web_next(w);
+		return;
+	case 30:
+		if (t < 500)	/* the child started */
+			return;
+		{
+			DIR *d = opendir(w->card);
+			struct dirent *e;
+
+			while (d && (e = readdir(d)))
+				if (e->d_name[0] != '.') {
+					snprintf(path, sizeof(path), "%s/%s", w->card, e->d_name);
+					unlink(path);
+				}
+			if (d)
+				closedir(d);
+		}
+		web_next(w);
+		return;
+	case 31:
+		if (t < 4500)
+			return;
+		CHECK(w->snap.web.running && web_calls(w, "stop") == w->stops);
+		snprintf(path, sizeof(path), "%s/child", w->root);
+		unlink(path);
+		w->phase = 3;	/* web_next(): phase 4 */
+		web_next(w);
+		return;
+	case 4:	/* the job gone: stopped by the next tick */
+		if (w->snap.web.running)
+			return;
+		CHECK(web_calls(w, "stop") == w->stops + 1 && t < 3000);
+		web_file(w->udc, "not attached\n");
+		web_next(w);
+		web_mode(WEB_MODE_AUTO);	/* auto without a reason: not started */
+		return;
+	case 5:
+		if (t < 4500)
+			return;
+		CHECK(!w->snap.web.running && web_calls(w, "up") == w->ups);
+		CHECK(w->snap.web.mode == WEB_MODE_AUTO && web_file_is(w->mode, "auto\n"));
+		web_file(w->udc, "configured\n");	/* the computer plugged in */
+		web_next(w);
+		return;
+	case 6:
+		if (!w->snap.web.running)
+			return;
+		CHECK(web_calls(w, "up") == w->ups + 1 && t < 2500);
+		web_file(w->udc, "not attached\n");	/* plugged out: stopped after the delay */
+		web_next(w);
+		return;
+	case 7:
+		if (w->snap.web.running) {
+			CHECK(t < WEB_STOP_DELAY_MS + 4500);
+			if (t >= WEB_STOP_DELAY_MS + 4500)
+				web_next(w);
+			return;
+		}
+		CHECK(t >= WEB_STOP_DELAY_MS - 100 && web_calls(w, "stop") == w->stops + 1);
+		w->ok = true;
+		mainloop_quit(w->ml);
+		return;
+	default:
+		mainloop_quit(w->ml);
+	}
+}
+
+static void test_ctl_web_service(void)
+{
+	static struct web_run w;
+	char script[160], udcdir[128], pidfile[128];
+	struct control_env env = { 0 };
+	struct ml_timer *t;
+	FILE *f;
+
+	memset(&w, 0, sizeof(w));
+	snprintf(w.root, sizeof(w.root), "/tmp/bare_app_websvc_XXXXXX");
+	if (!mkdtemp(w.root)) {
+		CHECK(!"mkdtemp");
+		return;
+	}
+	snprintf(w.calls, sizeof(w.calls), "%s/calls", w.root);
+	snprintf(pidfile, sizeof(pidfile), "%s/bare-web.pid", w.root);
+	snprintf(w.pid, sizeof(w.pid), "%s", pidfile);
+	snprintf(udcdir, sizeof(udcdir), "%s/udc", w.root);
+	snprintf(w.udc, sizeof(w.udc), "%s/udc/fe800000.usb/state", w.root);
+	snprintf(w.mode, sizeof(w.mode), "%s/bare-web.mode", w.root);
+	snprintf(w.card, sizeof(w.card), "%s/card-rw", w.root);
+	snprintf(script, sizeof(script), "%s/S43web", w.root);
+	mkdir(udcdir, 0755);
+	{
+		char d[160];
+
+		snprintf(d, sizeof(d), "%s/udc/fe800000.usb", w.root);
+		mkdir(d, 0755);
+	}
+	mkdir(w.card, 0755);
+	web_file(w.udc, "configured\n");
+	/* the script: "up" a server whose command line says bare-web (no child of its own), "stop" */
+	if ((f = fopen(script, "w"))) {
+		/* the server: a child process of its own while D/child is there (a job) */
+		fprintf(f, "#!/bin/sh\nD=%s\necho \"$1\" >> $D/calls\n"
+			"SERVER='import os, subprocess, sys, time\n"
+			"d, c, end = sys.argv[1], None, time.time() + 120\n"
+			"while time.time() < end:\n"
+			"    want = os.path.exists(d + \"/child\")\n"
+			"    if want and not c: c = subprocess.Popen([\"sleep\", \"100\"])\n"
+			"    if c and not want: c.kill(); c.wait(); c = None\n"
+			"    time.sleep(0.05)\n'\n"
+			"case $1 in\n"
+			"up) python3 -c \"$SERVER\" $D bare-web </dev/null >/dev/null 2>&1 &\n"
+			"    echo $! > $D/bare-web.pid ;;\n"
+			"stop) kill $(cat $D/bare-web.pid) 2>/dev/null; rm -f $D/bare-web.pid ;;\nesac\n", w.root);
+		fclose(f);
+	}
+	chmod(script, 0755);
+
+	CHECK(ctx_init() == 0);
+	config_unset("web");
+	/* not every place named: no server kept, no setting */
+	setenv("BARE_APP_WEB_SERVICE", script, 1);
+	setenv("BARE_APP_WEB_PIDFILE", pidfile, 1);
+	ctl_web.init(&env);
+	ctx_snapshot(&w.snap);
+	CHECK(!w.snap.web.service && access(w.calls, F_OK) != 0 && access(w.mode, F_OK) != 0);
+	setenv("BARE_APP_WEB_MODE_FILE", w.mode, 1);
+	setenv("BARE_APP_WEB_UDC", udcdir, 1);
+	setenv("BARE_APP_WEB_CARD_RW", w.card, 1);
+	setenv("BARE_APP_WEB_WIFI", "nosuchif", 1);
+
+	/* a pid file of a process alive that is not bare-web (a pid taken again
+	 * after a crash): not running, so started */
+	{
+		char me[32];
+
+		snprintf(me, sizeof(me), "%d\n", (int)getpid());
+		web_file(pidfile, me);
+	}
+	w.ml = mainloop_new("web");
+	env.ml = w.ml;
+	w.at = (int64_t)now_ms();
+	ctl_web.init(&env);
+	ctx_snapshot(&w.snap);
+	CHECK(w.snap.web.service && w.snap.web.mode == WEB_MODE_AUTO);
+	t = mainloop_add_timer(w.ml, 100, 100, web_step_test, &w);
+	mainloop_run(w.ml);
+	mainloop_timer_cancel(w.ml, t);
+	ctl_web.deinit();
+	mainloop_free(w.ml);
+	CHECK(w.ok);
+
+	/* what is left: the server killed, the places removed */
+	{
+		char pid[32] = "";
+
+		if ((f = fopen(pidfile, "r"))) {
+			if (fgets(pid, sizeof(pid), f) && atoi(pid) > 0)
+				kill(atoi(pid), SIGTERM);
+			fclose(f);
+		}
+	}
+	unsetenv("BARE_APP_WEB_SERVICE");
+	unsetenv("BARE_APP_WEB_PIDFILE");
+	unsetenv("BARE_APP_WEB_MODE_FILE");
+	unsetenv("BARE_APP_WEB_UDC");
+	unsetenv("BARE_APP_WEB_CARD_RW");
+	unsetenv("BARE_APP_WEB_WIFI");
+	config_unset("web");
+	unlink(w.udc);
+	{
+		char d[160];
+
+		snprintf(d, sizeof(d), "%s/udc/fe800000.usb", w.root);
+		rmdir(d);
+	}
+	rmdir(udcdir);
+	rmdir(w.card);
+	unlink(w.calls);
+	unlink(pidfile);
+	unlink(w.mode);
+	unlink(script);
+	rmdir(w.root);
+}
+
 /* ---- ctl_backup: a game's copies, one restored ---------------------------- */
 
 struct saves_loop {
@@ -5755,6 +6125,8 @@ int main(void)
 	test_wine_storage();
 	test_ini_layer();
 	test_ctl_web();
+	test_web_rule();
+	test_ctl_web_service();
 	test_saves_wait();
 	test_ctl_saves();
 #ifdef CONFIG_GAME_HALFLIFE

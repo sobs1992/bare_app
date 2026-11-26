@@ -29,8 +29,10 @@
  *             (CTX_MEMCAL: opens its screen);
  *             "Save a report" if the platform writes them (ACT_REPORT
  *             without a game); "Automatic copies of saves" if it makes
- *             them (CTX_SAVES, ACT_SET_AUTOBACKUP); "The device in a
- *             browser" if it has a PIN file (CTX_WEB: opens its screen)
+ *             them (CTX_SAVES, ACT_SET_AUTOBACKUP); "The device's site"
+ *             (always, automatic, off: CTX_WEB, ACT_SET_WEB_MODE) if the
+ *             platform starts its server; "The device in a browser" if it
+ *             has a PIN file (CTX_WEB: opens its screen)
  *   Tests     the input test (opens its screen), the stress test (a game:
  *             starts it; a game minimised is closed first if the player
  *             says so)
@@ -56,7 +58,7 @@
 enum row_id {
 	R_BRIGHTNESS, R_AUTO_SLEEP, R_VOLUME, R_OUTPUT, R_WIFI, R_IP, R_STREAM, R_BT, R_BT_ADAPTER,
 	R_GAME_HINT, R_MOTION, R_LANG, R_CLOCK,
-	R_HIBERNATE, R_LOCK, R_GPU, R_DEVICE, R_PLATFORM, R_UPDATE, R_MEMCAL, R_REPORT, R_AUTOBACKUP, R_WEB, R_BATTERY, R_CHARGE, R_INPUT_TEST, R_BENCH,
+	R_HIBERNATE, R_LOCK, R_GPU, R_DEVICE, R_PLATFORM, R_UPDATE, R_MEMCAL, R_REPORT, R_AUTOBACKUP, R_WEB_MODE, R_WEB, R_BATTERY, R_CHARGE, R_INPUT_TEST, R_BENCH,
 	R_COUNT
 };
 
@@ -101,6 +103,7 @@ struct settings {
 	bool hibernate;
 	bool lock_screen;
 	bool autobackup;
+	enum web_mode web_mode;	/* shown */
 	int auto_sleep;		/* minutes, shown */
 	int gpu_next;		/* the GPU top clock A chooses, MHz */
 	int charge_next;	/* the charge limit A chooses, % */
@@ -352,6 +355,11 @@ static void row_change(struct row *r, int dir)
 		break;
 	case R_AUTOBACKUP:
 		gui_action_post(ACT_SET_AUTOBACKUP, !s->autobackup);
+		break;
+	case R_WEB_MODE:
+		/* the order shown: always, automatic, off */
+		gui_action_post(ACT_SET_WEB_MODE, s->web_mode == WEB_MODE_ALWAYS ? WEB_MODE_AUTO :
+				s->web_mode == WEB_MODE_AUTO ? WEB_MODE_OFF : WEB_MODE_ALWAYS);
 		break;
 	case R_WEB:
 		kept_row = R_WEB;
@@ -682,6 +690,8 @@ static void build_system(struct settings *s)
 		row_new(s, R_REPORT, ROW_LINK, S_REPORT_SAVE);
 	if (c && c->saves.available)
 		row_new(s, R_AUTOBACKUP, ROW_CHOICE, S_AUTOBACKUP);
+	if (c && c->web.service)
+		row_new(s, R_WEB_MODE, ROW_CHOICE, S_WEB_MODE);
 	if (c && c->web.available) {
 		row_new(s, R_WEB, ROW_LINK, S_WEB);
 		ui_set_text(s->rows[R_WEB].value, LV_SYMBOL_RIGHT);
@@ -1171,6 +1181,15 @@ static void settings_update(void *self, const struct gui_ctx *c, uint32_t change
 		update_games(s, c);
 	if ((changed & CTX_SETTINGS) && s->rows[R_AUTO_SLEEP].obj)
 		update_auto_sleep(s, c);
+	if ((changed & CTX_WEB) && s->rows[R_WEB_MODE].obj) {
+		static const enum str_id names[WEB_MODE_COUNT] = {
+			[WEB_MODE_AUTO] = S_WEB_MODE_AUTO, [WEB_MODE_ALWAYS] = S_WEB_MODE_ALWAYS,
+			[WEB_MODE_OFF] = S_WEB_MODE_OFF,
+		};
+
+		s->web_mode = c->web.mode < WEB_MODE_COUNT ? c->web.mode : WEB_MODE_AUTO;
+		ui_set_text(s->rows[R_WEB_MODE].value, tr(names[s->web_mode]));
+	}
 #ifdef CONFIG_INPUT_IMU
 	if ((changed & CTX_INPUT) && s->rows[R_MOTION].obj)
 		update_motion(s, c);
@@ -1208,7 +1227,7 @@ static void settings_deinit(void *self)
 const struct widget_ops settings_screen = {
 	.name = "settings",
 	.deps = CTX_DISPLAY | CTX_AUDIO | CTX_WIFI | CTX_SYSTEM | CTX_POWER | CTX_SETTINGS | CTX_INPUT |
-		CTX_BT,
+		CTX_BT | CTX_WEB,
 	.init = settings_init,
 	.update = settings_update,
 	.deinit = settings_deinit,

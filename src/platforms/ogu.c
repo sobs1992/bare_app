@@ -168,6 +168,7 @@ const struct platform platform_ogu = {
 	.recipes = "/games/recipes",
 	.backup = "/usr/sbin/bare-backup",
 	.web_pin = "/data/bare-web.pin",
+	.web_service = "/etc/init.d/S43web",
 	/* one memory lane trained at the edge of its eye (bit 42) */
 	.ddr_calibrate = "/usr/sbin/ddr-calibrate",
 	.ddr_tune = "/usr/sbin/ddr-tune",

@@ -161,6 +161,10 @@ enum audio_output { AUDIO_OUT_AUTO, AUDIO_OUT_SPEAKER, AUDIO_OUT_HEADPHONES, AUD
 
 enum wifi_link { WIFI_OFF, WIFI_DISCONNECTED, WIFI_CONNECTING, WIFI_CONNECTED };
 
+/* The server of the device in a browser (the setting "web", ctl_web): always
+ * on, on while a computer is on the USB cable or Wi-Fi has an address, off */
+enum web_mode { WEB_MODE_AUTO, WEB_MODE_ALWAYS, WEB_MODE_OFF, WEB_MODE_COUNT };
+
 enum usb_disk_state {
 	USB_DISK_OFF,		/* the games partition is on the device */
 	USB_DISK_STARTING,
@@ -394,6 +398,9 @@ struct gui_ctx {
 		char why[96];		/* else why not (strerror) */
 		char cable[16];		/* the address on the USB cable (usb*), "" none */
 		char wifi[16];		/* the address over Wi-Fi (wlan*), "" none */
+		bool service;		/* the platform starts and stops the server (web_service) */
+		enum web_mode mode;	/* the setting "web" */
+		bool running;		/* the server runs (its pid file's process is alive) */
 	} web;
 	struct {
 		bool available;		/* the platform makes copies (platform backup) */

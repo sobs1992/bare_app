@@ -4,7 +4,9 @@
  * Wi-Fi (the PIN, big, in the last row; A there: a new one, the old one's
  * sessions end with it). Opening the screen makes a PIN if there is none (ACT_WEB
  * 0); the addresses are asked for again every few seconds (DHCP may give
- * Wi-Fi another one).
+ * Wi-Fi another one). Where the platform starts the server (web.service),
+ * a row says whether it runs: running, off in the settings, waiting for a
+ * connection (automatic), starting.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,7 +25,7 @@
 
 struct web {
 	lv_obj_t *scr, *list, *footer;
-	lv_obj_t *cable, *wifi, *pin, *new_row;
+	lv_obj_t *server, *server_row, *cable, *wifi, *pin, *new_row;
 	lv_group_t *group;
 	lv_timer_t *timer;
 	unsigned made_wait;	/* ctx web.made the new PIN asked for gets, 0 none */
@@ -94,6 +96,7 @@ static void *web_init(lv_obj_t *parent, lv_obj_t **root)
 
 	label = note(w->list, tr(S_WEB_NOTE));
 	lv_obj_set_style_pad_bottom(label, ui_cell() / 4, 0);
+	w->server = row(w, tr(S_WEB_SERVER), &w->server_row);
 	w->cable = row(w, tr(S_WEB_CABLE), NULL);
 	w->wifi = row(w, tr(S_WEB_WIFI), NULL);
 	/* the PIN big at the right of its row; A on it: a new one */
@@ -127,6 +130,9 @@ static void web_update(void *self, const struct gui_ctx *c, uint32_t changed)
 			ui_toast(why);
 		}
 	}
+	lv_obj_set_hidden(w->server_row, !c->web.service);
+	ui_set_text(w->server, tr(c->web.running ? S_WEB_RUNNING : c->web.mode == WEB_MODE_OFF ? S_WEB_OFF_SET :
+				  c->web.mode == WEB_MODE_ALWAYS ? S_WEB_STARTING : S_WEB_WAITING));
 	if (c->web.cable[0])
 		snprintf(text, sizeof(text), "http://%s", c->web.cable);
 	else

@@ -86,6 +86,8 @@ enum gui_action_type {
 				 * none), 1 a new PIN (ctl_web) */
 	ACT_SAVES_LIST,		/* data = a game's folder (a string): its copies (ctl_backup) */
 	ACT_SAVES_RESTORE,	/* data = struct saves_restore: the copy's data back */
+	ACT_SET_WEB_MODE,	/* arg = enum web_mode: the server of the device in a
+				 * browser always on, on with a computer or Wi-Fi, off (ctl_web) */
 };
 
 /* ACT_SAVES_RESTORE */

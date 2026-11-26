@@ -128,6 +128,7 @@ const char *action_name(enum gui_action_type type)
 	case ACT_GAME_STATE:     return "game-state";
 	case ACT_SET_AUTOBACKUP: return "set-autobackup";
 	case ACT_WEB:            return "web";
+	case ACT_SET_WEB_MODE:   return "set-web-mode";
 	case ACT_SAVES_LIST:     return "saves-list";
 	case ACT_SAVES_RESTORE:  return "saves-restore";
 	case ACT_OPEN_SCREEN:    return "open-screen";
