@@ -189,10 +189,13 @@ static bool sock_room(int fd, size_t bytes, bool strict)
 	return sndbuf - queued > 0 && (size_t)(sndbuf - queued) > bytes + bytes / 8 + 1024;
 }
 
-/* Room for bytes in a TCP client's socket (UDP: always) */
+/* Room for bytes in a TCP client's socket (UDP: always): strict, as for
+ * browsers. The full SO_SNDBUF has the kernel's share in it: a player a
+ * second behind got a short write there and was dropped (the stream would
+ * be cut mid-packet) instead of having frames left out */
 static bool room(struct client *c, int track, size_t bytes)
 {
-	return !c->out[track].tcp || sock_room(c->fd, bytes, false);
+	return !c->out[track].tcp || sock_room(c->fd, bytes, true);
 }
 
 static uint64_t unix_us(void)
@@ -996,7 +999,9 @@ static void http_follow(void)
 		any = true;
 		waiting |= !c->playing;
 	}
-	if (!any && st.mp2) {
+	/* no browser, or the encoder broke (mp2_feed failed): out now, the next
+	 * browser is not given it (no sound for them until the next start) */
+	if ((!any || st.mp2_failed) && st.mp2) {
 		old = st.mp2;
 		st.mp2 = NULL;
 	}
@@ -1004,7 +1009,7 @@ static void http_follow(void)
 	pthread_mutex_unlock(&st.lock);
 	if (old) {
 		mp2_close(old);
-		LOGI(TAG, "no browser watches: Layer II unloaded");
+		LOGI(TAG, any ? "Layer II broke: unloaded" : "no browser watches: Layer II unloaded");
 	}
 	if (!waiting)
 		return;
@@ -1155,7 +1160,7 @@ static void on_audio(const int16_t *buf, int count, void *ud)
 		ts_audio(&st.ts, buf, count, st.ts_audio_pts + TS_DELAY, clock, ts_send, &rtp_time);
 		st.ts_audio_pts += (uint64_t)count * 90000 / AUDIO_RATE;
 	}
-	if (st.mp2 && st.ts_http.sound == TS_SOUND_MP2 && http_any()) {
+	if (st.mp2 && !st.mp2_failed && st.ts_http.sound == TS_SOUND_MP2 && http_any()) {
 		st.mp2_clock = clock90(st.audio_at);
 		if (mp2_feed(st.mp2, buf, count, mp2_out, NULL) < 0) {
 			/* their players wait for sound that does not come: they go */

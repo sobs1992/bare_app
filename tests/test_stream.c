@@ -17,6 +17,9 @@
  *   - a browser that closes: one player less within a second, libavcodec
  *     unloaded after the last one;
  *   - a browser that takes nothing: dropped after HTTP_STUCK_MS;
+ *   - a second browser's start does not begin the first's counts anew;
+ *   - an RTSP player over TCP slower than the stream: not dropped;
+ *   - the stream stopped under a browser: its end, libavcodec unloaded;
  *   - no sound (the stream started without): the PMT without audio, the
  *     PCR on the video, libavcodec never loaded.
  */
@@ -276,6 +279,7 @@ struct ts_seen {
 	int gaps;		/* frames left out (the fake encoder's numbers jump) */
 	bool gaps_whole;	/* ...always before a key frame, and no packet of a frame left out */
 	bool pes_before_psi;	/* a PES before the first PAT and PMT */
+	int cc_breaks;		/* packets of any PID whose continuity count did not go on */
 };
 
 static void ts_look(const uint8_t *buf, size_t len, struct ts_seen *s)
@@ -286,8 +290,10 @@ static void ts_look(const uint8_t *buf, size_t len, struct ts_seen *s)
 	s->pmt_audio_type = -1;
 	s->first_nal = -1;
 	s->audio_layer2 = s->audio_lpcm = s->gaps_whole = true;
-	int cc = -1, last = -1;
+	int cc = -1, last = -1, ccs[0x2000];
 	bool pmt = false;
+
+	memset(ccs, 0xff, sizeof(ccs));
 
 	for (size_t i = 0; i + TS_PACKET <= len; i += TS_PACKET) {
 		const uint8_t *p = buf + i, *pay;
@@ -300,6 +306,11 @@ static void ts_look(const uint8_t *buf, size_t len, struct ts_seen *s)
 		}
 		if (s->first_pid < 0)
 			s->first_pid = pid;
+		if (p[3] & 0x10) {	/* a payload: its count goes on by one */
+			if (ccs[pid] >= 0 && (p[3] & 15) != ((ccs[pid] + 1) & 15))
+				s->cc_breaks++;
+			ccs[pid] = p[3] & 15;
+		}
 		pay = p + 4 + (p[3] & 0x20 ? 1 + p[4] : 0);
 		if (pid == TS_PID_PMT)
 			pmt = true;
@@ -375,6 +386,44 @@ static void stop(pthread_t t)
 	stream_stop();
 }
 
+/* A connection read in a thread of its own until stopped (or its end):
+ * while the test waits for another one, this one takes what comes */
+struct reader {
+	int fd;
+	uint8_t *buf;
+	size_t size, len;
+	atomic_bool stop;
+	bool eof;
+	pthread_t t;
+};
+
+static void *reader_thread(void *ud)
+{
+	struct reader *r = ud;
+
+	while (!atomic_load(&r->stop) && !r->eof && r->len < r->size)
+		r->len += take(r->fd, r->buf + r->len, r->size - r->len, 20, &r->eof);
+	return NULL;
+}
+
+static void reader_start(struct reader *r, int fd, uint8_t *buf, size_t size, size_t len)
+{
+	r->fd = fd;
+	r->buf = buf;
+	r->size = size;
+	r->len = len;
+	r->eof = false;
+	atomic_store(&r->stop, false);
+	pthread_create(&r->t, NULL, reader_thread, r);
+}
+
+static size_t reader_stop(struct reader *r)
+{
+	atomic_store(&r->stop, true);
+	pthread_join(r->t, NULL);
+	return r->len;
+}
+
 /* One browser's GET, its head and about ms of its stream into buf */
 static size_t browse(int fd, uint8_t *buf, size_t size, int ms, char *head, size_t head_size)
 {
@@ -440,24 +489,25 @@ static void test_refused(void)
 
 static void test_browsers(bool sound, bool layer2)
 {
+	static uint8_t r[1 << 20];
 	struct ts_seen s;
+	struct reader ra, rr;
 	char head[512];
-	size_t len, len2;
+	size_t len, len2, lenA, rl;
 	int fd = dial("127.0.0.1", 0), fd2, rtsp;
 	uint8_t buf[8192];
 	bool eof;
 
 	CHECK(!avcodec_mapped());
 	/* what it may say after its GET is not a request: the stream goes on */
-	len = browse(fd, big, sizeof(big), 300, head, sizeof(head));
+	say(fd, "GET /live.ts HTTP/1.1\r\nHost: 127.0.0.1:8554\r\nUser-Agent: test\r\n\r\n");
+	len = take(fd, big, sizeof(big), 300, &eof);
+	head_of(big, &len, head, sizeof(head));
+	CHECK(!eof);
 	say(fd, "GET /live.ts HTTP/1.1\r\n\r\nOPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\n");
-	{
-		bool eof;
-
-		len += take(fd, big + len, sizeof(big) - len, 1200, &eof);
-		len -= len % TS_PACKET;
-		CHECK(!eof);
-	}
+	lenA = len + take(fd, big + len, sizeof(big) - len, 1200, &eof);	/* a packet's tail kept */
+	len = lenA - lenA % TS_PACKET;
+	CHECK(!eof);
 	CHECK(!strncmp(head, "HTTP/1.1 200 OK\r\n", 17));
 	CHECK(strstr(head, "\r\nContent-Type: video/mp2t\r\n") && strstr(head, "\r\nConnection: close\r\n"));
 	CHECK(!strstr(head, "Content-Length"));
@@ -475,24 +525,36 @@ static void test_browsers(bool sound, bool layer2)
 	else
 		CHECK(s.audio_pes == 0);
 
-	/* a second browser while the first plays, and an RTSP player of the TS */
+	/* a second browser while the first plays, and an RTSP player of the TS;
+	 * the first and the player read all the while (one that does not read
+	 * for a second has frames left out, as it should) */
+	reader_start(&ra, fd, big, sizeof(big), lenA);
 	fd2 = dial("127.0.0.1", 0);
 	rtsp = dial("127.0.0.2", 0);
 	say(rtsp, "SETUP rtsp://127.0.0.1/live RTSP/1.0\r\nCSeq: 1\r\n"
 		  "Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n\r\n");
 	take(rtsp, buf, sizeof(buf), 300, &eof);
 	say(rtsp, "PLAY rtsp://127.0.0.1/live RTSP/1.0\r\nCSeq: 2\r\n\r\n");
+	reader_start(&rr, rtsp, r, sizeof(r), 0);
 	len2 = browse(fd2, big2, sizeof(big2), 1000, head, sizeof(head));
 	CHECK(!strncmp(head, "HTTP/1.1 200 OK\r\n", 17));
 	CHECK(wait_viewers(3, 1000));
+	usleep(500000);
+	rl = reader_stop(&rr);
+	lenA = reader_stop(&ra);
+	CHECK(!ra.eof && !rr.eof);
 	ts_look(big2, len2, &s);
 	CHECK(s.aligned && s.first_pid == 0 && !s.pes_before_psi && s.first_nal == 5 && s.sps_first);
 	CHECK(s.pmt_audio_type == (layer2 ? 0x03 : 0));
+	/* the first browser all along: the second's start did not begin its
+	 * counts anew (PAT, PMT, picture, sound: each goes on), nothing left out */
+	ts_look(big, lenA - lenA % TS_PACKET, &s);
+	CHECK(s.aligned && s.cc_breaks == 0 && s.gaps == 0);
+	CHECK(s.video_pes >= 60);
 	/* the RTSP player: '$' frames of RTP (12 bytes) with the TS of LPCM */
 	{
-		static uint8_t r[1 << 20];
 		static uint8_t tsb[1 << 20];
-		size_t rl = take(rtsp, r, sizeof(r), 800, &eof), tl = 0, i = 0;
+		size_t tl = 0, i = 0;
 		char *end = memmem(r, rl, "\r\n\r\n", 4);
 
 		CHECK(end && !strncmp((char *)r, "RTSP/1.0 200 OK", 15));
@@ -570,6 +632,34 @@ static void test_slow(void)
 	CHECK(wait_viewers(0, 1000));
 }
 
+/* An RTSP player over TCP slower than the stream (VLC a second behind):
+ * frames left out for it, never a short write that would cut the stream
+ * mid-packet and drop it */
+static void test_slow_rtsp(void)
+{
+	uint8_t buf[8192];
+	uint64_t end;
+	size_t got = 0;
+	bool eof = false;
+	int fd = dial("127.0.0.2", 16384);
+
+	say(fd, "SETUP rtsp://127.0.0.1/live RTSP/1.0\r\nCSeq: 1\r\n"
+		"Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n\r\n");
+	take(fd, buf, sizeof(buf), 300, &eof);
+	say(fd, "PLAY rtsp://127.0.0.1/live RTSP/1.0\r\nCSeq: 2\r\n\r\n");
+	CHECK(wait_viewers(1, 1000));
+	/* about 300 KB/s: its socket full within a second or two */
+	for (end = now_ms() + 6000; now_ms() < end && !eof;) {
+		got += take(fd, buf, 3072, 10, &eof);
+		usleep(10000);
+	}
+	CHECK(!eof);
+	CHECK(got > 100000);
+	CHECK(stream_viewers() == 1);
+	close(fd);
+	CHECK(wait_viewers(0, 1000));
+}
+
 /* A browser that takes nothing: dropped once its socket has had no room for 5 s */
 static void test_stuck(void)
 {
@@ -592,6 +682,29 @@ static void test_stuck(void)
 	close(fd);
 }
 
+/* The stream stopped while a browser watches: its connection ends, the
+ * encoder of its sound closed, libavcodec unloaded */
+static void test_stop_watched(pthread_t t, bool layer2)
+{
+	char head[512];
+	uint8_t buf[4096];
+	bool eof = false;
+	uint64_t end;
+	int fd = dial("127.0.0.1", 0);
+
+	browse(fd, big, sizeof(big), 500, head, sizeof(head));
+	CHECK(!strncmp(head, "HTTP/1.1 200 OK\r\n", 17));
+	CHECK(wait_viewers(1, 1000));
+	CHECK(avcodec_mapped() == layer2);
+	stop(t);
+	CHECK(!stream_running());
+	CHECK(wait_mapped(false, 1500));
+	for (end = now_ms() + 2000; !eof && now_ms() < end;)
+		take(fd, buf, sizeof(buf), 50, &eof);
+	CHECK(eof);
+	close(fd);
+}
+
 int main(void)
 {
 	pthread_t t;
@@ -606,8 +719,13 @@ int main(void)
 	test_browsers(true, false);
 #endif
 	test_slow();
+	test_slow_rtsp();
 	test_stuck();
-	stop(t);
+#ifdef HAVE_MP2_TEST
+	test_stop_watched(t, true);
+#else
+	test_stop_watched(t, false);
+#endif
 	CHECK(!avcodec_mapped());
 
 	/* without sound: no Layer II to load */
