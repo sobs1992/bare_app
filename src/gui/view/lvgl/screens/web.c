@@ -26,6 +26,7 @@ struct web {
 	lv_obj_t *cable, *wifi, *pin, *new_row;
 	lv_group_t *group;
 	lv_timer_t *timer;
+	unsigned made_wait;	/* ctx web.made the new PIN asked for gets, 0 none */
 };
 
 static lv_obj_t *note(lv_obj_t *list, const char *text)
@@ -60,9 +61,13 @@ static lv_obj_t *row(struct web *w, const char *name, lv_obj_t **row_out)
 
 static void on_new(lv_event_t *e)
 {
-	(void)e;
+	struct web *w = lv_event_get_user_data(e);
+	const struct gui_ctx *c = view_ctx();
+
+	if (!c || w->made_wait)
+		return;
+	w->made_wait = c->web.made + 1;	/* said once it is written, or why not */
 	gui_action_post(ACT_WEB, 1);
-	ui_toast(tr(S_WEB_PIN_MADE));
 }
 
 static void on_timer(lv_timer_t *t)
@@ -109,10 +114,19 @@ static void *web_init(lv_obj_t *parent, lv_obj_t **root)
 static void web_update(void *self, const struct gui_ctx *c, uint32_t changed)
 {
 	struct web *w = self;
-	char text[64];
+	char text[64], why[160];
 
 	if (!(changed & CTX_WEB))
 		return;
+	if (w->made_wait && c->web.made >= w->made_wait) {
+		w->made_wait = 0;
+		if (c->web.made_ok) {
+			ui_toast(tr(S_WEB_PIN_MADE));
+		} else {
+			snprintf(why, sizeof(why), "%s: %s", tr(S_WEB_PIN_FAILED), c->web.why);
+			ui_toast(why);
+		}
+	}
 	if (c->web.cable[0])
 		snprintf(text, sizeof(text), "http://%s", c->web.cable);
 	else

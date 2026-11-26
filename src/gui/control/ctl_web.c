@@ -33,6 +33,7 @@
 #define TAG "web"
 
 static const char *pin_path;
+static int pin_errno;	/* why pin_new() failed */
 
 /* The PIN in the file into pin (7 bytes), false: none there (no file, not
  * six digits, not a file of its own) */
@@ -65,6 +66,7 @@ static bool pin_new(char *pin)
 	int fd;
 
 	/* even over the million (no digit likelier than another) */
+	pin_errno = EIO;
 	do {
 		if (getrandom(&r, sizeof(r), 0) != sizeof(r))
 			return false;
@@ -75,10 +77,12 @@ static bool pin_new(char *pin)
 	unlink(tmp);
 	fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
 	if (fd < 0) {
+		pin_errno = errno;
 		LOGW(TAG, "%s: %s", tmp, strerror(errno));
 		return false;
 	}
 	if (fchmod(fd, 0600) < 0 || write(fd, text, 6) != 6 || write(fd, "\n", 1) != 1 || fsync(fd) < 0) {
+		pin_errno = errno ? errno : EIO;
 		LOGW(TAG, "%s: %s", tmp, strerror(errno));
 		close(fd);
 		unlink(tmp);
@@ -86,6 +90,7 @@ static bool pin_new(char *pin)
 	}
 	close(fd);
 	if (rename(tmp, pin_path) < 0) {
+		pin_errno = errno;
 		LOGW(TAG, "%s: %s", pin_path, strerror(errno));
 		unlink(tmp);
 		return false;
@@ -126,6 +131,11 @@ static void refresh(bool new_pin)
 	c = ctx_lock();
 	snprintf(c->web.pin, sizeof(c->web.pin), "%s", pin);
 	c->web.failed = !ok;
+	if (new_pin) {	/* its answer: written or why not */
+		c->web.made++;
+		c->web.made_ok = ok;
+		snprintf(c->web.why, sizeof(c->web.why), "%s", ok ? "" : strerror(pin_errno));
+	}
 	snprintf(c->web.cable, sizeof(c->web.cable), "%s", cable);
 	snprintf(c->web.wifi, sizeof(c->web.wifi), "%s", wifi);
 	ctx_unlock(CTX_WEB);

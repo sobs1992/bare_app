@@ -389,6 +389,9 @@ struct gui_ctx {
 		bool available;		/* the platform has a PIN file (platform web_pin) */
 		char pin[8];		/* six digits, "" none (could not be written: failed) */
 		bool failed;		/* the PIN file could not be read or written */
+		unsigned made;		/* ACT_WEB 1 ended (a new PIN asked for) */
+		bool made_ok;		/* the last one written */
+		char why[96];		/* else why not (strerror) */
 		char cable[16];		/* the address on the USB cable (usb*), "" none */
 		char wifi[16];		/* the address over Wi-Fi (wlan*), "" none */
 	} web;

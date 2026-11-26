@@ -5397,6 +5397,7 @@ static void test_ctl_web(void)
 		changed = pin_file(path, pin2) && strcmp(pin, pin2) && !strcmp(snap.web.pin, pin2);
 	}
 	CHECK(changed);
+	CHECK(snap.web.made_ok && !snap.web.why[0]);
 	CHECK(stat(path, &st) == 0 && (st.st_mode & 0777) == 0600);
 	/* not a PIN there: a new one; one with its newline only kept */
 	for (int k = 0; k < 4; k++) {
@@ -5432,8 +5433,13 @@ static void test_ctl_web(void)
 	ctl_web.init(&env);
 	web_act(0, &snap);
 	CHECK(snap.web.failed && !snap.web.pin[0]);
-	web_act(1, &snap);
-	CHECK(snap.web.failed && !snap.web.pin[0]);
+	{
+		unsigned made = snap.web.made;
+
+		web_act(1, &snap);
+		CHECK(snap.web.failed && !snap.web.pin[0]);
+		CHECK(snap.web.made == made + 1 && !snap.web.made_ok && !strcmp(snap.web.why, strerror(ENOENT)));
+	}
 	unsetenv("BARE_APP_WEB_PIN");
 	snprintf(path, sizeof(path), "%s/bare-web.pin", root);
 	unlink(path);
