@@ -13,15 +13,39 @@
  * The settings files: one of old ("volume" only: the same level for all
  * three, the new keys written), none (all at what the mixer has, nothing
  * written), all three set apart.
+ *
+ * The plug of a board switch (drivers/jack_evdev.c, the OGU's gpio-keys
+ * "headphones"): the real driver over a world of the case's own, in its
+ * temporary directory (the driver's dev_dir and sys_dir point there, never
+ * at /dev or /sys): each device a FIFO for its events and the sysfs files
+ * the driver reads; this file's ioctl() answers EVIOCGSW/EVIOCGNAME for
+ * those FIFOs (any other fd goes to the kernel), its uevent_open() stands
+ * for the kernel's input uevents (core/uevent.c is not linked in). And on
+ * top of the invariants above:
+ *   - "Auto": the codec plays to the headphones exactly while the plug
+ *     says in: the switch's while there is one (over the mixer's jack),
+ *     else the mixer's jack, else not; the plug as it is at start
+ *     (EVIOCGSW), when the device comes later, after a SYN_DROPPED;
+ *   - "Speaker" and "Headphones": the plug never writes the mixer;
+ *   - only the board's switch: not one on USB, not another switch (a lid).
  */
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/input.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/eventfd.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #include "core/bus.h"
 #include "core/mainloop.h"
+#include "core/uevent.h"
+#include "drivers/jack_evdev.h"
 #include "core/util.h"
 #include "gui/action.h"
 #include "gui/control/control.h"
@@ -116,6 +140,204 @@ static void fm_raise(void)
 static struct mainloop *loop;
 static struct gui_ctx c;
 static char dir[64], conf[96];
+
+/* ---- evdev devices of the case's own (in dir/dev, dir/sys) ------------------- */
+
+#define FAKE_NODES 8
+
+static struct {
+	bool sys, node;		/* its sysfs files, its node are there */
+	int wfd;		/* the FIFO's other end: the kernel's */
+	dev_t dev;
+	ino_t ino;
+	bool in;		/* the switch as EVIOCGSW says */
+} fd_[FAKE_NODES];
+static char dev_dir[96], sys_dir[96];
+static const struct jack_evdev_params fake_jack = { dev_dir, sys_dir };
+
+static void put_file(const char *path, const char *text)
+{
+	FILE *f = fopen(path, "w");
+
+	CHECK(f != NULL);
+	if (f) {
+		fputs(text, f);
+		fclose(f);
+	}
+}
+
+/* eventN's sysfs: its capabilities/sw ("4": SW_HEADPHONE_INSERT), bus, name */
+static void fake_sys(int n, const char *sw, unsigned bus, bool in)
+{
+	char path[160], text[16];
+
+	fd_[n].in = in;
+	snprintf(path, sizeof(path), "%s/event%d", sys_dir, n);
+	CHECK(mkdir(path, 0755) == 0);
+	snprintf(path, sizeof(path), "%s/event%d/device", sys_dir, n);
+	CHECK(mkdir(path, 0755) == 0);
+	snprintf(path, sizeof(path), "%s/event%d/device/capabilities", sys_dir, n);
+	CHECK(mkdir(path, 0755) == 0);
+	snprintf(path, sizeof(path), "%s/event%d/device/id", sys_dir, n);
+	CHECK(mkdir(path, 0755) == 0);
+	snprintf(path, sizeof(path), "%s/event%d/device/capabilities/sw", sys_dir, n);
+	put_file(path, sw);
+	snprintf(path, sizeof(path), "%s/event%d/device/id/bustype", sys_dir, n);
+	snprintf(text, sizeof(text), "%04x\n", bus);
+	put_file(path, text);
+	snprintf(path, sizeof(path), "%s/event%d/device/name", sys_dir, n);
+	put_file(path, "headphones\n");
+	fd_[n].sys = true;
+}
+
+/* Its node, as mdev makes it */
+static void fake_node(int n)
+{
+	char path[160];
+	struct stat st;
+
+	snprintf(path, sizeof(path), "%s/event%d", dev_dir, n);
+	CHECK(mkfifo(path, 0600) == 0);
+	fd_[n].wfd = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+	CHECK(fd_[n].wfd >= 0 && fstat(fd_[n].wfd, &st) == 0);
+	fd_[n].dev = st.st_dev;
+	fd_[n].ino = st.st_ino;
+	fd_[n].node = true;
+}
+
+static void fake_add(int n, const char *sw, unsigned bus, bool in)
+{
+	fake_sys(n, sw, bus, in);
+	fake_node(n);
+}
+
+static void fake_emit(int n, int type, int code, int value)
+{
+	struct input_event e = { .type = (uint16_t)type, .code = (uint16_t)code, .value = value };
+
+	CHECK(write(fd_[n].wfd, &e, sizeof(e)) == (ssize_t)sizeof(e));
+}
+
+/* The plug moves: the switch's event as gpio-keys sends it */
+static void fake_plug(int n, bool in)
+{
+	fd_[n].in = in;
+	fake_emit(n, EV_SW, SW_HEADPHONE_INSERT, in);
+	fake_emit(n, EV_SYN, SYN_REPORT, 0);
+}
+
+/* It moved while the client's buffer was full: the event lost */
+static void fake_plug_dropped(int n, bool in)
+{
+	fd_[n].in = in;
+	fake_emit(n, EV_SYN, SYN_DROPPED, 0);
+	fake_emit(n, EV_SYN, SYN_REPORT, 0);
+}
+
+/* The device goes: the node closed (POLLHUP, as ENODEV), its files gone */
+static void fake_remove(int n)
+{
+	static const char *const files[] = { "capabilities/sw", "id/bustype", "name", "capabilities",
+					     "id", "" };
+	char path[160];
+
+	if (fd_[n].node) {
+		close(fd_[n].wfd);
+		snprintf(path, sizeof(path), "%s/event%d", dev_dir, n);
+		CHECK(unlink(path) == 0);
+		fd_[n].node = false;
+	}
+	if (fd_[n].sys) {
+		for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+			snprintf(path, sizeof(path), "%s/event%d/device/%s", sys_dir, n, files[i]);
+			CHECK((i < 3 ? unlink(path) : rmdir(path)) == 0);
+		}
+		snprintf(path, sizeof(path), "%s/event%d", sys_dir, n);
+		CHECK(rmdir(path) == 0);
+		fd_[n].sys = false;
+	}
+}
+
+/* The kernel's ioctls for the fake devices' FIFOs; the rest to the kernel */
+int ioctl(int fd, unsigned long req, ...)
+{
+	struct stat st;
+	va_list ap;
+	void *arg;
+	int n;
+
+	va_start(ap, req);
+	arg = va_arg(ap, void *);
+	va_end(ap);
+	if (fstat(fd, &st) == 0 && S_ISFIFO(st.st_mode))
+		for (n = 0; n < FAKE_NODES; n++) {
+			if (!fd_[n].node || fd_[n].dev != st.st_dev || fd_[n].ino != st.st_ino)
+				continue;
+			if (_IOC_TYPE(req) == 'E' && _IOC_NR(req) == _IOC_NR(EVIOCGSW(0)) && _IOC_SIZE(req)) {
+				memset(arg, 0, _IOC_SIZE(req));
+				((uint8_t *)arg)[SW_HEADPHONE_INSERT / 8] |=
+					(uint8_t)(fd_[n].in << (SW_HEADPHONE_INSERT % 8));
+				return 0;
+			}
+			if (_IOC_TYPE(req) == 'E' && _IOC_NR(req) == _IOC_NR(EVIOCGNAME(0)) && _IOC_SIZE(req)) {
+				snprintf(arg, _IOC_SIZE(req), "headphones");
+				return 0;
+			}
+			errno = ENOTTY;
+			return -1;
+		}
+	return (int)syscall(SYS_ioctl, fd, req, arg);
+}
+
+/* ---- the kernel's input uevents (core/uevent.c's entries) --------------------- */
+
+struct uevent_mon {
+	bool used;
+	char subsystem[32];
+	uevent_cb cb;
+	void *ud;
+};
+static struct uevent_mon mons[8];
+
+struct uevent_mon *uevent_open(struct mainloop *ml, const char *subsystem, uevent_cb cb, void *ud)
+{
+	(void)ml;
+	for (size_t i = 0; i < sizeof(mons) / sizeof(mons[0]); i++)
+		if (!mons[i].used) {
+			mons[i] = (struct uevent_mon){ true, "", cb, ud };
+			snprintf(mons[i].subsystem, sizeof(mons[i].subsystem), "%s", subsystem);
+			return &mons[i];
+		}
+	return NULL;
+}
+
+void uevent_close(struct uevent_mon *m)
+{
+	if (m)
+		m->used = false;
+}
+
+int uevent_parse(char *buf, int len, struct uevent *ev)
+{
+	(void)buf;
+	(void)len;
+	memset(ev, 0, sizeof(*ev));
+	return -1;
+}
+
+/* "add"/"remove" of input/eventN (n < 0: input/inputN, no node) */
+static void fake_uevent(const char *action, int n)
+{
+	char devname[32], devpath[64];
+	struct uevent u = { .action = action, .subsystem = "input", .devpath = devpath };
+
+	snprintf(devpath, sizeof(devpath), "/devices/platform/headphones/input/input%d/event%d", 7, n);
+	snprintf(devname, sizeof(devname), "input/event%d", n);
+	u.devname = n < 0 ? NULL : devname;
+	for (size_t i = 0; i < sizeof(mons) / sizeof(mons[0]); i++)
+		if (mons[i].used && !strcmp(mons[i].subsystem, "input"))
+			mons[i].cb(&u, mons[i].ud);
+}
 
 static void act(enum gui_action_type t, int arg)
 {
@@ -229,32 +451,45 @@ static void check_at(int line, int spk, int hp, int bt, enum audio_sink sink)
 typedef void (*step_fn)(void);
 static const step_fn *steps;
 static unsigned nsteps, step;
+static unsigned next_ms;	/* a step may wait longer for the next one */
 
 static void next_step(void *ud)
 {
 	(void)ud;
+	next_ms = 30;
 	steps[step]();
 	if (++step == nsteps)
 		mainloop_quit(loop);
 	else
-		mainloop_add_timer(loop, 30, 0, next_step, NULL);
+		mainloop_add_timer(loop, next_ms, 0, next_step, NULL);
 }
 
 /*
  * One case: the settings file with text (NULL: none), the mixer at start;
- * the steps; then the file as it was saved into saved (its text)
+ * jack: the platform has the plug's switch (drivers/jack_evdev.c over the
+ * case's devices; NULL: none, as the OGA), jack() makes the devices there
+ * at start; the steps; then the file as it was saved into saved (its text)
  */
-static void run_case(const char *text, struct hal_mixer_state start, const step_fn *s, unsigned n,
-		     char *saved, size_t size)
+static void run_case(const char *text, struct hal_mixer_state start, void (*jack)(void), const step_fn *s,
+		     unsigned n, char *saved, size_t size)
 {
 	struct platform pf = { .name = "test", .mixer = { &fake_mixer, NULL } };
 	struct control_env env;
 	FILE *f;
 	size_t len;
+	int i;
 
 	snprintf(dir, sizeof(dir), "%s/test_audio.XXXXXX", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp");
 	CHECK(mkdtemp(dir) != NULL);
 	snprintf(conf, sizeof(conf), "%s/bare_app.conf", dir);
+	snprintf(dev_dir, sizeof(dev_dir), "%s/dev", dir);
+	snprintf(sys_dir, sizeof(sys_dir), "%s/sys", dir);
+	memset(fd_, 0, sizeof(fd_));
+	if (jack) {
+		CHECK(mkdir(dev_dir, 0755) == 0 && mkdir(sys_dir, 0755) == 0);
+		pf.jack = (struct hal_dev){ &jack_evdev, &fake_jack };
+		jack();
+	}
 	if (text && (f = fopen(conf, "w"))) {
 		fputs(text, f);
 		fclose(f);
@@ -292,8 +527,14 @@ static void run_case(const char *text, struct hal_mixer_state start, const step_
 		saved[len] = '\0';
 		fclose(f);
 	}
+	for (i = 0; i < FAKE_NODES; i++)
+		fake_remove(i);
+	for (i = 0; i < (int)(sizeof(mons) / sizeof(mons[0])); i++)
+		CHECK(!mons[i].used);	/* every monitor closed */
+	if (jack)
+		CHECK(rmdir(dev_dir) == 0 && rmdir(sys_dir) == 0);
 	unlink(conf);
-	rmdir(dir);
+	CHECK(rmdir(dir) == 0);
 }
 
 /* ---- case 1: the file of old, "volume" only; the speaker chosen ------------ */
@@ -502,12 +743,233 @@ static void c_start(void)
 
 static const step_fn case_apart[] = { c_start };
 
+/* ---- case 4: "auto" and the board's switch (the plug in at start) ----------- */
+
+/* The case's devices at start: a USB headset's plug and a lid, both saying
+ * in (they must not be taken), the board's switch with the plug in */
+static void d_devices(void)
+{
+	fake_add(1, "4", BUS_USB, true);
+	fake_add(2, "1", BUS_HOST, true);
+	fake_add(3, "4", BUS_HOST, true);
+}
+
+static void d_start(void)
+{
+	/* the switch over the mixer's jack (it says out): the headphones at
+	 * theirs, the speaker down to 20 before the switch */
+	CHECK_AT(60, 20, 40, AUDIO_SINK_HEADPHONES);
+	CHECK(fm.st.route == HAL_ROUTE_HEADPHONES);
+	CHECK(c.audio.headphones && c.audio.has_jack && c.audio.jack);	/* "Auto: headphones" */
+	fake_plug(3, false);
+}
+
+static void d_out(void)
+{
+	CHECK_AT(60, 20, 40, AUDIO_SINK_SPEAKER);
+	CHECK(fm.st.route == HAL_ROUTE_SPEAKER && !c.audio.headphones);
+	/* a key: the speaker's */
+	act(ACT_VOLUME_STEP, 5);
+}
+
+static void d_key_spk(void)
+{
+	CHECK_AT(65, 20, 40, AUDIO_SINK_SPEAKER);
+	CHECK_OSD("0:65");
+	fake_plug(3, true);
+}
+
+static void d_in(void)
+{
+	CHECK_AT(65, 20, 40, AUDIO_SINK_HEADPHONES);
+	CHECK(fm.st.route == HAL_ROUTE_HEADPHONES);
+	/* a key: the headphones' */
+	act(ACT_VOLUME_STEP, -5);
+}
+
+static void d_key_hp(void)
+{
+	CHECK_AT(65, 15, 40, AUDIO_SINK_HEADPHONES);
+	CHECK_OSD("1:15");
+	CHECK(conf_int("volume") == 65 && conf_int("volume_headphones") == 15);
+	/* the speaker by hand: the plug moving writes nothing */
+	act(ACT_SET_AUDIO_OUT, AUDIO_OUT_SPEAKER);
+	CHECK_AT(65, 15, 40, AUDIO_SINK_SPEAKER);
+	writes = fm.writes;
+	fake_plug(3, false);
+}
+
+static void d_hand_spk(void)
+{
+	CHECK_AT(65, 15, 40, AUDIO_SINK_SPEAKER);
+	CHECK(fm.writes == writes && c.audio.has_jack && !c.audio.jack);
+	fake_plug(3, true);
+}
+
+static void d_hand_spk_in(void)
+{
+	CHECK_AT(65, 15, 40, AUDIO_SINK_SPEAKER);
+	CHECK(fm.writes == writes && fm.st.route == HAL_ROUTE_SPEAKER && c.audio.jack);
+	/* the headphones by hand: the plug pulled writes nothing either */
+	act(ACT_SET_AUDIO_OUT, AUDIO_OUT_HEADPHONES);
+	CHECK_AT(65, 15, 40, AUDIO_SINK_HEADPHONES);
+	writes = fm.writes;
+	fake_plug(3, false);
+}
+
+static void d_hand_hp(void)
+{
+	CHECK_AT(65, 15, 40, AUDIO_SINK_HEADPHONES);
+	CHECK(fm.writes == writes && fm.st.route == HAL_ROUTE_HEADPHONES);
+	/* "Auto" again: the plug is out, the speaker */
+	act(ACT_SET_AUDIO_OUT, AUDIO_OUT_AUTO);
+	CHECK_AT(65, 15, 40, AUDIO_SINK_SPEAKER);
+	/* in while its events were lost */
+	fake_plug_dropped(3, true);
+}
+
+static void d_dropped(void)
+{
+	CHECK_AT(65, 15, 40, AUDIO_SINK_HEADPHONES);
+#ifdef BT_SINK
+	/* Bluetooth headphones come: heard, the codec stays on the wired ones */
+	writes = fm.writes;
+	bt_headphones(true);
+#endif
+}
+
+#ifdef BT_SINK
+static void d_bt(void)
+{
+	CHECK_AT(65, 15, 40, AUDIO_SINK_BT);
+	CHECK(fm.writes == writes && fm.st.route == HAL_ROUTE_HEADPHONES);
+	/* the plug pulled under Bluetooth: the codec follows, Bluetooth heard */
+	fake_plug(3, false);
+}
+
+static void d_bt_out(void)
+{
+	CHECK_AT(65, 15, 40, AUDIO_SINK_BT);
+	CHECK(fm.st.route == HAL_ROUTE_SPEAKER);
+	bt_headphones(false);
+	fake_plug(3, true);
+}
+
+static void d_bt_gone(void)
+{
+	CHECK_AT(65, 15, 40, AUDIO_SINK_HEADPHONES);
+}
+#endif
+
+static void d_remove(void)
+{
+	/* the switch goes with the plug in: the mixer's jack says (out) */
+	fake_remove(3);
+	fake_uevent("remove", 3);
+}
+
+static void d_gone(void)
+{
+	CHECK_AT(65, 15, 40, AUDIO_SINK_SPEAKER);
+	CHECK(c.audio.has_jack && !c.audio.jack);
+	/* the mixer's jack in: it is the plug while there is no switch */
+	fm.st.jack = true;
+	fm_raise();
+}
+
+static void d_mixer_jack(void)
+{
+	CHECK_AT(65, 15, 40, AUDIO_SINK_HEADPHONES);
+	/* a switch comes back as event5, out: the uevents before the node */
+	fake_sys(5, "4", BUS_HOST, false);
+	fake_uevent("add", -1);
+	fake_uevent("add", 5);
+}
+
+static void d_no_node(void)
+{
+	CHECK_AT(65, 15, 40, AUDIO_SINK_HEADPHONES);
+	fake_node(5);		/* mdev made it: found by the retry */
+	next_ms = 300;
+}
+
+static void d_back(void)
+{
+	/* the switch over the mixer's jack again (and not the USB plug or the
+	 * lid saying in) */
+	CHECK_AT(65, 15, 40, AUDIO_SINK_SPEAKER);
+	CHECK(c.audio.has_jack && !c.audio.jack);
+}
+
+static const step_fn case_switch[] = {
+	d_start, d_out, d_key_spk, d_in, d_key_hp, d_hand_spk, d_hand_spk_in, d_hand_hp, d_dropped,
+#ifdef BT_SINK
+	d_bt, d_bt_out, d_bt_gone,
+#endif
+	d_remove, d_gone, d_mixer_jack, d_no_node, d_back,
+};
+
+/* ---- case 5: a kernel without the switch: "auto" is the speaker ---------------- */
+
+static void e_devices(void)
+{
+	fake_add(2, "1", BUS_HOST, true);	/* a lid only */
+}
+
+static void e_start(void)
+{
+	CHECK_AT(50, 30, 50, AUDIO_SINK_SPEAKER);
+	CHECK(!c.audio.has_jack && !c.audio.headphones);
+	/* another device comes, no switches */
+	fake_add(4, "0", BUS_HOST, false);
+	fake_uevent("add", 4);
+	next_ms = 300;
+}
+
+static void e_end(void)
+{
+	CHECK_AT(50, 30, 50, AUDIO_SINK_SPEAKER);
+	CHECK(!c.audio.has_jack);
+}
+
+static const step_fn case_no_switch[] = { e_start, e_end };
+
+/* ---- case 6: the OGU's: no mixer jack, the switch comes after the start, in --- */
+
+static void f_devices(void)
+{
+}
+
+static void f_start(void)
+{
+	CHECK_AT(70, 25, 40, AUDIO_SINK_SPEAKER);
+	CHECK(!c.audio.has_jack);
+	fake_add(0, "4", BUS_HOST, true);
+	fake_uevent("add", 0);
+	next_ms = 300;
+}
+
+static void f_in(void)
+{
+	CHECK_AT(70, 25, 40, AUDIO_SINK_HEADPHONES);
+	CHECK(fm.st.route == HAL_ROUTE_HEADPHONES && c.audio.has_jack && c.audio.jack);
+	fake_plug(0, false);
+}
+
+static void f_out(void)
+{
+	CHECK_AT(70, 25, 40, AUDIO_SINK_SPEAKER);
+	CHECK(fm.st.route == HAL_ROUTE_SPEAKER);
+}
+
+static const step_fn case_later[] = { f_start, f_in, f_out };
+
 int main(void)
 {
 	char saved[1024];
 
 	run_case("volume=40\naudio_out=speaker\n", (struct hal_mixer_state){ .volume = 80, .has_route = true },
-		 case_old, sizeof(case_old) / sizeof(case_old[0]), saved, sizeof(saved));
+		 NULL, case_old, sizeof(case_old) / sizeof(case_old[0]), saved, sizeof(saved));
 	/* the levels are in the file as they were left */
 #ifdef BT_SINK
 	CHECK(strstr(saved, "volume=60\n") && strstr(saved, "volume_headphones=20\n") &&
@@ -516,12 +978,24 @@ int main(void)
 	CHECK(strstr(saved, "volume=45\n") && strstr(saved, "volume_headphones=35\n") &&
 	      strstr(saved, "volume_bt=40\n"));
 #endif
-	run_case(NULL, (struct hal_mixer_state){ .volume = 50, .has_route = true, .has_jack = true }, case_none,
+	run_case(NULL, (struct hal_mixer_state){ .volume = 50, .has_route = true, .has_jack = true }, NULL,
+		 case_none,
 		 sizeof(case_none) / sizeof(case_none[0]), saved, sizeof(saved));
 	CHECK(!strstr(saved, "volume_bt=") && strstr(saved, "volume_headphones=15\n"));
 	run_case("volume=30\nvolume_headphones=50\nvolume_bt=70\naudio_out=headphones\n",
-		 (struct hal_mixer_state){ .volume = 90, .has_route = true }, case_apart,
+		 (struct hal_mixer_state){ .volume = 90, .has_route = true }, NULL, case_apart,
 		 sizeof(case_apart) / sizeof(case_apart[0]), saved, sizeof(saved));
+	run_case("volume=60\nvolume_headphones=20\nvolume_bt=40\n",
+		 (struct hal_mixer_state){ .volume = 60, .has_route = true, .has_jack = true }, d_devices,
+		 case_switch, sizeof(case_switch) / sizeof(case_switch[0]), saved, sizeof(saved));
+	CHECK(strstr(saved, "volume=65\n") && strstr(saved, "volume_headphones=15\n") &&
+	      strstr(saved, "audio_out=auto\n"));
+	run_case("volume=50\nvolume_headphones=30\n", (struct hal_mixer_state){ .volume = 50, .has_route = true },
+		 e_devices, case_no_switch, sizeof(case_no_switch) / sizeof(case_no_switch[0]), saved,
+		 sizeof(saved));
+	run_case("volume=70\nvolume_headphones=25\nvolume_bt=40\naudio_out=auto\n",
+		 (struct hal_mixer_state){ .volume = 70, .has_route = true }, f_devices, case_later,
+		 sizeof(case_later) / sizeof(case_later[0]), saved, sizeof(saved));
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);
 		return 1;
