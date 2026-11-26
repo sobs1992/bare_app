@@ -9,7 +9,12 @@
  *     level (switching the codec: down first, then the switch);
  *   - a step or a level set changes that one sink's level only, and its
  *     key in the settings file;
- *   - Bluetooth coming or going never writes the mixer.
+ *   - Bluetooth coming or going never writes the mixer;
+ *   - a switch the codec does not take (set_route() -1, or 0 with the
+ *     codec where it was): Master back at the old sink's level after one
+ *     try, no other try (every write is a mixer event) till the plug or
+ *     the choice changes or SWITCH_RETRY_MS are gone; the click only at
+ *     the level of the sink heard.
  * The settings files: one of old ("volume" only: the same level for all
  * three, the new keys written), none (all at what the mixer has, nothing
  * written), all three set apart.
@@ -27,12 +32,15 @@
  *     else the mixer's jack, else not; the plug as it is at start
  *     (EVIOCGSW), when the device comes later, after a SYN_DROPPED;
  *   - "Speaker" and "Headphones": the plug never writes the mixer;
- *   - only the board's switch: not one on USB, not another switch (a lid).
+ *   - only the board's switch: not one on USB, not another switch (a lid);
+ *   - a switch replaced (its successor's "add" before the old node closed)
+ *     is found; the retries for a node mdev has not made end.
  */
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -80,6 +88,7 @@ static struct {
 	int efd;		/* "something changed" (the plug, another program) */
 	int quant;		/* the steps the codec takes, percent */
 	int writes;		/* set_volume() and set_route() calls */
+	int route_fails;	/* set_route(): 1 says -1, 2 says 0; the codec stays */
 	struct hal_mixer_state hist[HIST_MAX];	/* every state it went through */
 	int nhist;
 } fm;
@@ -115,6 +124,10 @@ static int fm_set_volume(void *h, int percent)
 static int fm_set_route(void *h, enum hal_audio_route r)
 {
 	(void)h;
+	if (fm.route_fails) {
+		fm_record();
+		return fm.route_fails == 1 ? -1 : 0;
+	}
 	fm.st.route = r;
 	fm_record();
 	return 0;
@@ -124,6 +137,27 @@ static void fm_close(void *h) { (void)h; }
 static const struct hal_mixer_ops fake_mixer = {
 	.name = "fake", .open = fm_open, .fd = fm_fd, .read = fm_read, .set_volume = fm_set_volume,
 	.set_route = fm_set_route, .close = fm_close,
+};
+
+/* ---- the interface sounds' device: the clicks counted (sound.c's thread) */
+
+static atomic_int clicks;
+static int fp_dev;
+
+static void *fp_open(const void *p, int *rate) { (void)p; (void)rate; return &fp_dev; }
+static int fp_write(void *h, const int16_t *frames, int count)
+{
+	(void)h;
+	(void)frames;
+	(void)count;
+	atomic_fetch_add(&clicks, 1);
+	return 0;
+}
+static void fp_drain(void *h) { (void)h; }
+static void fp_close(void *h) { (void)h; }
+
+static const struct hal_pcm_ops fake_pcm = {
+	.name = "fake", .open = fp_open, .write = fp_write, .drain = fp_drain, .close = fp_close,
 };
 
 /* Something outside changed the mixer: its fd says so */
@@ -473,7 +507,7 @@ static void next_step(void *ud)
 static void run_case(const char *text, struct hal_mixer_state start, void (*jack)(void), const step_fn *s,
 		     unsigned n, char *saved, size_t size)
 {
-	struct platform pf = { .name = "test", .mixer = { &fake_mixer, NULL } };
+	struct platform pf = { .name = "test", .mixer = { &fake_mixer, NULL }, .pcm = { &fake_pcm, NULL } };
 	struct control_env env;
 	FILE *f;
 	size_t len;
@@ -960,9 +994,183 @@ static void f_out(void)
 {
 	CHECK_AT(70, 25, 40, AUDIO_SINK_SPEAKER);
 	CHECK(fm.st.route == HAL_ROUTE_SPEAKER);
+	/* the switch replaced at once, in: the new one's "add" comes while
+	 * the old node is still open (its POLLHUP not read yet) */
+	fake_remove(0);
+	fake_add(6, "4", BUS_HOST, true);
+	fake_uevent("remove", 0);
+	fake_uevent("add", 6);
+	next_ms = 300;
 }
 
-static const step_fn case_later[] = { f_start, f_in, f_out };
+static void f_replaced(void)
+{
+	/* looked for again once the old one went: found */
+	CHECK_AT(70, 25, 40, AUDIO_SINK_HEADPHONES);
+	CHECK(c.audio.has_jack && c.audio.jack);
+	fake_remove(6);
+	fake_uevent("remove", 6);
+}
+
+static void f_gone(void)
+{
+	CHECK_AT(70, 25, 40, AUDIO_SINK_SPEAKER);
+	CHECK(!c.audio.has_jack);
+	/* another comes, its node never made while the retries last */
+	fake_sys(7, "4", BUS_HOST, true);
+	fake_uevent("add", 7);
+	next_ms = 1300;		/* > RETRIES x RETRY_MS */
+}
+
+static void f_no_node(void)
+{
+	CHECK_AT(70, 25, 40, AUDIO_SINK_SPEAKER);
+	fake_node(7);
+	next_ms = 300;
+}
+
+static void f_retries_over(void)
+{
+	/* the retries are over: not found till the next uevent */
+	CHECK_AT(70, 25, 40, AUDIO_SINK_SPEAKER);
+	CHECK(!c.audio.has_jack);
+	fake_uevent("add", 7);
+	next_ms = 300;
+}
+
+static void f_found(void)
+{
+	CHECK_AT(70, 25, 40, AUDIO_SINK_HEADPHONES);
+	CHECK(c.audio.has_jack && c.audio.jack);
+}
+
+static const step_fn case_later[] = {
+	f_start, f_in, f_out, f_replaced, f_gone, f_no_node, f_retries_over, f_found,
+};
+
+/* ---- case 7: a codec that cannot switch; the clicks ------------------------------ */
+
+/* The mixer writes since the last call, shown */
+static int writes_since(int line)
+{
+	int n = fm.writes - writes;
+
+	fprintf(stderr, "%s:%d: %d mixer write(s)\n", __FILE__, line, n);
+	writes = fm.writes;
+	return n;
+}
+#define WRITES() writes_since(__LINE__)
+
+static void g_start(void)
+{
+	CHECK_AT(60, 20, 40, AUDIO_SINK_SPEAKER);
+	/* plugged in, the switch fails: every write is a mixer event, none
+	 * may try again */
+	fm.route_fails = 1;
+	writes = fm.writes;
+	fm.st.jack = true;
+	fm_raise();
+	next_ms = 500;
+}
+
+static void g_failed(void)
+{
+	/* down to 20, the switch, the speaker's 60 back: once */
+	CHECK(WRITES() == 3);
+	CHECK_AT(60, 20, 40, AUDIO_SINK_SPEAKER);
+	CHECK(fm.st.route == HAL_ROUTE_SPEAKER && c.audio.jack && !c.audio.headphones);
+	/* another program meanwhile: the speaker's level, no switch tried */
+	fm.st.volume = 50;
+	fm_raise();
+}
+
+static void g_outside(void)
+{
+	CHECK(WRITES() == 0);
+	CHECK_AT(50, 20, 40, AUDIO_SINK_SPEAKER);
+	/* the plug out: where it plays, nothing to do */
+	fm.st.jack = false;
+	fm_raise();
+}
+
+static void g_out(void)
+{
+	CHECK(WRITES() == 0);
+	CHECK_AT(50, 20, 40, AUDIO_SINK_SPEAKER);
+	/* in again: tried again at once; the driver says it switched, the
+	 * codec did not */
+	fm.route_fails = 2;
+	fm.st.jack = true;
+	fm_raise();
+}
+
+static void g_in_again(void)
+{
+	CHECK(WRITES() == 3);
+	CHECK_AT(50, 20, 40, AUDIO_SINK_SPEAKER);
+	/* a key: the speaker's level, its write no retry */
+	act(ACT_VOLUME_STEP, 5);
+}
+
+static void g_key(void)
+{
+	CHECK(WRITES() == 1);
+	CHECK_AT(55, 20, 40, AUDIO_SINK_SPEAKER);
+	CHECK_OSD("0:55");
+	/* the headphones chosen: tried at once */
+	fm.route_fails = 1;
+	act(ACT_SET_AUDIO_OUT, AUDIO_OUT_HEADPHONES);
+}
+
+static void g_chosen(void)
+{
+	CHECK(WRITES() == 3);
+	CHECK_AT(55, 20, 40, AUDIO_SINK_SPEAKER);
+	CHECK(fm.st.route == HAL_ROUTE_SPEAKER);
+	/* the codec can switch again; nothing happens for a while */
+	fm.route_fails = 0;
+	next_ms = 2100;		/* > SWITCH_RETRY_MS */
+}
+
+static void g_due(void)
+{
+	/* no timer of its own: still on the speaker */
+	CHECK(WRITES() == 0);
+	CHECK_AT(55, 20, 40, AUDIO_SINK_SPEAKER);
+	/* a key: its mixer event tries again */
+	act(ACT_VOLUME_STEP, -5);
+}
+
+static void g_switched(void)
+{
+	CHECK_AT(50, 20, 40, AUDIO_SINK_HEADPHONES);
+	CHECK(fm.st.route == HAL_ROUTE_HEADPHONES);
+	CHECK_OSD("0:50");
+	/* the speaker's row while the headphones are heard: no click */
+	atomic_store(&clicks, 0);
+	act(ACT_SET_SINK_VOLUME, ACT_SINK_VOLUME_ARG(AUDIO_SINK_SPEAKER, 45));
+	next_ms = 100;
+}
+
+static void g_no_click(void)
+{
+	CHECK(atomic_load(&clicks) == 0);
+	CHECK_AT(45, 20, 40, AUDIO_SINK_HEADPHONES);
+	/* the headphones' row: a click at their level */
+	act(ACT_SET_SINK_VOLUME, ACT_SINK_VOLUME_ARG(AUDIO_SINK_HEADPHONES, 25));
+	next_ms = 100;
+}
+
+static void g_click(void)
+{
+	CHECK(atomic_load(&clicks) > 0);
+	CHECK_AT(45, 25, 40, AUDIO_SINK_HEADPHONES);
+}
+
+static const step_fn case_no_switch_codec[] = {
+	g_start, g_failed, g_outside, g_out, g_in_again, g_key, g_chosen, g_due, g_switched, g_no_click,
+	g_click,
+};
 
 int main(void)
 {
@@ -996,6 +1204,12 @@ int main(void)
 	run_case("volume=70\nvolume_headphones=25\nvolume_bt=40\naudio_out=auto\n",
 		 (struct hal_mixer_state){ .volume = 70, .has_route = true }, f_devices, case_later,
 		 sizeof(case_later) / sizeof(case_later[0]), saved, sizeof(saved));
+	run_case("volume=60\nvolume_headphones=20\nvolume_bt=40\n",
+		 (struct hal_mixer_state){ .volume = 60, .has_route = true, .has_jack = true }, NULL,
+		 case_no_switch_codec, sizeof(case_no_switch_codec) / sizeof(case_no_switch_codec[0]), saved,
+		 sizeof(saved));
+	CHECK(strstr(saved, "volume=45\n") && strstr(saved, "volume_headphones=25\n") &&
+	      strstr(saved, "audio_out=headphones\n"));
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);
 		return 1;
