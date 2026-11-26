@@ -9,6 +9,7 @@
  *   {"running": "<folder>"|null, "pid": N, "minimized": bool,
  *    "fps": F|null, "cpu_pct": N|null, "cpu_total": N|null, "gpu_pct": N|null,
  *    "gpu_mhz": N, "mem_mb": N|null, "mem_used_mb": N,
+ *    "audio": {"sink": "speaker"|"headphones"|"bt", "volume": N|null},
  *    "stream": {"running": bool, "viewers": N, "kbps": N, "sound": bool},
  *    "time": <epoch s>}
  * cpu_pct is of one CPU (a game's threads and processes add up), null
@@ -16,7 +17,9 @@
  * game runs: nothing is read otherwise. While the stream runs the file is
  * written once a second as well, "running": null without a game.
  * "sound": the game's sound goes into the stream (it was started while the
- * sound's route ran: audio/route.h), false without a game.
+ * sound's route ran: audio/route.h), false without a game. "audio": where
+ * the sound is heard now and its volume (each sink has its own: ctl_audio),
+ * null while unknown (no mixer).
  */
 #include <errno.h>
 #include <limits.h>
@@ -31,6 +34,7 @@
 #include "core/log.h"
 #include "core/util.h"
 #include "games/game.h"
+#include "gui/ctx.h"
 #include "services/sysmon.h"
 
 #define TAG "state"
@@ -59,6 +63,16 @@ static void json_int(FILE *f, const char *name, int v, bool known)
 		fprintf(f, ", \"%s\": %d", name, v);
 	else
 		fprintf(f, ", \"%s\": null", name);
+}
+
+/* ctx.h's enum audio_sink, as the site reads it */
+static const char *sink_name(int sink)
+{
+	static const char *const names[AUDIO_SINK_COUNT] = {
+		[AUDIO_SINK_SPEAKER] = "speaker", [AUDIO_SINK_HEADPHONES] = "headphones", [AUDIO_SINK_BT] = "bt",
+	};
+
+	return sink >= 0 && sink < AUDIO_SINK_COUNT ? names[sink] : names[AUDIO_SINK_SPEAKER];
 }
 
 /* The game's readings: its process group's entry of sysmon (pid), else
@@ -122,6 +136,9 @@ static void write_state(const struct game_state *st)
 	json_int(f, "gpu_mhz", have ? in.gpu_mhz : 0, have);
 	json_int(f, "mem_mb", p ? (int)p->rss_mb : 0, p != NULL);
 	json_int(f, "mem_used_mb", have ? (int)in.mem_used_mb : 0, have);
+	fprintf(f, ", \"audio\": {\"sink\": \"%s\"", st ? sink_name(st->sink) : sink_name(0));
+	json_int(f, "volume", st ? st->volume : 0, st && st->volume >= 0);
+	fputc('}', f);
 	fprintf(f, ", \"stream\": {\"running\": %s, \"viewers\": %d, \"kbps\": %d",
 		st && st->stream ? "true" : "false", st && st->stream ? st->stream_viewers : 0,
 		st && st->stream ? st->stream_kbps : 0);

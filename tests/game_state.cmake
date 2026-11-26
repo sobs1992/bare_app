@@ -4,7 +4,8 @@
 # while the game ran and once it had ended:
 #   - while it runs: "running": "fake", its pid, frames a second > 0, the
 #     time of the file renewed every second;
-#   - after its end: "running": null.
+#   - after its end: "running": null;
+#   - "audio": the sink heard now and its volume.
 # Everything in this test's directory: no /run, /games or /data of the PC.
 set(top "${CMAKE_CURRENT_BINARY_DIR}/game_state")
 file(REMOVE_RECURSE "${top}")
@@ -71,6 +72,9 @@ want(snap1.json "\"time\": [0-9]+\\}\n$")
 # not in it: no loopback on the PC (sound false)
 want(snap1.json "\"stream\": \\{\"running\": false, \"viewers\": 0, \"kbps\": 0, \"sound\": false\\}, \"time\"")
 want(snap3.json "^\\{\"running\": null, \"pid\": 0")
+# where the sound is heard and its volume (ctl_audio): the simulator's
+# mixer on the speaker at 60 (no volume in the settings file)
+want(snap1.json "\"audio\": \\{\"sink\": \"speaker\", \"volume\": 60\\}, \"stream\"")
 want(snap3.json "\"stream\": \\{\"running\": false, \"viewers\": 0, \"kbps\": 0, \"sound\": false\\}")
 # renewed while it ran: another time a second later
 file(READ "${top}/snap1.json" s1)

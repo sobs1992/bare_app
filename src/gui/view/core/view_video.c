@@ -264,6 +264,8 @@ static void state_send(void *unused)
 	st->stream_viewers = stream_viewers();
 	st->stream_kbps = stream_kbps();
 #endif
+	st->volume = vcore.snap.audio.available ? vcore.snap.audio.volume : -1;
+	st->sink = vcore.snap.audio.sink;
 	if (!vcore.video_game) {
 		gui_action_post_data(ACT_GAME_STATE, 0, st);
 		return;
