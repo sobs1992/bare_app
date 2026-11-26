@@ -345,6 +345,33 @@ bool ini_layer_check(const char *path, char *err, size_t err_size)
 	return !*why;
 }
 
+/*
+ * base's lines all fit the readers' buffer (1023 bytes: a longer one is read
+ * as pieces, and its value written whole into the merged file would be read
+ * so too); false: why (the line), and the layer is not used
+ */
+static bool base_fits(const char *base, char *why, size_t why_size)
+{
+	FILE *f = fopen(base, "rb");
+	size_t n = 0, lineno = 1;
+	int c;
+
+	if (!f)
+		return true;	/* ini_read() says so */
+	while ((c = getc(f)) != EOF) {
+		if (c == '\n') {
+			n = 0;
+			lineno++;
+		} else if (++n > LINE_MAX_LEN) {
+			snprintf(why, why_size, "%s line %zu: longer than %d bytes", base, lineno, LINE_MAX_LEN);
+			fclose(f);
+			return false;
+		}
+	}
+	fclose(f);
+	return true;
+}
+
 static bool nothing(const char *section, const char *key, const char *value, void *ud)
 {
 	(void)section;
@@ -372,6 +399,8 @@ int ini_layer_read(const char *base, const char *layer, const char *out,
 		st = INI_LAYER_BROKEN;
 		if (!S_ISREG(sb.st_mode))
 			snprintf(why, sizeof(why), "not a file");
+		else if (!base_fits(base, why, sizeof(why)))
+			;	/* said below, base as it is */
 		else if (ini_layer_check(layer, why, sizeof(why))) {
 			if (ini_read(base, collect, &b) < 0) {
 				int e = errno;

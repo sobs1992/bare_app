@@ -28,7 +28,9 @@
 enum ini_layer_state {
 	INI_LAYER_NONE,		/* no layer: the game's ini as it is */
 	INI_LAYER_APPLIED,	/* merged (and written, if a file was asked for) */
-	INI_LAYER_BROKEN,	/* there, but not text of ini lines (or not written): not used */
+	INI_LAYER_BROKEN,	/* there, but not text of ini lines (or not written), or the
+				 * game's ini has a line longer than the readers take
+				 * (1000 bytes, a warning in the log): not used */
 };
 
 /*

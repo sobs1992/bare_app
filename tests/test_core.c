@@ -5003,6 +5003,26 @@ static void test_ini_layer(void)
 	lput(root, "games/recipes/pirates/wine.ini", "mode = 1024x768\njust words\n");
 	CHECK(game_entries(&game_wine, true) == 1 && game_wine.layer(0, false, NULL, 0) == INI_LAYER_BROKEN);
 
+	/* a line of the game's wine.ini longer than the readers' buffer (1023
+	 * bytes: read in pieces): the layer is not used, said so; the game's
+	 * wine.ini as it is; fine again once the line is short */
+	{
+		static char longbase[sizeof(layer_base) + 1100];
+
+		snprintf(longbase, sizeof(longbase), "%sargs = %01001d\n", layer_base, 7);
+		lput(root, "games/pirates/wine.ini", longbase);
+		lput(root, "games/recipes/pirates/wine.ini", "mode = 1024x768\n");
+		CHECK(game_entries(&game_wine, true) == 1);
+		CHECK(game_wine.layer(0, false, err, sizeof(err)) == INI_LAYER_BROKEN);
+		CHECK(strstr(err, "line 18: longer than 1000 bytes") != NULL);
+		CHECK(!wine_effective_ini(0, eff, sizeof(eff)) && !lexists(root, "run/ini/pirates.ini"));
+		/* exactly 1000 bytes: taken */
+		snprintf(longbase, sizeof(longbase), "%sargs = %0993d\n", layer_base, 7);
+		lput(root, "games/pirates/wine.ini", longbase);
+		CHECK(game_entries(&game_wine, true) == 1 && game_wine.layer(0, false, NULL, 0) == INI_LAYER_APPLIED);
+		lput(root, "games/pirates/wine.ini", layer_base);
+	}
+
 	/* the layer changed: "reload" (layer(again)) writes it anew; games.json says so */
 	lput(root, "games/recipes/pirates/wine.ini", "name = Pirates!\n");
 	CHECK(game_wine.layer(0, true, NULL, 0) == INI_LAYER_APPLIED);
