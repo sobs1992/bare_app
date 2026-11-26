@@ -190,10 +190,11 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_OPT_RESTORE_FAILED] = { "Could not restore" RU("Не удалось восстановить") },
 	[S_OPT_LIST_FAILED] = { "Could not list the copies" RU("Не удалось получить список копий") },
 	[S_OPT_LIST_FAILED_FMT] = { "Could not list the copies: %s" RU("Не удалось получить список копий: %s") },
-	[S_OPT_BUSY_RESTORE_FMT] = { "the saved games of \"%s\" are being restored, wait..."
-				     RU("идёт восстановление сохранений игры «%s», подождите...") },
-	[S_OPT_BUSY_LIST_FMT] = { "the copies of \"%s\" are being looked for, wait..."
-				  RU("идёт поиск копий игры «%s», подождите...") },
+	[S_OPT_BUSY_RESTORE_FMT] = { "The saved games of \"%s\" are being restored: this game's copies come after that."
+				     RU("Идёт восстановление сохранений игры «%s»: копии этой игры покажутся после него.") },
+	[S_OPT_BUSY_LIST_FMT] = { "The copies of \"%s\" are being looked for: this game's come after that."
+				  RU("Идёт поиск копий игры «%s»: копии этой игры покажутся после него.") },
+	[S_OPT_WAIT]        = { "waiting..." RU("жду...") },
 	[S_OPT_PICK]        = { "Choose" RU("Выбрать") },
 	[S_OPT_LAYER_RESET] = { "Reset the Workshop's changes" RU("Сбросить правки Мастерской") },
 	[S_OPT_LAYER_ASK_FMT] = { "Reset the Workshop's changes of \"%s\"? Their folder %s is deleted: "

@@ -53,6 +53,7 @@ enum str_id {
 	S_OPT_RESTORING, S_OPT_RESTORED, S_OPT_RESTORE_FAILED, S_OPT_PICK,
 	S_OPT_LIST_FAILED, S_OPT_LIST_FAILED_FMT,	/* "%s": why */
 	S_OPT_BUSY_RESTORE_FMT, S_OPT_BUSY_LIST_FMT,	/* "%s": the other game */
+	S_OPT_WAIT,
 	S_OPT_LAYER_RESET,
 	S_OPT_LAYER_ASK_FMT,	/* "%s %s": the game, the layer's folder */
 	S_OPT_RESET, S_OPT_LAYER_DONE,

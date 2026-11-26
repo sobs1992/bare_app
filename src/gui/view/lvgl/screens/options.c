@@ -585,7 +585,8 @@ static void saves_done(struct options *o, const struct gui_ctx *c)
 	}
 }
 
-/* Another game's command running said on the row ("" once none runs) */
+/* Another game's command running said under the row (the note; hidden once
+ * none runs) */
 static void saves_other(struct options *o, const struct gui_ctx *c)
 {
 	bool running = c->saves.state == SAVES_LISTING || c->saves.state == SAVES_RESTORING;
@@ -593,14 +594,22 @@ static void saves_other(struct options *o, const struct gui_ctx *c)
 	struct game_ref g;
 
 	if (!running || !strcmp(c->saves.folder, o->folder)) {
-		if (o->other_shown)
+		if (o->other_shown) {
 			ui_set_text(o->restore_value, "");
+			lv_obj_set_hidden(o->restore_note, true);
+			if (lv_group_get_focused(o->group))
+				lv_obj_scroll_to_view(lv_group_get_focused(o->group), LV_ANIM_OFF);
+		}
 		o->other_shown = false;
 		return;
 	}
 	snprintf(text, sizeof(text), tr(c->saves.state == SAVES_RESTORING ? S_OPT_BUSY_RESTORE_FMT : S_OPT_BUSY_LIST_FMT),
 		 game_find(c->saves.folder, &g) ? game_title(g) : c->saves.folder);
-	ui_set_text(o->restore_value, text);
+	ui_set_text(o->restore_value, tr(S_OPT_WAIT));
+	ui_set_text(o->restore_note, text);
+	lv_obj_set_hidden(o->restore_note, false);
+	lv_obj_update_layout(o->list);
+	lv_obj_scroll_to_view(o->restore_note, LV_ANIM_OFF);	/* under the row */
 	o->other_shown = true;
 }
 
