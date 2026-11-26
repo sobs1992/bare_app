@@ -109,3 +109,39 @@ bool ctx_fps_limit_own(const struct gui_ctx *c, const char *game)
 
 	return o && o->fps_limit != GAME_OPTION_DEFAULT;
 }
+
+void saves_wait_begin(struct saves_wait *w, const struct gui_ctx *c, enum saves_state want)
+{
+	w->want = want;
+	w->seq = c->saves.seq + 1;
+	w->busy_seq = c->saves.busy_seq + 1;
+	w->refused = false;
+}
+
+enum saves_step saves_wait_step(struct saves_wait *w, const struct gui_ctx *c, const char *folder)
+{
+	bool running = c->saves.state == SAVES_LISTING || c->saves.state == SAVES_RESTORING;
+	bool mine = !strcmp(c->saves.folder, folder);
+
+	if (!w->want)
+		return SAVES_STEP_WAIT;
+	if (!w->refused && c->saves.busy_seq >= w->busy_seq && !strcmp(c->saves.busy_folder, folder))
+		w->refused = true;
+	if (!w->refused || (running && mine)) {
+		if (running && mine)	/* the folder's own: its end answers */
+			w->want = c->saves.state;
+		w->refused = false;
+		/* an end of the folder's other kind is an earlier one's */
+		if (!mine || running || c->saves.seq < w->seq || c->saves.restore != (w->want == SAVES_RESTORING))
+			return SAVES_STEP_WAIT;
+		w->want = SAVES_IDLE;
+		return SAVES_STEP_DONE;
+	}
+	if (running)
+		return SAVES_STEP_OTHER;
+	if (mine && c->saves.seq >= w->seq) {	/* the folder's one ended before it was seen */
+		w->want = SAVES_IDLE;
+		return SAVES_STEP_DONE;
+	}
+	return SAVES_STEP_ASK;
+}

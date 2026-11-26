@@ -5443,7 +5443,7 @@ static void test_ctl_web(void)
 
 /* ---- ctl_backup: a game's copies, one restored ---------------------------- */
 
-struct saves_wait {
+struct saves_loop {
 	struct mainloop *ml;
 	unsigned seq;
 	int ticks;
@@ -5453,7 +5453,7 @@ static struct gui_ctx saves_snap;	/* ctx_snapshot() copies only when something c
 
 static void saves_tick(void *ud)
 {
-	struct saves_wait *w = ud;
+	struct saves_loop *w = ud;
 
 	ctx_snapshot(&saves_snap);
 	if (saves_snap.saves.seq >= w->seq || ++w->ticks > 200)
@@ -5464,7 +5464,7 @@ static void saves_tick(void *ud)
  * until the command ends (10 s at most) */
 static void saves_run(struct control_env *env, struct gui_action *a, struct gui_ctx *snap)
 {
-	struct saves_wait w = { mainloop_new("saves"), 0, 0 };
+	struct saves_loop w = { mainloop_new("saves"), 0, 0 };
 	struct ml_timer *t;
 
 	env->ml = w.ml;
@@ -5480,6 +5480,83 @@ static void saves_run(struct control_env *env, struct gui_action *a, struct gui_
 	ctx_snapshot(&saves_snap);
 	*snap = saves_snap;
 	CHECK(snap->saves.seq == w.seq);
+}
+
+/* saves_wait_step(): each request's one answer, in the ctx a screen sees */
+static void saves_set(struct gui_ctx *c, enum saves_state st, bool restore, const char *folder, unsigned seq)
+{
+	c->saves.state = st;
+	c->saves.restore = restore;
+	snprintf(c->saves.folder, sizeof(c->saves.folder), "%s", folder);
+	c->saves.seq = seq;
+}
+
+static void saves_busy(struct gui_ctx *c, const char *folder)
+{
+	snprintf(c->saves.busy_folder, sizeof(c->saves.busy_folder), "%s", folder);
+	c->saves.busy_seq++;
+}
+
+static void test_saves_wait(void)
+{
+	static struct gui_ctx c;
+	struct saves_wait w;
+
+	for (int coalesced = 0; coalesced < 2; coalesced++) {
+		/* B's copies asked for while A's restore runs: refused, waits, asked again */
+		memset(&c, 0, sizeof(c));
+		saves_set(&c, SAVES_RESTORING, true, "a", 5);
+		saves_wait_begin(&w, &c, SAVES_LISTING);
+		CHECK(saves_wait_step(&w, &c, "b") == SAVES_STEP_WAIT);
+		saves_busy(&c, "b");
+		if (!coalesced)
+			CHECK(saves_wait_step(&w, &c, "b") == SAVES_STEP_OTHER);
+		saves_set(&c, SAVES_RESTORED, true, "a", 6);
+		CHECK(saves_wait_step(&w, &c, "b") == SAVES_STEP_ASK);
+		/* asked again: A's ends are not its; its own is */
+		saves_wait_begin(&w, &c, SAVES_LISTING);
+		saves_set(&c, SAVES_LISTING, false, "b", 6);
+		CHECK(saves_wait_step(&w, &c, "b") == SAVES_STEP_WAIT);
+		saves_set(&c, SAVES_LISTED, false, "b", 7);
+		CHECK(saves_wait_step(&w, &c, "b") == SAVES_STEP_DONE && w.want == SAVES_IDLE);
+
+		/* A's copies asked for while A's restore runs: the restore's end answers */
+		memset(&c, 0, sizeof(c));
+		saves_set(&c, SAVES_RESTORING, true, "a", 5);
+		saves_wait_begin(&w, &c, SAVES_LISTING);
+		saves_busy(&c, "a");
+		if (!coalesced) {
+			CHECK(saves_wait_step(&w, &c, "a") == SAVES_STEP_WAIT);
+			CHECK(w.want == SAVES_RESTORING);
+		}
+		saves_set(&c, SAVES_RESTORED, true, "a", 6);
+		CHECK(saves_wait_step(&w, &c, "a") == SAVES_STEP_DONE);
+	}
+	/* the screen opened while A's restore runs: its end */
+	memset(&c, 0, sizeof(c));
+	saves_set(&c, SAVES_RESTORING, true, "a", 3);
+	saves_wait_begin(&w, &c, c.saves.state);
+	CHECK(saves_wait_step(&w, &c, "a") == SAVES_STEP_WAIT);
+	saves_set(&c, SAVES_FAILED, true, "a", 4);
+	CHECK(saves_wait_step(&w, &c, "a") == SAVES_STEP_DONE);
+	/* a stale ctx: A's restore had ended (seq 4) when A's copies were asked
+	 * for at seq 3: that end is not the copies' */
+	saves_set(&c, SAVES_IDLE, false, "", 3);
+	saves_wait_begin(&w, &c, SAVES_LISTING);
+	saves_set(&c, SAVES_RESTORED, true, "a", 4);
+	CHECK(saves_wait_step(&w, &c, "a") == SAVES_STEP_WAIT);
+	saves_set(&c, SAVES_LISTED, false, "a", 5);
+	CHECK(saves_wait_step(&w, &c, "a") == SAVES_STEP_DONE);
+	/* another game's refusal is not this one's */
+	memset(&c, 0, sizeof(c));
+	saves_wait_begin(&w, &c, SAVES_LISTING);
+	saves_busy(&c, "x");
+	saves_set(&c, SAVES_LISTING, false, "a", 0);
+	CHECK(saves_wait_step(&w, &c, "a") == SAVES_STEP_WAIT);
+	/* nothing asked: nothing */
+	w.want = SAVES_IDLE;
+	saves_set(&c, SAVES_LISTED, false, "a", 9);
+	CHECK(saves_wait_step(&w, &c, "a") == SAVES_STEP_WAIT);
 }
 
 static void test_ctl_saves(void)
@@ -5509,7 +5586,9 @@ static void test_ctl_saves(void)
 			"2026-11-24_08-00-00\\tauto\\n'\n"
 			"  printf 'junk line\\n'\n"
 			"  printf 'card\\t/g/backups/saves-pirates-2026-11-20_10-00-00.zip\\t5\\t2026-11-20_10-00-00\\t-\\n' ;;\n"
+			"'copies broken') echo 'Каталог копий не читается' >&2; exit 2 ;;\n"
 			"copies*) ;;\n"
+			"restore*slow*) sleep 1; echo '{}' ;;\n"
 			"restore*running*) echo 'Игра pirates сейчас запущена: закройте её и повторите.' >&2; exit 3 ;;\n"
 			"restore*) echo '{\"restored\": [\"pirates\"]}' ;;\n"
 			"esac\n", calls);
@@ -5548,6 +5627,50 @@ static void test_ctl_saves(void)
 	saves_run(&env, &a, &snap);
 	CHECK(snap.saves.state == SAVES_FAILED);
 	CHECK(!strcmp(snap.saves.result, "Игра pirates сейчас запущена: закройте её и повторите."));
+	CHECK(snap.saves.restore);
+	/* the copies not listed: why, from its stderr */
+	a = (struct gui_action){ .type = ACT_SAVES_LIST, .data = strdup("broken") };
+	saves_run(&env, &a, &snap);
+	free(a.data);
+	CHECK(snap.saves.state == SAVES_FAILED && !snap.saves.restore && !strcmp(snap.saves.folder, "broken"));
+	CHECK(!strcmp(snap.saves.result, "Каталог копий не читается"));
+	/* busy: while pirates' restore runs, the copies of worms and of
+	 * pirates are refused (busy_seq, busy_folder the last one's), the
+	 * restore's state, folder and seq left as they are; its end comes */
+	{
+		struct saves_loop w = { mainloop_new("saves"), 0, 0 };
+		struct ml_timer *t;
+		unsigned seq, busy;
+
+		env.ml = w.ml;
+		ctl_backup.init(&env);
+		ctx_snapshot(&saves_snap);
+		seq = saves_snap.saves.seq;
+		busy = saves_snap.saves.busy_seq;
+		snprintf(r->path, sizeof(r->path), "/d/backups/slow.zip");
+		a = (struct gui_action){ .type = ACT_SAVES_RESTORE, .data = r };
+		ctl_backup.on_action(&a);
+		for (int k = 0; k < 2; k++) {
+			struct gui_action l = { .type = ACT_SAVES_LIST, .data = strdup(k ? "pirates" : "worms") };
+
+			ctl_backup.on_action(&l);
+			free(l.data);
+			ctx_snapshot(&saves_snap);
+			CHECK(saves_snap.saves.busy_seq == busy + 1 + (unsigned)k);
+			CHECK(!strcmp(saves_snap.saves.busy_folder, k ? "pirates" : "worms"));
+			CHECK(saves_snap.saves.seq == seq && saves_snap.saves.state == SAVES_RESTORING);
+			CHECK(saves_snap.saves.restore && !strcmp(saves_snap.saves.folder, "pirates"));
+		}
+		w.seq = seq + 1;
+		t = mainloop_add_timer(w.ml, 50, 50, saves_tick, &w);
+		mainloop_run(w.ml);
+		mainloop_timer_cancel(w.ml, t);
+		mainloop_free(w.ml);
+		env.ml = NULL;
+		ctx_snapshot(&saves_snap);
+		CHECK(saves_snap.saves.seq == seq + 1 && saves_snap.saves.state == SAVES_RESTORED);
+		CHECK(!strcmp(saves_snap.saves.folder, "pirates") && saves_snap.saves.busy_seq == busy + 2);
+	}
 	/* folders and copies it never passes on: nothing runs */
 	for (int k = 0; k < 3; k++) {
 		static const char *const bad[] = { "../x", "-x", "a/b" };
@@ -5567,16 +5690,18 @@ static void test_ctl_saves(void)
 			"copies pirates", "copies worms",
 			"restore /d/backups/saves-pirates-2026-11-25_09-00-00.zip --game pirates",
 			"restore /d/backups/running.zip --game pirates",
+			"copies broken",
+			"restore /d/backups/slow.zip --game pirates",
 		};
 		int n = 0;
 
 		while (fgets(line, sizeof(line), f)) {
 			line[strcspn(line, "\n")] = '\0';
-			CHECK(n < 4 && !strcmp(line, want[n]));
+			CHECK(n < 6 && !strcmp(line, want[n]));
 			n++;
 		}
 		fclose(f);
-		CHECK(n == 4);
+		CHECK(n == 6);
 	} else {
 		CHECK(!"calls");
 	}
@@ -5624,6 +5749,7 @@ int main(void)
 	test_wine_storage();
 	test_ini_layer();
 	test_ctl_web();
+	test_saves_wait();
 	test_ctl_saves();
 #ifdef CONFIG_GAME_HALFLIFE
 	test_halflife_labels();

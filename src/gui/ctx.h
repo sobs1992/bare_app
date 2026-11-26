@@ -395,8 +395,15 @@ struct gui_ctx {
 	struct {
 		bool available;		/* the platform makes copies (platform backup) */
 		unsigned seq;		/* commands ended (ACT_SAVES_LIST, ACT_SAVES_RESTORE) */
-		enum saves_state state;
+		enum saves_state state;	/* of the command running, else the last one */
+		bool restore;		/* that command is a restore, else copies */
 		char folder[128];	/* the game the copies or the restore are of */
+		/* a command asked for while another one runs is refused, the
+		 * one running left as it is: busy_seq counts these, busy_folder
+		 * is the last one's game (its own slot: an end of the one
+		 * running never hides it) */
+		unsigned busy_seq;
+		char busy_folder[128];
 		int n;			/* copies[] listed */
 		struct saves_copy copies[SAVES_COPIES_MAX];
 		char result[256];	/* SAVES_FAILED: why (bare-backup's words) */
@@ -422,6 +429,33 @@ const struct gp_remap *ctx_controls(const struct gui_ctx *c, const char *game);
 int ctx_fps_limit(const struct gui_ctx *c, const char *game, int game_default);
 /* Its options choose its frame limit: not the game's default */
 bool ctx_fps_limit_own(const struct gui_ctx *c, const char *game);
+
+/*
+ * A command of ctx saves asked for by a screen (ACT_SAVES_LIST: want
+ * SAVES_LISTING, ACT_SAVES_RESTORE: SAVES_RESTORING) and followed in the
+ * ctx it sees (snapshots: several changes may come as one). Its answer is
+ * the end of the command of its folder (seq >= w->seq, not running) or,
+ * another one running, a refusal (busy_seq >= w->busy_seq, busy_folder
+ * its folder). Refused: while that folder's own command runs, its end is
+ * the answer (w->want becomes that one's); while another folder's runs it
+ * waits; once none runs it is asked again.
+ */
+struct saves_wait {
+	enum saves_state want;		/* SAVES_IDLE: none */
+	unsigned seq, busy_seq;
+	bool refused;
+};
+enum saves_step {
+	SAVES_STEP_WAIT,	/* nothing yet (its own command runs) */
+	SAVES_STEP_OTHER,	/* another folder's command runs: wait for it */
+	SAVES_STEP_ASK,		/* refused and nothing runs now: ask again */
+	SAVES_STEP_DONE,	/* c saves (state, restore, result, copies) is its end */
+};
+/* w waits for the answer to want (asked now, or the folder's command that
+ * runs: c saves.state) */
+void saves_wait_begin(struct saves_wait *w, const struct gui_ctx *c, enum saves_state want);
+/* What c says of it; DONE leaves w->want SAVES_IDLE */
+enum saves_step saves_wait_step(struct saves_wait *w, const struct gui_ctx *c, const char *folder);
 
 static inline enum screen_id ctx_screen(const struct gui_ctx *c)
 {

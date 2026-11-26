@@ -13,8 +13,11 @@
  * copies FOLDER" (its copies on the card and in the device's memory, a line
  * each) and "<cmd> restore ZIP --game FOLDER" (refused while the game runs:
  * the screen closes a minimised one first) run in the background, their
- * output read in the control loop; ctx saves says how it ended (seq counts
- * the ends). One at a time: another one meanwhile fails at once.
+ * output and errors read in the control loop; ctx saves says which one runs
+ * (state, folder, restore) and how it ended (seq counts the ends). One at a
+ * time: another one asked for meanwhile is refused at once, the one running
+ * left as it is (busy_seq, busy_folder: the screen waits for its end and
+ * asks again).
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -46,6 +49,7 @@ static struct {
 	pid_t pid;		/* 0 none */
 	int out;		/* its output (restore: with its errors) */
 	bool restore;		/* restore, else copies */
+	char folder[128];	/* the game it is of */
 	char buf[4096];
 	size_t len;
 } job = { .out = -1 };
@@ -182,7 +186,7 @@ static void on_job_output(int fd, short revents, void *unused)
 		if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
 			listed(job.buf);
 		} else {
-			LOGW(TAG, "%s copies: status %#x", cmd, status);
+			LOGW(TAG, "%s copies: status %#x: %s", cmd, status, job.buf);
 			saves_end(SAVES_FAILED, last_line());
 		}
 		return;
@@ -204,13 +208,18 @@ static void run_job(char *const argv[], bool restore, bool errors, const char *f
 	struct gui_ctx *c;
 
 	if (job.pid) {
-		LOGI(TAG, "a copy is being read already");
-		saves_end(SAVES_FAILED, "");
+		LOGI(TAG, "%s: busy (%s of %s runs)", folder, job.restore ? "restore" : "copies", job.folder);
+		c = ctx_lock();
+		snprintf(c->saves.busy_folder, sizeof(c->saves.busy_folder), "%s", folder);
+		c->saves.busy_seq++;
+		ctx_unlock(CTX_SAVES);
 		return;
 	}
+	snprintf(job.folder, sizeof(job.folder), "%s", folder);
 	c = ctx_lock();
 	snprintf(c->saves.folder, sizeof(c->saves.folder), "%s", folder);
 	c->saves.state = restore ? SAVES_RESTORING : SAVES_LISTING;
+	c->saves.restore = restore;
 	if (!restore)
 		c->saves.n = 0;
 	ctx_unlock(CTX_SAVES);
@@ -236,6 +245,9 @@ static void run_job(char *const argv[], bool restore, bool errors, const char *f
 		dup2(fds[1], STDOUT_FILENO);
 		if (errors)
 			dup2(fds[1], STDERR_FILENO);
+		/* none of bare_app's devices and sockets */
+		for (int fd = 3; fd < 1024; fd++)
+			close(fd);
 		execv(argv[0], argv);
 		_exit(127);
 	}
@@ -261,7 +273,7 @@ static void list_copies(const char *folder)
 
 	if (!cmd || !folder_ok(folder))
 		return;
-	run_job(argv, false, false, folder);
+	run_job(argv, false, true, folder);	/* its reason if it fails */
 }
 
 static void restore_copy(const struct saves_restore *r)
