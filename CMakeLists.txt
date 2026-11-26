@@ -47,6 +47,28 @@ if(CONFIG_STREAM)
 		message(FATAL_ERROR "bare_app: STREAM needs OpenH264 (openh264.pc) or switch it off")
 	endif()
 endif()
+# The stream's sound for a browser (src/stream/mp2.c): FFmpeg's headers
+# only, libavcodec is loaded at run time. Without them the browser gets the
+# picture alone. FFMPEG_INCLUDE_DIR: headers without a libavcodec.pc (the
+# host tests).
+if(CONFIG_STREAM OR CONFIG_BUILD_TESTS)
+	set(FFMPEG_INCLUDE_DIR "" CACHE PATH "FFmpeg's headers for the stream's MP2 sound")
+	if(FFMPEG_INCLUDE_DIR)
+		set(MP2_HEADERS ON)
+		set(MP2_INCLUDE_DIRS ${FFMPEG_INCLUDE_DIR})
+	else()
+		find_package(PkgConfig REQUIRED)
+		pkg_check_modules(AVCODEC_HEADERS libavcodec libavutil)
+		# none in the list: they are in the compiler's own path (the sysroot)
+		set(MP2_HEADERS ${AVCODEC_HEADERS_FOUND})
+		set(MP2_INCLUDE_DIRS ${AVCODEC_HEADERS_INCLUDE_DIRS})
+	endif()
+	if(MP2_HEADERS)
+		message(STATUS "bare_app: the stream's MP2 sound with FFmpeg's headers ${MP2_INCLUDE_DIRS}")
+	else()
+		message(STATUS "bare_app: no FFmpeg headers: a browser gets the stream without sound")
+	endif()
+endif()
 
 # ---- toolkit independent part: no LVGL include path here --------------------
 set(CORE_SOURCES
@@ -135,7 +157,7 @@ if((CONFIG_SCREEN_TASKS OR CONFIG_GAMES) AND NOT CONFIG_SYSMON)
 	# its readings of the cores, memory... (the tasks screen, ctl_state)
 	list(APPEND CORE_SOURCES src/services/sysmon.c)
 endif()
-add_if(CONFIG_STREAM            src/stream/stream.c src/stream/rtp.c src/stream/ts.c src/stream/h264.c src/stream/h264_v4l2.c
+add_if(CONFIG_STREAM            src/stream/stream.c src/stream/rtp.c src/stream/ts.c src/stream/mp2.c src/stream/h264.c src/stream/h264_v4l2.c
 				src/media/mailbox.c src/drivers/pcm_alsa.c)
 # games.c also without games: the home screen's code asks it of the games
 # it has none of
@@ -155,9 +177,16 @@ if(CONFIG_INPUT_HOTPLUG OR CONFIG_POWER_UEVENT OR CONFIG_INPUT_IMU OR CONFIG_BUI
 endif()
 if(CONFIG_BUILD_TESTS)
 	# unit tested even when unused
-	list(APPEND CORE_SOURCES src/media/mailbox.c src/stream/rtp.c src/stream/ts.c)
+	list(APPEND CORE_SOURCES src/media/mailbox.c src/stream/rtp.c src/stream/ts.c src/stream/mp2.c)
 endif()
 list(REMOVE_DUPLICATES CORE_SOURCES)
+if(MP2_HEADERS)
+	# FFmpeg's headers for this file alone
+	set_source_files_properties(src/stream/mp2.c PROPERTIES COMPILE_DEFINITIONS HAVE_MP2=1)
+	if(MP2_INCLUDE_DIRS)
+		set_source_files_properties(src/stream/mp2.c PROPERTIES INCLUDE_DIRECTORIES "${MP2_INCLUDE_DIRS}")
+	endif()
+endif()
 
 add_library(bare_app_core STATIC ${CORE_SOURCES})
 target_include_directories(bare_app_core PUBLIC src)
@@ -166,7 +195,7 @@ target_compile_options(bare_app_core PUBLIC "SHELL:-include ${KCONFIG_HEADER}")
 target_compile_definitions(bare_app_core PRIVATE
 	BARE_APP_SHARE_DIR="${CMAKE_INSTALL_PREFIX}/share/bare_app")
 target_compile_options(bare_app_core PRIVATE ${WARN})
-target_link_libraries(bare_app_core PUBLIC Threads::Threads m)
+target_link_libraries(bare_app_core PUBLIC Threads::Threads m ${CMAKE_DL_LIBS})
 if(CONFIG_DISPLAY_SDL)
 	target_link_libraries(bare_app_core PUBLIC PkgConfig::SDL2)
 endif()
@@ -310,6 +339,9 @@ if(CONFIG_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
 	target_link_libraries(test_core PRIVATE bare_app_core m)
 	target_compile_definitions(test_core PRIVATE BARE_APP_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 	add_test(NAME core COMMAND test_core)
+	if(MP2_HEADERS)	# the Layer II encoder is there to test (the machine's libavcodec)
+		target_compile_definitions(test_core PRIVATE HAVE_MP2_TEST=1)
+	endif()
 	# Bluetooth: the BlueZ driver's mirror on D-Bus messages, the service
 	# and ctl_bt with a fake driver
 	if(CONFIG_BLUETOOTH_BLUEZ)

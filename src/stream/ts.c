@@ -75,20 +75,30 @@ static void psi(struct ts_mux *m, struct out *o, uint64_t clock)
 		0xc1, 0x00, 0x00,	/* version 0, current; section 0 of 0 */
 		0x00, 0x01, 0xe0 | TS_PID_PMT >> 8, TS_PID_PMT & 0xff,	/* program 1 */
 	};
-	int pcr = m->audio ? TS_PID_AUDIO : TS_PID_VIDEO;
+	int pcr = m->sound ? TS_PID_AUDIO : TS_PID_VIDEO;
 	uint8_t pmt[48] = {
 		0x02, 0xb0, 0,		/* table 2, length below */
 		0x00, 0x01,		/* program 1 */
 		0xc1, 0x00, 0x00,
 		(uint8_t)(0xe0 | pcr >> 8), (uint8_t)pcr,
-		0xf0, 6,		/* program info: registration "HDMV" */
-		0x05, 4, 'H', 'D', 'M', 'V',
-		0x1b, 0xe0 | TS_PID_VIDEO >> 8, TS_PID_VIDEO & 0xff, 0xf0, 0,
 	};
-	size_t n = 23;
+	static const uint8_t hdmv[] = { 0xf0, 6, 0x05, 4, 'H', 'D', 'M', 'V' };	/* registration */
+	static const uint8_t video[] = { 0x1b, 0xe0 | TS_PID_VIDEO >> 8, TS_PID_VIDEO & 0xff, 0xf0, 0 };
+	size_t n = 10;
 
-	if (m->audio) {
-		const uint8_t es[] = { 0x80, 0xe0 | TS_PID_AUDIO >> 8, TS_PID_AUDIO & 0xff, 0xf0, 0 };
+	/* program info: the registration LPCM needs, none else */
+	if (m->sound == TS_SOUND_LPCM) {
+		memcpy(pmt + n, hdmv, sizeof(hdmv));
+		n += sizeof(hdmv);
+	} else {
+		pmt[n++] = 0xf0;
+		pmt[n++] = 0;
+	}
+	memcpy(pmt + n, video, sizeof(video));
+	n += sizeof(video);
+	if (m->sound) {
+		const uint8_t es[] = { m->sound == TS_SOUND_LPCM ? 0x80 : 0x03, 0xe0 | TS_PID_AUDIO >> 8,
+				       TS_PID_AUDIO & 0xff, 0xf0, 0 };
 
 		memcpy(pmt + n, es, sizeof(es));
 		n += sizeof(es);
@@ -178,16 +188,24 @@ static bool has_sps(const uint8_t *au, size_t size)
 	return false;
 }
 
-void ts_init(struct ts_mux *m, bool audio)
+void ts_init(struct ts_mux *m, enum ts_sound sound)
 {
 	memset(m, 0, sizeof(*m));
-	m->audio = audio;
+	m->sound = sound;
 	m->psi_due = true;
 }
 
 void ts_restart(struct ts_mux *m)
 {
 	m->psi_due = true;
+}
+
+void ts_psi(struct ts_mux *m, uint64_t clock, ts_send_fn send, void *ud)
+{
+	struct out o = { .send = send, .ud = ud };
+
+	psi(m, &o, clock);
+	flush(&o);
 }
 
 static void psi_if_due(struct ts_mux *m, struct out *o, uint64_t clock, bool key)
@@ -213,7 +231,7 @@ void ts_video(struct ts_mux *m, const uint8_t *au, size_t size, bool idr, const 
 	if (idr && params && params_size && !has_sps(au, size))
 		ch[n++] = (struct chunk){ params, params_size };
 	ch[n++] = (struct chunk){ au, size };
-	pes(m, &o, TS_PID_VIDEO, CC_VIDEO, ch, n, !m->audio, idr, clock);
+	pes(m, &o, TS_PID_VIDEO, CC_VIDEO, ch, n, !m->sound, idr, clock);
 }
 
 void ts_audio(struct ts_mux *m, const int16_t *frames, int count, uint64_t pts, uint64_t clock,
@@ -225,7 +243,7 @@ void ts_audio(struct ts_mux *m, const int16_t *frames, int count, uint64_t pts, 
 	struct out o = { .send = send, .ud = ud };
 	int n, i;
 
-	if (!m->audio)
+	if (m->sound != TS_SOUND_LPCM)
 		return;
 	while (count > 0) {
 		struct chunk ch[2] = { { head, sizeof(head) }, { data, 0 } };
@@ -252,4 +270,21 @@ void ts_audio(struct ts_mux *m, const int16_t *frames, int count, uint64_t pts, 
 		count -= n;
 		pts += (uint64_t)n * 90000 / 48000;
 	}
+}
+
+void ts_mp2(struct ts_mux *m, const uint8_t *data, size_t size, uint64_t pts, uint64_t clock,
+	    ts_send_fn send, void *ud)
+{
+	uint8_t head[14] = { 0, 0, 1, 0xc0, 0, 0,	/* MPEG audio stream 0 */
+			     0x84, 0x80, 5 };	/* aligned; PTS */
+	struct chunk ch[2] = { { head, sizeof(head) }, { data, size } };
+	struct out o = { .send = send, .ud = ud };
+
+	if (m->sound != TS_SOUND_MP2 || !size || size > 0xffff - 3 - 5)
+		return;
+	psi_if_due(m, &o, clock, false);
+	head[4] = (uint8_t)((3 + 5 + size) >> 8);	/* PES length after it */
+	head[5] = (uint8_t)(3 + 5 + size);
+	put_pts(head + 9, pts);
+	pes(m, &o, TS_PID_AUDIO, CC_AUDIO, ch, 2, true, false, clock);
 }

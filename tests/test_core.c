@@ -15,6 +15,7 @@
 #include "core/remap.h"
 #include "stream/rtp.h"
 #include "stream/ts.h"
+#include "stream/mp2.h"
 #include "core/input.h"
 #include "core/joystick.h"
 #include "core/mainloop.h"
@@ -2569,6 +2570,8 @@ static int ts_payload(const struct ts_capture *c, int pid, uint8_t *out, size_t 
 	return n;
 }
 
+static bool ts_pmt_check(const uint8_t *p, int pcr_pid, bool hdmv, int audio_type);
+
 static void test_ts(void)
 {
 	static struct ts_capture c;
@@ -2580,7 +2583,7 @@ static void test_ts(void)
 	uint32_t crc = 0xffffffff;
 	int b;
 
-	ts_init(&m, true);
+	ts_init(&m, TS_SOUND_LPCM);
 	memcpy(au, "\0\0\0\1\x65", 5);	/* an IDR slice without SPS: the params go first */
 	for (i = 5; i < sizeof(au); i++)
 		au[i] = (uint8_t)i;
@@ -2593,6 +2596,8 @@ static void test_ts(void)
 		for (crc ^= (uint32_t)c.data[i] << 24, b = 0; b < 8; b++)
 			crc = crc & 0x80000000 ? crc << 1 ^ 0x04c11db7 : crc << 1;
 	CHECK(crc == 0);
+	/* PMT: PCR on the sound, "HDMV" registered, H.264 and LPCM */
+	CHECK(ts_pmt_check(c.data + TS_PACKET, TS_PID_AUDIO, true, 0x80));
 	CHECK(ts_payload(&c, TS_PID_VIDEO, pay, &len, &pcr) == 6 && !pcr);	/* PCR on the sound */
 	CHECK(len == 14 + 6 + 6 + 1000);
 	CHECK(!memcmp(pay, "\0\0\1\xe0", 4) && pay[7] == 0x80 && pay[8] == 5);
@@ -2608,6 +2613,179 @@ static void test_ts(void)
 	CHECK(pay[3] == 0xbd && (pay[4] << 8 | pay[5]) == 3 + 5 + 4 + 1920);
 	CHECK((pay[14] << 8 | pay[15]) == 1920 && pay[16] == 0x31 && pay[17] == 0x40);
 	CHECK(pay[18 + 2 * 959] == (uint8_t)(959 * 7 >> 8) && pay[18 + 2 * 959 + 1] == (uint8_t)(959 * 7));
+	/* Layer II frames are not for this program */
+	c.len = 0;
+	ts_mp2(&m, au, 576, 99900, 90900, ts_capture, &c);
+	CHECK(c.len == 0);
+}
+
+/*
+ * The PMT section in packet p: PID 0x1000, CRC right, the PCR on pcr_pid,
+ * the registration "HDMV" in the program info or none at all, H.264 on the
+ * video's PID and the sound (audio_type, 0: none) on the audio's
+ */
+static bool ts_pmt_check(const uint8_t *p, int pcr_pid, bool hdmv, int audio_type)
+{
+	const uint8_t *sec = p + 5;
+	size_t len, i, es;
+	uint32_t crc = 0xffffffff;
+	int b;
+
+	if (p[0] != 0x47 || ((p[1] & 0x1f) << 8 | p[2]) != TS_PID_PMT || !(p[1] & 0x40) || p[4] != 0 ||
+	    sec[0] != 0x02)
+		return false;
+	len = (size_t)((sec[1] & 0x0f) << 8 | sec[2]) + 3;
+	for (i = 0; i < len; i++)
+		for (crc ^= (uint32_t)sec[i] << 24, b = 0; b < 8; b++)
+			crc = crc & 0x80000000 ? crc << 1 ^ 0x04c11db7 : crc << 1;
+	if (crc != 0 || ((sec[8] & 0x1f) << 8 | sec[9]) != pcr_pid)
+		return false;
+	i = (size_t)((sec[10] & 0x0f) << 8 | sec[11]);	/* program info */
+	if (hdmv ? i != 6 || memcmp(sec + 12, "\x05\x04HDMV", 6) : i != 0)
+		return false;
+	es = 12 + i;
+	if (sec[es] != 0x1b || ((sec[es + 1] & 0x1f) << 8 | sec[es + 2]) != TS_PID_VIDEO)
+		return false;
+	es += 5;
+	if (!audio_type)
+		return es == len - 4;
+	return sec[es] == audio_type && ((sec[es + 1] & 0x1f) << 8 | sec[es + 2]) == TS_PID_AUDIO &&
+	       es + 5 == len - 4;
+}
+
+/* The browser's program: Layer II (0x03) without a registration, a frame a
+ * PES (0xC0) with its length and PTS, the PCR on it; and video alone */
+static void test_ts_mp2(void)
+{
+	static struct ts_capture c;
+	static uint8_t au[300], frame[576], pay[16 * TS_PACKET];
+	struct ts_mux m;
+	int16_t pcm[480 * 2] = { 0 };
+	size_t len, i;
+	bool pcr;
+
+	ts_init(&m, TS_SOUND_MP2);
+	memcpy(au, "\0\0\0\1\x65", 5);
+	ts_video(&m, au, sizeof(au), true, (const uint8_t *)"\0\0\0\1\x67\x42", 6, 99000, 90000,
+		 ts_capture, &c);
+	CHECK(ts_pmt_check(c.data + TS_PACKET, TS_PID_AUDIO, false, 0x03));
+	CHECK(ts_payload(&c, TS_PID_VIDEO, pay, &len, &pcr) == 2 && !pcr);
+	/* LPCM is not for it */
+	c.len = 0;
+	ts_audio(&m, pcm, 480, 99900, 90900, ts_capture, &c);
+	CHECK(c.len == 0);
+	/* one frame: 14 + 576 bytes, 176 in the first packet (PCR), then 184 each */
+	frame[0] = 0xff;
+	frame[1] = 0xfd;
+	for (i = 2; i < sizeof(frame); i++)
+		frame[i] = (uint8_t)(i * 3);
+	ts_mp2(&m, frame, sizeof(frame), 99900, 90900, ts_capture, &c);
+	CHECK(ts_payload(&c, TS_PID_AUDIO, pay, &len, &pcr) == 4 && pcr);
+	CHECK(!memcmp(pay, "\0\0\1\xc0", 4) && (pay[4] << 8 | pay[5]) == 3 + 5 + 576);
+	CHECK(pay[6] == 0x84 && pay[7] == 0x80 && pay[8] == 5);
+	CHECK(pay[9] == 0x21 && pay[13] == (uint8_t)(99900 << 1 | 1));	/* PTS 99900 */
+	CHECK(!memcmp(pay + 14, frame, sizeof(frame)));
+	/* the PCR: 90900 in its base */
+	CHECK(c.data[5] == 0x10 && (c.data[6] << 25 | c.data[7] << 17 | c.data[8] << 9 | c.data[9] << 1 |
+				     c.data[10] >> 7) == 90900);
+	/* nothing at all is not sent */
+	c.len = 0;
+	ts_mp2(&m, frame, 0, 99900, 90900, ts_capture, &c);
+	CHECK(c.len == 0);
+
+	/* without sound: no audio in the PMT, the PCR on the video */
+	c.len = 0;
+	ts_init(&m, TS_SOUND_NONE);
+	ts_video(&m, au, sizeof(au), true, NULL, 0, 99000, 90000, ts_capture, &c);
+	CHECK(ts_pmt_check(c.data + TS_PACKET, TS_PID_VIDEO, false, 0));
+	CHECK(ts_payload(&c, TS_PID_VIDEO, pay, &len, &pcr) == 2 && pcr);
+	c.len = 0;
+	ts_mp2(&m, frame, sizeof(frame), 99900, 90900, ts_capture, &c);
+	CHECK(c.len == 0);
+}
+
+/* libavcodec mapped into this process now */
+static bool avcodec_mapped(void)
+{
+	char line[512];
+	bool found = false;
+	FILE *f = fopen("/proc/self/maps", "r");
+
+	while (f && fgets(line, sizeof(line), f))
+		found |= strstr(line, "libavcodec") != NULL;
+	if (f)
+		fclose(f);
+	return found;
+}
+
+struct mp2_capture {
+	uint8_t data[8][1024];
+	size_t size[8];
+	int64_t pts[8];
+	int n;
+};
+
+static void mp2_capture(void *ud, const uint8_t *data, size_t size, int64_t pts)
+{
+	struct mp2_capture *c = ud;
+
+	if (c->n < 8 && size <= sizeof(c->data[0])) {
+		memcpy(c->data[c->n], data, size);
+		c->size[c->n] = size;
+		c->pts[c->n] = pts;
+	}
+	c->n++;
+}
+
+/*
+ * The Layer II encoder through the libavcodec of this machine (the build
+ * has FFmpeg's headers: FFMPEG_INCLUDE_DIR): frames of 576 bytes (192
+ * kbit/s at 48 kHz), MPEG-1 Layer II headers, a frame every 1152 samples
+ * however they are fed; the library unloaded by mp2_close(). A library
+ * that is not there or has no mp2fixed: NULL.
+ */
+static void test_mp2(void)
+{
+	static struct mp2_capture c;
+	static int16_t pcm[2 * 3000];
+	struct mp2 *e;
+	int i;
+
+	CHECK(!mp2_open("libbare_app_no_such_library.so"));
+	CHECK(!mp2_open("libm.so.6"));	/* loads, has no encoder */
+	CHECK(!avcodec_mapped());
+	e = mp2_open(NULL);
+#ifndef HAVE_MP2_TEST
+	if (!e) {
+		printf("test_mp2: no libavcodec with mp2fixed here, skipped\n");
+		return;
+	}
+#endif
+	CHECK(e != NULL);
+	if (!e)
+		return;
+	CHECK(avcodec_mapped());
+	for (i = 0; i < 3000; i++)
+		pcm[2 * i] = pcm[2 * i + 1] = (int16_t)(8000 * ((i / 24) & 1 ? 1 : -1));
+	/* 1000 samples: no frame yet; 1000 more: one; then 1000: two */
+	CHECK(mp2_feed(e, pcm, 1000, mp2_capture, &c) == 0 && c.n == 0);
+	CHECK(mp2_feed(e, pcm + 2000, 1000, mp2_capture, &c) == 0 && c.n == 1);
+	CHECK(mp2_feed(e, pcm + 4000, 1000, mp2_capture, &c) == 0 && c.n == 2);
+	/* 10 ms chunks, as the route's: 3 * 480 more samples, 4440 in all: 3 frames */
+	for (i = 0; i < 3; i++)
+		CHECK(mp2_feed(e, pcm, 480, mp2_capture, &c) == 0);
+	CHECK(c.n == 3);
+	CHECK(c.pts[0] <= 0 && c.pts[0] > -MP2_FRAME);
+	for (i = 0; i < 3 && i < c.n; i++) {
+		CHECK(c.size[i] == 576);
+		/* sync, MPEG-1, Layer II, no CRC; 192 kbit/s, 48 kHz, no padding */
+		CHECK(c.data[i][0] == 0xff && c.data[i][1] == 0xfd && c.data[i][2] == 0xa4);
+		/* the encoder's delay (481 samples) before them: the PTS of
+		 * a frame is that of its first sample in the decoder's output */
+		CHECK(c.pts[i] == c.pts[0] + (int64_t)i * MP2_FRAME);
+	}
+	mp2_close(e);
+	CHECK(!avcodec_mapped());	/* dlclose took it out again */
 }
 
 static void test_msgq(void)
@@ -6298,6 +6476,8 @@ int main(void)
 	test_rtp();
 	test_rtcp_in();
 	test_ts();
+	test_ts_mp2();
+	test_mp2();
 	test_hid();
 #ifdef CONFIG_GAMES
 	test_game_errors();

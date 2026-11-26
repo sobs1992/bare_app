@@ -955,7 +955,7 @@ int stream_start(const struct stream_config *cfg)
 	st.audio_ok = cfg->sound && route_use(ROUTE_STREAM, true);
 	if (cfg->sound && !st.audio_ok)
 		LOGW(TAG, "no sound in the stream: the loopback does not open");
-	ts_init(&st.ts, st.audio_ok);
+	ts_init(&st.ts, st.audio_ok ? TS_SOUND_LPCM : TS_SOUND_NONE);
 	st.ts_audio_pts = 0;
 	atomic_store(&st.running, true);
 	st.net_on = pthread_create(&st.net, NULL, net_thread, NULL) == 0;
