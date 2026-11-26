@@ -25,9 +25,13 @@ extern const struct hal_input_ops input_pad;
 void pad_stick(int x, int xmin, int xmax, int y, int ymin, int ymax, float *ox, float *oy);
 /* A device of these capabilities without a device (absinfo: per ABS code,
  * ABS_CNT of them), fed events as it would send them; it reports to
- * core/input as pad slot (0..INPUT_PADS-1). keys NULL: the slot's goes on
- * with ev. false: it is no pad */
+ * core/input as pad slot (0..INPUT_PADS-1). id: EVIOCGID's (NULL: none).
+ * keys NULL: the slot's goes on with ev. false: it is no pad */
 struct input_absinfo;
 struct input_event;
+struct input_id;
 bool pad_test(int slot, const struct pad_params *params, const uint8_t *keys, const uint8_t *abs,
-	      const uint8_t *props, const struct input_absinfo *absinfo, const struct input_event *ev, int n);
+	      const uint8_t *props, const struct input_absinfo *absinfo, const struct input_id *id,
+	      const struct input_event *ev, int n);
+/* The slot's pad goes, as its device would */
+void pad_test_gone(int slot);

@@ -9,6 +9,15 @@
  * side as sources in core/input two of them are one pad; and retro pads
  * without a stick (the NES, SNES and Mega Drive pads of Switch Online).
  *
+ * A Joy-Con's rail: hid-nintendo gives its SL and SR as the other half's
+ * triggers (the left one's BTN_TR/TR2, the right one's BTN_TL/TL2), for a
+ * Joy-Con held alone, sideways. While the other half is there too the two
+ * are one pad held upright, and the rail's would press the other half's
+ * triggers: they are left out (the left one's L/ZL, the right one's R/ZR
+ * stay). Which half: the id hid-nintendo gives (057e:2006 left, 2007
+ * right; a Bluetooth name can be anything) and the stick of its own (the
+ * NES pads of Switch Online say the same ids and have none).
+ *
  * Laid out as the kernel's gamepad API (Documentation/input/gamepad.rst)
  * gives them: buttons by their place, the D-pad as buttons or a hat
  * (ABS_HAT0X/Y), the left stick ABS_X/Y. The right stick is ABS_RX/RY
@@ -61,18 +70,27 @@ const struct evdev_key_map pad_keys_default[] = {
 /* What an axis of the device is to us */
 enum role { R_LX, R_LY, R_RX, R_RY, R_HAT_X, R_HAT_Y, R_L2, R_R2, R_ROLES };
 
+/* A Joy-Con: half of a pad */
+enum half { HALF_NONE, HALF_LEFT, HALF_RIGHT };
+#define NINTENDO 0x057e
+#define JOYCON_L 0x2006
+#define JOYCON_R 0x2007
+
 struct pads;
 
 struct pad {
 	struct pads *p;
-	int fd;			/* -1: free slot */
+	bool on;		/* a pad in the slot */
+	int fd;			/* its device; -1: none (the tests') */
 	int node;
+	enum half half;
 	struct {
 		bool has;	/* the device has it (ABS_X is code 0) */
 		uint16_t code;
 		int min, max, value;
 	} axis[R_ROLES];
 	uint32_t keys;		/* GP_BIT() of the keys held */
+	uint32_t rail;		/* ...of a Joy-Con's rail (SL, SR) held */
 	bool l2, r2;		/* an analog trigger held */
 	bool dropped;		/* SYN_DROPPED: read it all again */
 };
@@ -122,10 +140,35 @@ static bool trigger(const struct pad *d, enum role r, bool was)
 	return d->axis[r].has && (was ? t >= TRIGGER_RELEASE : t > TRIGGER_PRESS);
 }
 
+/* The rail's SL or SR of a Joy-Con */
+static bool rail_key(const struct pad *d, unsigned code)
+{
+	switch (d->half) {
+	case HALF_LEFT:
+		return code == BTN_TR || code == BTN_TR2;
+	case HALF_RIGHT:
+		return code == BTN_TL || code == BTN_TL2;
+	default:
+		return false;
+	}
+}
+
+/* A Joy-Con with the other half there: one pad, upright */
+static bool paired(const struct pad *d)
+{
+	for (int i = 0; i < INPUT_PADS; i++) {
+		const struct pad *o = &d->p->pad[i];
+
+		if (o != d && o->on && o->half != HALF_NONE && o->half != d->half)
+			return true;
+	}
+	return false;
+}
+
 static void report(struct pad *d)
 {
 	float axes[GP_AXIS_COUNT] = { 0 };
-	uint32_t buttons = d->keys;
+	uint32_t buttons = d->keys | (d->half != HALF_NONE && paired(d) ? 0 : d->rail);
 	int hx = d->axis[R_HAT_X].value, hy = d->axis[R_HAT_Y].value;
 
 	if (d->axis[R_LX].has && d->axis[R_LY].has)
@@ -141,6 +184,14 @@ static void report(struct pad *d)
 	d->r2 = trigger(d, R_R2, d->r2);
 	buttons |= (d->l2 ? GP_BIT(GP_L2) : 0) | (d->r2 ? GP_BIT(GP_R2) : 0);
 	input_report_pad((int)(d - d->p->pad), buttons, axes);
+}
+
+/* A half came or went: the Joy-Cons' rails in or out */
+static void report_halves(struct pads *p)
+{
+	for (int i = 0; i < INPUT_PADS; i++)
+		if (p->pad[i].on && p->pad[i].half != HALF_NONE)
+			report(&p->pad[i]);
 }
 
 static enum gp_button key_button(const struct pads *p, unsigned code)
@@ -161,11 +212,11 @@ static void read_state(struct pad *d)
 	struct input_absinfo ai;
 	int r;
 
-	d->keys = 0;
+	d->keys = d->rail = 0;
 	if (ioctl(d->fd, EVIOCGKEY(sizeof(keys)), keys) >= 0)
 		for (k = d->p->keys; k->code; k++)
 			if (has_bit(keys, k->code))
-				d->keys |= GP_BIT(k->button);
+				*(rail_key(d, k->code) ? &d->rail : &d->keys) |= GP_BIT(k->button);
 	for (r = 0; r < R_ROLES; r++)
 		if (d->axis[r].has && ioctl(d->fd, EVIOCGABS(d->axis[r].code), &ai) >= 0)
 			d->axis[r].value = ai.value;
@@ -173,13 +224,17 @@ static void read_state(struct pad *d)
 
 static void detach(struct pad *d)
 {
-	if (d->fd < 0)
+	if (!d->on)
 		return;
-	LOGI(TAG, "event%d went away", d->node);
-	mainloop_remove_fd(d->p->ml, d->fd);
-	close(d->fd);
+	if (d->fd >= 0) {
+		LOGI(TAG, "event%d went away", d->node);
+		mainloop_remove_fd(d->p->ml, d->fd);
+		close(d->fd);
+	}
 	d->fd = -1;
+	d->on = false;
 	input_report_pad((int)(d - d->p->pad), 0, NULL);
+	report_halves(d->p);	/* the other half alone now */
 }
 
 static void report_devices(struct pads *p)
@@ -187,7 +242,7 @@ static void report_devices(struct pads *p)
 	bool any = false;
 
 	for (int i = 0; i < INPUT_PADS; i++)
-		any |= p->pad[i].fd >= 0;
+		any |= p->pad[i].on;
 	input_report_devices(INPUT_DEV_PAD, any ? INPUT_DEV_PAD : 0);
 }
 
@@ -199,10 +254,12 @@ static void handle(struct pad *d, const struct input_event *e)
 	if (e->type == EV_KEY && e->value != 2) {
 		b = key_button(d->p, e->code);
 		if (b != GP_NONE) {
+			uint32_t *held = rail_key(d, e->code) ? &d->rail : &d->keys;
+
 			if (e->value)
-				d->keys |= GP_BIT(b);
+				*held |= GP_BIT(b);
 			else
-				d->keys &= ~GP_BIT(b);
+				*held &= ~GP_BIT(b);
 		}
 	} else if (e->type == EV_ABS) {
 		for (r = 0; r < R_ROLES; r++)
@@ -298,6 +355,18 @@ static void setup_axis(struct pad *d, const struct caps *c, enum role r, uint16_
 	d->axis[r].value = ai.value;
 }
 
+/* A Joy-Con by its id and its own stick (the file's comment) */
+static enum half half_of(const struct input_id *id, const struct caps *c)
+{
+	if (!id || id->vendor != NINTENDO)
+		return HALF_NONE;
+	if (id->product == JOYCON_L && has_bit(c->abs, ABS_X) && has_bit(c->abs, ABS_Y))
+		return HALF_LEFT;
+	if (id->product == JOYCON_R && has_bit(c->abs, ABS_RX) && has_bit(c->abs, ABS_RY))
+		return HALF_RIGHT;
+	return HALF_NONE;
+}
+
 /* Which axis is what (the file's comment) */
 static void setup(struct pad *d, const struct caps *c)
 {
@@ -324,14 +393,15 @@ static bool open_node(struct pads *p, int node)
 {
 	uint8_t keys[KEY_MAX / 8 + 1] = { 0 }, abs[ABS_MAX / 8 + 1] = { 0 }, props[INPUT_PROP_MAX / 8 + 1] = { 0 };
 	struct caps c = { keys, abs, props, NULL };
+	struct input_id id = { 0 };
 	struct pad *d = NULL;
 	char path[32], name[128] = "";
 	int fd, i;
 
 	for (i = 0; i < INPUT_PADS; i++) {
-		if (p->pad[i].fd >= 0 && p->pad[i].node == node)
+		if (p->pad[i].on && p->pad[i].node == node)
 			return false;	/* ours already */
-		if (p->pad[i].fd < 0 && !d)
+		if (!p->pad[i].on && !d)
 			d = &p->pad[i];
 	}
 	if (!d || !external(node))
@@ -347,10 +417,13 @@ static bool open_node(struct pads *p, int node)
 		close(fd);
 		return false;
 	}
+	ioctl(fd, EVIOCGID, &id);
 	memset(d, 0, sizeof(*d));
 	d->p = p;
+	d->on = true;
 	d->fd = fd;
 	d->node = node;
+	d->half = half_of(&id, &c);
 	setup(d, &c);
 	ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name);
 	if (ioctl(fd, EVIOCGRAB, 1) < 0)
@@ -358,19 +431,24 @@ static bool open_node(struct pads *p, int node)
 	read_state(d);
 	mainloop_add_fd(p->ml, fd, POLLIN, on_readable, d);
 	report(d);
+	report_halves(p);	/* a half: the other one's rail out */
 	report_devices(p);
-	LOGI(TAG, "%s: \"%s\" as pad %d, right stick %s, triggers %s", path, name, (int)(d - p->pad),
+	LOGI(TAG, "%s: \"%s\" as pad %d, right stick %s, triggers %s%s", path, name, (int)(d - p->pad),
 	     !d->axis[R_RX].has ? "none" : d->axis[R_RX].code == ABS_RX ? "RX/RY" : "Z/RZ",
-	     !d->axis[R_L2].has ? "buttons" : d->axis[R_L2].code == ABS_Z ? "Z/RZ" : "brake/gas");
+	     !d->axis[R_L2].has ? "buttons" : d->axis[R_L2].code == ABS_Z ? "Z/RZ" : "brake/gas",
+	     d->half == HALF_LEFT ? ", Joy-Con (L)" : d->half == HALF_RIGHT ? ", Joy-Con (R)" : "");
 	return true;
 }
 
+static struct pads test_pads;
+
 bool pad_test(int slot, const struct pad_params *params, const uint8_t *keys, const uint8_t *abs,
-	      const uint8_t *props, const struct input_absinfo *absinfo, const struct input_event *ev, int n)
+	      const uint8_t *props, const struct input_absinfo *absinfo, const struct input_id *id,
+	      const struct input_event *ev, int n)
 {
-	static struct pads p;
+	struct pads *pp = &test_pads;
 	struct caps c = { keys, abs, props, absinfo };
-	struct pad *d = &p.pad[slot];
+	struct pad *d = &pp->pad[slot];
 	int i;
 
 	if (!keys) {		/* the same pad goes on */
@@ -379,16 +457,24 @@ bool pad_test(int slot, const struct pad_params *params, const uint8_t *keys, co
 		return true;
 	}
 	memset(d, 0, sizeof(*d));
-	p.keys = params && params->keys ? params->keys : pad_keys_default;
-	d->p = &p;
+	pp->keys = params && params->keys ? params->keys : pad_keys_default;
+	d->p = pp;
 	d->fd = -1;
 	if (!is_pad(&c))
 		return false;
+	d->on = true;
+	d->half = half_of(id, &c);
 	setup(d, &c);
 	report(d);
+	report_halves(pp);
 	for (i = 0; i < n; i++)
 		handle(d, &ev[i]);
 	return true;
+}
+
+void pad_test_gone(int slot)
+{
+	detach(&test_pads.pad[slot]);
 }
 
 /* true if something new was found */

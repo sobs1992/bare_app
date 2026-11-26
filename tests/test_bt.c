@@ -1161,7 +1161,7 @@ static void test_pad_driver(void)
 	ev(e, &n, EV_ABS, ABS_HAT0Y, 1);	/* down */
 	ev(e, &n, EV_KEY, BTN_EAST, 1);		/* A by its place */
 	ev(e, &n, EV_KEY, BTN_MODE, 1);		/* Home: F6 */
-	CHECK(pad_test(0, &params, keys, abs, props, ai, e, n));
+	CHECK(pad_test(0, &params, keys, abs, props, ai, NULL, e, n));
 	CHECK(NEAR(input_axis(GP_AXIS_LX), 1) && NEAR(input_axis(GP_AXIS_RX), -1));
 	CHECK(NEAR(input_axis(GP_AXIS_LY), 0) && NEAR(input_axis(GP_AXIS_RY), 0));
 	CHECK(input_buttons_physical() == (GP_BIT(GP_R2) | GP_BIT(GP_DOWN) | GP_BIT(GP_A) | GP_BIT(GP_F6)));
@@ -1174,12 +1174,12 @@ static void test_pad_driver(void)
 	ev(e, &n, EV_KEY, BTN_EAST, 0);
 	ev(e, &n, EV_KEY, BTN_MODE, 0);
 	ev(e, &n, EV_ABS, ABS_X, 65535);
-	CHECK(pad_test(0, NULL, NULL, NULL, NULL, NULL, e, n));
+	CHECK(pad_test(0, NULL, NULL, NULL, NULL, NULL, NULL, e, n));
 	CHECK(input_buttons_physical() == GP_BIT(GP_R2) && NEAR(input_axis(GP_AXIS_LX), 1));
 	n = 0;
 	ev(e, &n, EV_ABS, ABS_GAS, 200);		/* 20 %: let go */
 	ev(e, &n, EV_ABS, ABS_X, 32768);
-	CHECK(pad_test(0, NULL, NULL, NULL, NULL, NULL, e, n));
+	CHECK(pad_test(0, NULL, NULL, NULL, NULL, NULL, NULL, e, n));
 	CHECK(input_buttons_physical() == 0 && NEAR(input_axis(GP_AXIS_LX), 0));
 
 	/* a DualSense (hid-playstation): RX/RY the right stick, Z/RZ the triggers */
@@ -1193,26 +1193,26 @@ static void test_pad_driver(void)
 	n = 0;
 	ev(e, &n, EV_ABS, ABS_RY, 255);		/* the right stick down */
 	ev(e, &n, EV_ABS, ABS_Z, 255);		/* L2, not the right stick */
-	CHECK(pad_test(0, NULL, keys, abs, props, ai, e, n));
+	CHECK(pad_test(0, NULL, keys, abs, props, ai, NULL, e, n));
 	/* 8 bits: the middle is 127.5, 128 is off by 0.004 */
 	CHECK(fabsf(input_axis(GP_AXIS_RY) - 1) < 0.01f && fabsf(input_axis(GP_AXIS_RX)) < 0.01f);
 	CHECK(input_buttons_physical() == GP_BIT(GP_L2));
 	n = 0;
 	ev(e, &n, EV_ABS, ABS_Z, 0);
-	CHECK(pad_test(0, NULL, NULL, NULL, NULL, NULL, e, n));
+	CHECK(pad_test(0, NULL, NULL, NULL, NULL, NULL, NULL, e, n));
 	CHECK(input_buttons_physical() == 0);
 
 	/* its motion sensors and touchpad are no pads */
 	bit(props, INPUT_PROP_ACCELEROMETER);
-	CHECK(!pad_test(0, NULL, keys, abs, props, ai, e, 0));
+	CHECK(!pad_test(0, NULL, keys, abs, props, ai, NULL, e, 0));
 	memset(props, 0, sizeof(props));
 	bit(props, INPUT_PROP_POINTER);
-	CHECK(!pad_test(0, NULL, keys, abs, props, ai, e, 0));
+	CHECK(!pad_test(0, NULL, keys, abs, props, ai, NULL, e, 0));
 	/* nor what has no gamepad buttons */
 	memset(props, 0, sizeof(props));
 	memset(keys, 0, sizeof(keys));
 	bit(keys, BTN_LEFT);
-	CHECK(!pad_test(0, NULL, keys, abs, props, ai, e, 0));
+	CHECK(!pad_test(0, NULL, keys, abs, props, ai, NULL, e, 0));
 	input_report_pad(0, 0, NULL);
 
 	/* two Joy-Cons (hid-nintendo: a device each): one pad. The left one's
@@ -1230,7 +1230,7 @@ static void test_pad_driver(void)
 	n = 0;
 	ev(e, &n, EV_ABS, ABS_X, 32767);
 	ev(e, &n, EV_KEY, BTN_DPAD_UP, 1);
-	CHECK(pad_test(0, NULL, keys, abs, props, ai, e, n));
+	CHECK(pad_test(0, NULL, keys, abs, props, ai, NULL, e, n));
 	memset(keys, 0, sizeof(keys));
 	memset(abs, 0, sizeof(abs));
 	bit(keys, BTN_EAST), bit(keys, BTN_SOUTH), bit(keys, BTN_NORTH), bit(keys, BTN_WEST);
@@ -1241,7 +1241,7 @@ static void test_pad_driver(void)
 	n = 0;
 	ev(e, &n, EV_ABS, ABS_RY, -32767);
 	ev(e, &n, EV_KEY, BTN_EAST, 1);
-	CHECK(pad_test(1, NULL, keys, abs, props, ai, e, n));
+	CHECK(pad_test(1, NULL, keys, abs, props, ai, NULL, e, n));
 	CHECK(NEAR(input_axis(GP_AXIS_LX), 1) && NEAR(input_axis(GP_AXIS_RY), -1));
 	CHECK(input_buttons_physical() == (GP_BIT(GP_UP) | GP_BIT(GP_A)));
 	/* the left one goes: its stick and D-pad with it, the right one's stay */
@@ -1260,12 +1260,168 @@ static void test_pad_driver(void)
 	n = 0;
 	ev(e, &n, EV_ABS, ABS_HAT0X, 1);
 	ev(e, &n, EV_KEY, BTN_SOUTH, 1);
-	CHECK(pad_test(0, NULL, keys, abs, props, ai, e, n));
+	CHECK(pad_test(0, NULL, keys, abs, props, ai, NULL, e, n));
 	CHECK(input_buttons_physical() == (GP_BIT(GP_RIGHT) | GP_BIT(GP_B)) && NEAR(input_axis(GP_AXIS_LX), 0));
 	input_report_pad(0, 0, NULL);
 	/* buttons and nothing to steer with: no pad */
 	memset(abs, 0, sizeof(abs));
-	CHECK(!pad_test(0, NULL, keys, abs, props, ai, e, 0));
+	CHECK(!pad_test(0, NULL, keys, abs, props, ai, NULL, e, 0));
+	input_deinit();
+	mainloop_free(ml);
+}
+
+/* A Joy-Con as hid-nintendo makes it (not in the charging grip): the rail's
+ * SL/SR as the other half's triggers */
+static void joycon_caps(bool left, uint8_t *keys, uint8_t *abs, struct input_absinfo *ai)
+{
+	memset(keys, 0, KEY_MAX / 8 + 1);
+	memset(abs, 0, ABS_MAX / 8 + 1);
+	memset(ai, 0, sizeof(*ai) * ABS_CNT);
+	if (left) {
+		bit(keys, BTN_TL), bit(keys, BTN_TL2), bit(keys, BTN_SELECT), bit(keys, BTN_THUMBL);
+		bit(keys, BTN_DPAD_UP), bit(keys, BTN_DPAD_DOWN), bit(keys, BTN_DPAD_LEFT);
+		bit(keys, BTN_DPAD_RIGHT), bit(keys, BTN_Z);
+		bit(keys, BTN_TR), bit(keys, BTN_TR2);		/* SL, SR */
+		bit(abs, ABS_X), bit(abs, ABS_Y);
+		ai[ABS_X] = ai[ABS_Y] = (struct input_absinfo){ .minimum = -32767, .maximum = 32767 };
+	} else {
+		bit(keys, BTN_EAST), bit(keys, BTN_SOUTH), bit(keys, BTN_NORTH), bit(keys, BTN_WEST);
+		bit(keys, BTN_TR), bit(keys, BTN_TR2), bit(keys, BTN_START), bit(keys, BTN_THUMBR);
+		bit(keys, BTN_MODE);
+		bit(keys, BTN_TL), bit(keys, BTN_TL2);		/* SL, SR */
+		bit(abs, ABS_RX), bit(abs, ABS_RY);
+		ai[ABS_RX] = ai[ABS_RY] = (struct input_absinfo){ .minimum = -32767, .maximum = 32767 };
+	}
+}
+
+/*
+ * Two Joy-Cons with hid-nintendo's ids and the GO Ultra's table (a copy of
+ * platforms/ogu.c's ogu_pad_keys): one alone keeps its rail's SL/SR as
+ * triggers; a pair leaves the rail out (the left one's BTN_TR/TR2, the
+ * right one's BTN_TL/TL2), so each trigger is its own half's; the D-pad
+ * and left stick the left one's, the face buttons and right stick the
+ * right one's, Capture F5, Home F6, Minus F2, Plus F1. An NES pad of
+ * Switch Online says the left Joy-Con's id: no half, its R stays.
+ */
+static void test_joycons(void)
+{
+	static const struct evdev_key_map keys_ogu[] = {
+		{ BTN_DPAD_UP, GP_UP }, { BTN_DPAD_DOWN, GP_DOWN },
+		{ BTN_DPAD_LEFT, GP_LEFT }, { BTN_DPAD_RIGHT, GP_RIGHT },
+		{ BTN_EAST, GP_A }, { BTN_SOUTH, GP_B }, { BTN_NORTH, GP_X }, { BTN_WEST, GP_Y },
+		{ BTN_TL, GP_L1 }, { BTN_TR, GP_R1 }, { BTN_TL2, GP_L2 }, { BTN_TR2, GP_R2 },
+		{ BTN_START, GP_F1 }, { BTN_SELECT, GP_F2 }, { BTN_THUMBL, GP_F3 }, { BTN_THUMBR, GP_F4 },
+		{ BTN_Z, GP_F5 }, { BTN_MODE, GP_F6 },
+		{ 0 }
+	};
+	const struct pad_params params = { .keys = keys_ogu };
+	const struct input_id id_l = { BUS_BLUETOOTH, 0x057e, 0x2006, 0 };
+	const struct input_id id_r = { BUS_BLUETOOTH, 0x057e, 0x2007, 0 };
+	struct input_config cfg = { .repeat_delay_ms = 400, .repeat_period_ms = 120,
+				    .stick_press = 0.5f, .stick_release = 0.3f, .stick_deadzone = 0.15f };
+	uint8_t keys[KEY_MAX / 8 + 1], abs[ABS_MAX / 8 + 1], props[INPUT_PROP_MAX / 8 + 1] = { 0 };
+	struct input_absinfo ai[ABS_CNT];
+	struct input_event e[32];
+	struct mainloop *ml = mainloop_new("joycons");
+	int n;
+
+	input_init(ml, &cfg, NULL, NULL);
+	/* the left one alone, sideways: SL and SR are R1 and R2 (as before) */
+	joycon_caps(true, keys, abs, ai);
+	n = 0;
+	ev(e, &n, EV_KEY, BTN_TR, 1);
+	ev(e, &n, EV_KEY, BTN_TR2, 1);
+	CHECK(pad_test(0, &params, keys, abs, props, ai, &id_l, e, n));
+	CHECK(input_buttons_physical() == (GP_BIT(GP_R1) | GP_BIT(GP_R2)));
+	/* the right one comes: a pair, the left one's rail (still held) out */
+	joycon_caps(false, keys, abs, ai);
+	CHECK(pad_test(1, &params, keys, abs, props, ai, &id_r, e, 0));
+	CHECK(input_buttons_physical() == 0);
+	/* each trigger its own half's: L/ZL the left one's, R/ZR the right
+	 * one's; the right one's rail (BTN_TL/TL2) presses nothing */
+	n = 0;
+	ev(e, &n, EV_KEY, BTN_TL, 1);
+	ev(e, &n, EV_KEY, BTN_TL2, 1);
+	CHECK(pad_test(0, NULL, NULL, NULL, NULL, NULL, NULL, e, n));
+	n = 0;
+	ev(e, &n, EV_KEY, BTN_TL, 1);		/* SL */
+	ev(e, &n, EV_KEY, BTN_TL2, 1);		/* SR */
+	CHECK(pad_test(1, NULL, NULL, NULL, NULL, NULL, NULL, e, n));
+	CHECK(input_buttons_physical() == (GP_BIT(GP_L1) | GP_BIT(GP_L2)));
+	n = 0;
+	ev(e, &n, EV_KEY, BTN_TR, 1);		/* R */
+	ev(e, &n, EV_KEY, BTN_TR2, 1);		/* ZR */
+	CHECK(pad_test(1, NULL, NULL, NULL, NULL, NULL, NULL, e, n));
+	CHECK(input_buttons_physical() == (GP_BIT(GP_L1) | GP_BIT(GP_L2) | GP_BIT(GP_R1) | GP_BIT(GP_R2)));
+	/* let go of L and R: the other half's rails held do not keep them */
+	n = 0;
+	ev(e, &n, EV_KEY, BTN_TL, 0);
+	CHECK(pad_test(0, NULL, NULL, NULL, NULL, NULL, NULL, e, n));
+	n = 0;
+	ev(e, &n, EV_KEY, BTN_TR, 0);
+	CHECK(pad_test(1, NULL, NULL, NULL, NULL, NULL, NULL, e, n));
+	CHECK(input_buttons_physical() == (GP_BIT(GP_L2) | GP_BIT(GP_R2)));
+	n = 0;
+	ev(e, &n, EV_KEY, BTN_TL2, 0);
+	ev(e, &n, EV_KEY, BTN_TR, 0);		/* its rail let go */
+	ev(e, &n, EV_KEY, BTN_TR2, 0);
+	CHECK(pad_test(0, NULL, NULL, NULL, NULL, NULL, NULL, e, n));
+	n = 0;
+	ev(e, &n, EV_KEY, BTN_TR2, 0);
+	ev(e, &n, EV_KEY, BTN_TL, 0);
+	ev(e, &n, EV_KEY, BTN_TL2, 0);
+	CHECK(pad_test(1, NULL, NULL, NULL, NULL, NULL, NULL, e, n));
+	CHECK(input_buttons_physical() == 0);
+	/* the rest of the pair: the left one's D-pad, stick, Capture, Minus */
+	n = 0;
+	ev(e, &n, EV_KEY, BTN_DPAD_UP, 1);
+	ev(e, &n, EV_ABS, ABS_X, 32767);
+	ev(e, &n, EV_KEY, BTN_Z, 1);
+	ev(e, &n, EV_KEY, BTN_SELECT, 1);
+	CHECK(pad_test(0, NULL, NULL, NULL, NULL, NULL, NULL, e, n));
+	/* the right one's face buttons, stick, Home, Plus */
+	n = 0;
+	ev(e, &n, EV_KEY, BTN_EAST, 1);
+	ev(e, &n, EV_ABS, ABS_RY, -32767);
+	ev(e, &n, EV_KEY, BTN_MODE, 1);
+	ev(e, &n, EV_KEY, BTN_START, 1);
+	CHECK(pad_test(1, NULL, NULL, NULL, NULL, NULL, NULL, e, n));
+	CHECK(input_buttons_physical() == (GP_BIT(GP_UP) | GP_BIT(GP_F5) | GP_BIT(GP_F2) | GP_BIT(GP_A) |
+					   GP_BIT(GP_F6) | GP_BIT(GP_F1)));
+	CHECK(NEAR(input_axis(GP_AXIS_LX), 1) && NEAR(input_axis(GP_AXIS_LY), 0));
+	CHECK(NEAR(input_axis(GP_AXIS_RX), 0) && NEAR(input_axis(GP_AXIS_RY), -1));
+	/* the left one takes SL again: nothing while paired */
+	n = 0;
+	ev(e, &n, EV_KEY, BTN_TR, 1);
+	CHECK(pad_test(0, NULL, NULL, NULL, NULL, NULL, NULL, e, n));
+	CHECK(!(input_buttons_physical() & GP_BIT(GP_R1)));
+	/* the right one goes: the left one alone, its SL held is R1 again */
+	pad_test_gone(1);
+	CHECK(input_buttons_physical() == (GP_BIT(GP_UP) | GP_BIT(GP_F5) | GP_BIT(GP_F2) | GP_BIT(GP_R1)));
+	CHECK(NEAR(input_axis(GP_AXIS_RY), 0));
+	pad_test_gone(0);
+	CHECK(input_buttons_physical() == 0);
+
+	/* an NES pad (the left Joy-Con's id, a hat, no stick) and a right
+	 * Joy-Con: no pair, the NES pad's R and the Joy-Con's SL both count */
+	memset(keys, 0, sizeof(keys));
+	memset(abs, 0, sizeof(abs));
+	memset(ai, 0, sizeof(ai));
+	bit(keys, BTN_SOUTH), bit(keys, BTN_EAST), bit(keys, BTN_TL), bit(keys, BTN_TR);
+	bit(keys, BTN_SELECT), bit(keys, BTN_START);
+	bit(abs, ABS_HAT0X), bit(abs, ABS_HAT0Y);
+	ai[ABS_HAT0X] = ai[ABS_HAT0Y] = (struct input_absinfo){ .minimum = -1, .maximum = 1 };
+	n = 0;
+	ev(e, &n, EV_KEY, BTN_TR, 1);
+	CHECK(pad_test(0, &params, keys, abs, props, ai, &id_l, e, n));
+	joycon_caps(false, keys, abs, ai);
+	n = 0;
+	ev(e, &n, EV_KEY, BTN_TL, 1);
+	CHECK(pad_test(1, &params, keys, abs, props, ai, &id_r, e, n));
+	CHECK(input_buttons_physical() == (GP_BIT(GP_R1) | GP_BIT(GP_L1)));
+	pad_test_gone(0);
+	pad_test_gone(1);
+	CHECK(input_buttons_physical() == 0);
 	input_deinit();
 	mainloop_free(ml);
 }
@@ -1350,6 +1506,7 @@ int main(void)
 	test_model_pcm();
 	test_pad_battery();
 	test_pad_driver();
+	test_joycons();
 	test_pads();
 	test_kind_error();
 	test_model();
