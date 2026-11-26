@@ -59,6 +59,8 @@ enum gui_action_type {
 	ACT_BT_ANSWER,		/* arg = 1 yes, 0 no: to the pairing request (bt.request) */
 	ACT_REPORT,		/* str = a game (its launch logs' name, game_log_name()), "" none:
 				 * write a report for a bug report (ctl_report, NOTIFY_REPORT) */
+	ACT_GAME_HEAL,		/* data = struct game_heal (games/game_errors.h): the platform's
+				 * game-install heals the game (ctl_heal, NOTIFY_GAME_HEAL) */
 	ACT_UPDATE_SCAN,	/* the slots' versions and the update files again (ctl_update) */
 	ACT_UPDATE_INSTALL,	/* arg = update.files[] index: install it into the other slot */
 	ACT_UPDATE_ROLLBACK,	/* the other slot from the next start, then restart */

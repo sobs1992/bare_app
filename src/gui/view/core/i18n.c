@@ -125,6 +125,26 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_GAME_ERR_STATUS_FMT] = { "exit status %d" RU("код выхода %d") },
 	[S_GAME_LOG_AT_FMT] = { "Log: %s" RU("Журнал: %s") },
 	[S_GAME_RETRY]      = { "Start again" RU("Запустить снова") },
+	[S_GAME_HEAL_RETRY] = { "Fix and start again" RU("Исправить и запустить снова") },
+	[S_GAME_HEALING]    = { "Fixing..." RU("Исправляю...") },
+	[S_GAME_HEALED]     = { "Fixed: the game starts again" RU("Исправлено, игра запускается снова") },
+	[S_GAME_HEAL_DLL_FMT] = { "The device can fix it: A puts %s from the card's redist folder (DirectX "
+				  "files included) into the game's folder and starts the game again."
+				  RU("Приставка может исправить это сама: A положит %s из папки redist на карте (в "
+				     "том числе из файлов DirectX) в папку игры и запустит игру снова.") },
+	[S_GAME_HEAL_WRITABLE_FMT] = { "The device can fix it: A lets the game write %s (its own copy "
+				       "next to its settings) and starts it again."
+				       RU("Приставка может исправить это сама: A разрешит игре запись в %s "
+					  "(своя копия рядом с настройками) и запустит её снова.") },
+	[S_GAME_HEAL_NEED_FMT] = { "%s is not in the redist folder of the games card: put it (32-bit) or "
+				   "the DirectX installer there and try again."
+				   RU("%s нет в папке redist на карте игр: положите туда её (32-битную) или "
+				      "установщик DirectX и повторите.") },
+	[S_GAME_HEAL_EXISTS_FMT] = { "%s is in the game's folder already: the reason is another one."
+				     RU("%s уже есть в папке игры: дело в другом.") },
+	[S_GAME_HEAL_BUSY_FMT] = { "A game is being installed: try %s again when it is done."
+				   RU("Идёт установка игры: исправьте %s, когда она закончится.") },
+	[S_GAME_HEAL_FAILED_FMT] = { "Could not fix %s: save a report." RU("Не вышло исправить %s: сохраните отчёт.") },
 	[S_GAME_LOG]        = { "Log" RU("Журнал") },
 	[S_REPORT]          = { "Report" RU("Отчёт") },
 	[S_REPORT_SAVE]     = { "Save a report" RU("Сохранить отчёт") },

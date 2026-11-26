@@ -118,7 +118,7 @@ static char *read_log(const char *path, char **game, char **kernel)
  * cap
  */
 static bool find_piece(const char *text, const char *piece, const char (*excl)[PIECE_MAX], int n,
-		       char *cap, size_t size)
+		       char *cap, size_t size, char *whole, size_t whole_size)
 {
 	const char *star = strchr(piece, '*');
 	size_t hl = star ? (size_t)(star - piece) : strlen(piece);
@@ -142,6 +142,12 @@ static bool find_piece(const char *text, const char *piece, const char (*excl)[P
 			out = memmem(line, len, excl[i], strlen(excl[i])) != NULL;
 		if (out)
 			continue;
+		if (whole && whole_size) {
+			size_t w = len < whole_size ? len : whole_size - 1;
+
+			memcpy(whole, line, w);
+			whole[w] = '\0';
+		}
 		if (star && cap) {
 			size_t c = (size_t)(t - from);
 
@@ -161,15 +167,17 @@ static bool find_piece(const char *text, const char *piece, const char (*excl)[P
 	return false;
 }
 
-static bool rule_matches(const struct rule *r, const char *text, char *cap, size_t size)
+static bool rule_matches(const struct rule *r, const char *text, char *cap, size_t size, char *line,
+			 size_t line_size)
 {
 	bool found = false;
 
 	cap[0] = '\0';
+	line[0] = '\0';
 	for (int i = 0; i < r->n_match && !found; i++)
-		found = find_piece(text, r->match[i], r->exclude, r->n_exclude, cap, size);
+		found = find_piece(text, r->match[i], r->exclude, r->n_exclude, cap, size, line, line_size);
 	for (int i = 0; found && i < r->n_require; i++)
-		found = find_piece(text, r->require[i], NULL, 0, NULL, 0);
+		found = find_piece(text, r->require[i], NULL, 0, NULL, 0, NULL, 0);
 	return found;
 }
 
@@ -195,7 +203,7 @@ void game_error_find(const char *rules, const char *log, int status, const char 
 		     struct game_error *out)
 {
 	struct rules rs = { 0 };
-	char *buf = NULL, *game = NULL, *kernel = NULL, cap[GAME_ERROR_CAPTURE];
+	char *buf = NULL, *game = NULL, *kernel = NULL, cap[GAME_ERROR_CAPTURE], line[GAME_ERROR_LINE];
 	const struct rule *hit = NULL;
 
 	memset(out, 0, sizeof(*out));
@@ -209,14 +217,69 @@ void game_error_find(const char *rules, const char *log, int status, const char 
 			LOGW(TAG, "%s: cannot be read: no explanations", rules);
 	}
 	for (int i = 0; buf && i < rs.n && !hit; i++)
-		if (rule_matches(&rs.r[i], rs.r[i].kernel ? kernel : game, cap, sizeof(cap)))
+		if (rule_matches(&rs.r[i], rs.r[i].kernel ? kernel : game, cap, sizeof(cap), line, sizeof(line)))
 			hit = &rs.r[i];
 	if (hit && (out->failed || hit->crash)) {
 		out->failed = true;
 		snprintf(out->rule, sizeof(out->rule), "%s", hit->name);
 		fill(out->text, sizeof(out->text), hit->text_lang[0] ? hit->text_lang : hit->text, cap);
+		snprintf(out->arg, sizeof(out->arg), "%s", cap);
+		snprintf(out->line, sizeof(out->line), "%s", line);
 		LOGI(TAG, "%s: [%s]%s", log, hit->name, cap[0] ? cap : "");
 	}
 	free(buf);
 	free(rs.r);
+}
+
+bool game_heal_of(const struct game_error *e, const char *folder, bool wine, struct game_heal *out)
+{
+	memset(out, 0, sizeof(*out));
+	if (!e || !e->failed || !folder || !*folder || strchr(folder, '/'))
+		return false;
+	snprintf(out->folder, sizeof(out->folder), "%s", folder);
+	if (!strcmp(e->rule, "wine-missing-dll")) {
+		/* the library's own name ("x.dll"): letters, digits, _ . + - */
+		const char *n = strrchr(e->arg, '\\');
+		size_t len;
+
+		n = n ? n + 1 : e->arg;
+		len = strlen(n);
+		if (len < 5 || len >= sizeof(out->arg) || strcasecmp(n + len - 4, ".dll"))
+			return false;
+		for (const char *p = n; *p; p++)
+			if (!isalnum((unsigned char)*p) && !strchr("_.+-", *p))
+				return false;
+		out->kind = GAME_HEAL_DLL;
+		snprintf(out->arg, sizeof(out->arg), "%s", n);
+		return true;
+	}
+	if (!strcmp(e->rule, "card-read-only") && wine) {
+		static const char *const tops[] = { "/games/", "/data/wine/games/" };
+
+		for (size_t t = 0; t < sizeof(tops) / sizeof(tops[0]); t++) {
+			char pre[160];
+			const char *p, *end;
+			size_t len;
+
+			snprintf(pre, sizeof(pre), "%s%s/", tops[t], folder);
+			p = strstr(e->line, pre);
+			if (!p)
+				continue;
+			p += strlen(pre);
+			for (end = p; *end && !isspace((unsigned char)*end) && !strchr(":'\"", *end); end++)
+				;
+			while (end > p && strchr(".,)", end[-1]))
+				end--;
+			len = (size_t)(end - p);
+			if (!len || len >= sizeof(out->arg))
+				return false;
+			memcpy(out->arg, p, len);
+			out->arg[len] = '\0';
+			if (strstr(out->arg, ".."))
+				return false;
+			out->kind = GAME_HEAL_WRITABLE;
+			return true;
+		}
+	}
+	return false;
 }

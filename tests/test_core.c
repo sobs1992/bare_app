@@ -4799,7 +4799,7 @@ static void test_game_errors(void)
 	static const char init[] = "[ 1.0] 0024:err:module:loader_init Importing dlls for L\"C:\\\\WWP.exe\" "
 				   "failed, status c0000135\n";
 	static const char oom[] = "[ 99.1] Out of memory: Killed process 551 (Falloutw.exe)\n";
-	enum { E0 = 0, E3 = 3 << 8, S11 = 11, S9 = 9 };
+	enum { E0 = 0, E1 = 1 << 8, E3 = 3 << 8, S11 = 11, S9 = 9 };
 	char dir[] = "/tmp/bare_app_test_errXXXXXX", rules[64], log[64], game[512], kernel[256];
 	const struct {
 		const char *name, *game, *kernel;
@@ -4926,6 +4926,57 @@ static void test_game_errors(void)
 			if (strcmp(e.rule, real[i].rule) || (real[i].rule[0] && !e.text[0])) {
 				fprintf(stderr, "game_errors (errors.ini): %s: rule \"%s\" text \"%s\"\n",
 					real[i].name, e.rule, e.text);
+				failures++;
+			}
+		}
+		/* game_heal_of(): what the device fixes of those (stage 8), folder
+		 * "wwp", a Windows game or not */
+		static const struct {
+			const char *name, *game;
+			int status;
+			bool wine, offer;
+			enum game_heal_kind kind;
+			const char *arg, *folder;
+		} heal[] = {
+			{ "a missing DLL", "DLL+INIT", E0, true, true, GAME_HEAL_DLL, "d3dx9_43.dll", "wwp" },
+			{ "a missing DLL, not wine.ini", "DLL+INIT", E0, false, true, GAME_HEAL_DLL, "d3dx9_43.dll", "wwp" },
+			{ "a DLL of a path", "[ 1.0] err:module:import_dll Library C:\\x\\Bink32.DLL (which is needed by "
+			  "L\"D:\\\\wwp\\\\g.exe\") not found\n[ 1.0] err:module:loader_init x\n", E0, true, true,
+			  GAME_HEAL_DLL, "Bink32.DLL", "wwp" },
+			{ "not a DLL", "[ 1.0] err:module:import_dll Library x.drv (which is needed by L\"a\") not found\n"
+			  "[ 1.0] err:module:loader_init x\n", E0, true, false, 0, "", "wwp" },
+			{ "the card read-only", "[ 2.0] fopen /games/wwp/Save/slot1.sav: Read-only file system\n", E1,
+			  true, true, GAME_HEAL_WRITABLE, "Save/slot1.sav", "wwp" },
+			{ "its copy read-only", "[ 2.0] /data/wine/games/wwp/cfg.ini: Read-only file system.\n", E1,
+			  true, true, GAME_HEAL_WRITABLE, "cfg.ini", "wwp" },
+			{ "the card read-only, not wine.ini", "[ 2.0] fopen /games/wwp/Save/x: Read-only file system\n",
+			  E1, false, false, 0, "", "wwp" },
+			{ "another game's folder", "[ 2.0] fopen /games/other/x: Read-only file system\n", E1, true,
+			  false, 0, "", "wwp" },
+			{ "a folder that starts the same", "[ 2.0] fopen /games/wwp2/x: Read-only file system\n", E1,
+			  true, false, 0, "", "wwp" },
+			{ "out of the folder", "[ 2.0] fopen /games/wwp/../x: Read-only file system\n", E1, true,
+			  false, 0, "", "wwp" },
+			{ "no path", "[ 2.0] write: Read-only file system\n", E1, true, false, 0, "", "wwp" },
+			{ "a path ending a sentence", "[ 2.0] cannot write /games/wwp/opt.cfg. Read-only file system\n",
+			  E1, true, true, GAME_HEAL_WRITABLE, "opt.cfg", "wwp" },
+			{ "a crash", "[ 9.1] wine: Unhandled page fault on read access\n", E0, true, false, 0, "", "wwp" },
+		};
+		for (size_t i = 0; i < sizeof(heal) / sizeof(heal[0]); i++) {
+			struct game_heal h;
+			bool offer;
+
+			if (!strcmp(heal[i].game, "DLL+INIT"))
+				snprintf(game, sizeof(game), "%s%s", dll, init);
+			else
+				snprintf(game, sizeof(game), "%s", heal[i].game);
+			write_log(log, game, "(nothing)\n");
+			game_error_find(installed, log, heal[i].status, "ru", &e);
+			offer = game_heal_of(&e, heal[i].folder, heal[i].wine, &h);
+			if (offer != heal[i].offer ||
+			    (offer && (h.kind != heal[i].kind || strcmp(h.arg, heal[i].arg) || strcmp(h.folder, "wwp")))) {
+				fprintf(stderr, "game_heal_of: %s: rule \"%s\" arg \"%s\": offer %d kind %d \"%s\"\n",
+					heal[i].name, e.rule, e.arg, offer, h.kind, h.arg);
 				failures++;
 			}
 		}

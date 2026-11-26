@@ -155,6 +155,9 @@ const struct platform *view_platform(void);
 /* games.json written anew (games/game.h games_publish()) with the game in
  * the layer now; nothing without games */
 void view_games_publish(void);
+/* The games' ini and layers read again (FIFO "reload [FOLDER]"; NULL all), home
+ * told (NOTIFY_GAMES_CHANGED) */
+void view_games_reload(const char *folder);
 /* Where the games' launch logs go (games/game_log.h): the platform's, or
  * BARE_APP_GAME_LOGS if set; NULL none */
 const char *view_game_logs(void);

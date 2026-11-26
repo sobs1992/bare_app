@@ -35,6 +35,7 @@ static const struct control_ops *const modules[] = {
 #endif
 #ifdef CONFIG_GAMES
 	&ctl_report,
+	&ctl_heal,
 	&ctl_backup,
 	&ctl_state,
 #endif

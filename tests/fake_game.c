@@ -86,7 +86,14 @@ int main(void)
 			else if (m.code == GP_L1 && m.pressed)
 				for (int i = 0; i < 2000; i++)
 					fprintf(stderr, "fake: line %04d %0180d\n", i, 0);
-			else if (m.code == GP_START && m.pressed)
+			else if (m.code == GP_UP && m.pressed) {
+				/* Wine's words of a library it did not find (errors.ini wine-missing-dll) */
+				fprintf(stderr, "err:module:import_dll Library D3DX9_43.dll (which is needed by "
+						"L\"D:\\\\fake\\\\game.exe\") not found\n"
+						"err:module:loader_init Importing dlls for L\"D:\\\\fake\\\\game.exe\" "
+						"failed, status c0000135\n");
+				return 0;
+			} else if (m.code == GP_START && m.pressed)
 				fprintf(stderr, "wine: Unhandled page fault on read access to 00000000 at "
 						"address 004A1234 (thread 0024), starting debugger...\n");
 			else if (m.code == GP_SELECT && m.pressed) {

@@ -9,7 +9,9 @@
 # rule, X shows the log and hides it again, B goes home; a crash (R1), then
 # A starts the game again from that screen; a game that ends with 0 and
 # says nothing of a crash does not fail; Y there runs the report command
-# for the game.
+# for the game. A library Wine did not find (Up): A has the platform's
+# game-install (BARE_APP_GAME_INSTALL) heal it, then starts the game again;
+# a heal that fails starts nothing, the next A only starts the game.
 set(logs "${CMAKE_CURRENT_BINARY_DIR}/game_log_logs")
 set(dir "${logs}/fake")
 file(REMOVE_RECURSE "${logs}")
@@ -149,3 +151,39 @@ if(NOT out MATCHES "report: saved: /games/reports/test-fake.txt" OR NOT args STR
 	message(FATAL_ERROR "Y: the report command got \"${args}\"")
 endif()
 message("game_log: a report from that screen")
+
+# 9: Wine did not find a library (Up): A heals it (game-install heal fake
+# dll NAME), then the game starts again; B ends it
+set(fake_heal "${CMAKE_CURRENT_BINARY_DIR}/game_log_heal.sh")
+set(heal_args "${CMAKE_CURRENT_BINARY_DIR}/game_log_heal.args")
+file(WRITE "${fake_heal}" "#!/bin/sh\necho \"$@\" >> ${heal_args}\n"
+			  "[ -e ${heal_args}.fail ] && { echo \"fail need $4\"; exit 1; }\necho \"done dll $4\"\n")
+file(CHMOD "${fake_heal}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+file(REMOVE "${heal_args}" "${heal_args}.fail")
+set(ENV{BARE_APP_GAME_INSTALL} "${fake_heal}")
+launch("wait:500 a wait:700 up wait:700 a wait:1500 b wait:700 f6:2300")
+file(READ "${heal_args}" args)
+string(REGEX MATCHALL "view: game native, entry 0" starts "${out}")
+list(LENGTH starts n)
+if(NOT out MATCHES "rule wine-missing-dll" OR NOT args STREQUAL "heal fake dll D3DX9_43.dll\n" OR NOT n EQUAL 2
+   OR NOT out MATCHES "heal: fake: dll D3DX9_43.dll done: D3DX9_43.dll")
+	message("${out}")
+	message(FATAL_ERROR "a missing library and A: heal \"${args}\", ${n} starts (not 2)")
+endif()
+expect("${dir}/1.log" "how:      exit status 0\n")
+expect("${dir}/2.log" "import_dll Library D3DX9_43.dll")
+
+# 10: the heal fails: no start; the next A starts the game (no heal again)
+file(REMOVE "${heal_args}")
+file(WRITE "${heal_args}.fail" "")
+launch("wait:500 a wait:700 up wait:700 a wait:1500 a wait:1500 b wait:700 f6:2300")
+unset(ENV{BARE_APP_GAME_INSTALL})
+file(READ "${heal_args}" args)
+string(REGEX MATCHALL "view: game native, entry 0" starts "${out}")
+list(LENGTH starts n)
+if(NOT args STREQUAL "heal fake dll D3DX9_43.dll\n" OR NOT n EQUAL 2 OR NOT out MATCHES "heal: fake: dll D3DX9_43.dll failed")
+	message("${out}")
+	message(FATAL_ERROR "a heal that failed: heal \"${args}\", ${n} starts (not 2)")
+endif()
+file(REMOVE "${heal_args}.fail")
+message("game_log: a missing library healed from that screen")

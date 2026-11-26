@@ -28,6 +28,8 @@ enum notify_kind {
 	NOTIFY_GAMES_CHANGED,	/* view core to backend: the games' ini or layers changed (FIFO
 				 * "reload"): home made again if it is on screen */
 	NOTIFY_UPDATE_FAILED,	/* this start went back from an updated slot that did not come up */
+	NOTIFY_GAME_HEAL,	/* ACT_GAME_HEAL done: value = enum game_heal_result, str = what
+				   was put in place (the library's path, writable's value), cut */
 };
 
 /* NOTIFY_BT_FAILED: a pairing (1) or a connection (0) the user asked for, and why */

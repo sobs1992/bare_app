@@ -488,6 +488,11 @@ static void backend_notify(const struct gui_notify *n)
 		home_games_changed();
 #endif
 		return;
+	case NOTIFY_GAME_HEAL:
+#ifdef CONFIG_GAMES
+		game_screen_healed(n->value, n->str);
+#endif
+		return;
 	case NOTIFY_POWER_HOLD:
 		hold(S_POWER_HOLD, n->value);
 		return;

@@ -98,7 +98,7 @@ static void options(const char *what)
 
 /* reload [FOLDER]: what does not renumber the entries (a screen may hold
  * one) here, the scan itself when home is built again */
-static void reload(const char *folder)
+void view_games_reload(const char *folder)
 {
 #ifdef CONFIG_GAMES
 	int done = 0;
@@ -184,7 +184,7 @@ static void line(char *l)
 		else if (view_video_minimized() != VIDEO_NONE)
 			view_video_set(VIDEO_NONE);
 	} else if (!strcmp(l, "reload")) {
-		reload(arg && *arg ? arg : NULL);
+		view_games_reload(arg && *arg ? arg : NULL);
 	} else if (!strcmp(l, "import-settings") && arg && *arg) {
 		import_settings(arg);
 	} else if (!strcmp(l, "back")) {

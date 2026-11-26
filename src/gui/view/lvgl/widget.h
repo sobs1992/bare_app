@@ -54,6 +54,8 @@ extern const struct widget_ops home_screen, settings_screen, input_test_screen, 
 	bluetooth_screen, update_screen, install_screen, memcal_screen;
 /* A game screen is up: it says a low battery itself (screens/game.c) */
 bool game_screen_battery(void);
+/* NOTIFY_GAME_HEAL for the game's screen: enum game_heal_result, what was done */
+void game_screen_healed(int result, const char *what);
 /* home.c: the games' ini changed (FIFO "reload"): home or the library built
  * again with them if on screen (a scan there), else nothing (the next one scans) */
 void home_games_changed(void);

@@ -12,7 +12,12 @@
  * or what its exit status or signal means, the status and where the log
  * is; A starts it again, X shows the end of its log (Up and Down scroll
  * it, B or X back to the explanation), Y saves a report for a bug report
- * (ACT_REPORT for the game: its launch logs go into it), B goes back. A game that ended
+ * (ACT_REPORT for the game: its launch logs go into it), B goes back. What the
+ * device can fix by itself (games/game_errors.h game_heal_of(): a library
+ * Wine did not find, a path of a Windows game's folder it could not write)
+ * the text says, and A fixes it first (ACT_GAME_HEAL, ctl_heal: the
+ * platform's game-install heal), then starts the game again; a fix that
+ * failed is said, and A then only starts it. A game that ended
  * with 0 whose log matches a crash rule failed too (Wine games, Half-Life).
  *
  * A low battery is said over the game (CTX_POWER): a warning at the top
@@ -92,12 +97,18 @@ struct game_screen {
 	bool log_shown;
 	bool can_report;		/* the platform writes reports (ACT_REPORT) */
 	char log[PATH_MAX];		/* its launch log, "" none */
+	/* what the device can fix of it (game_heal_of()): A fixes it, then
+	 * starts the game again */
+	struct game_heal heal;
+	bool heal_offer;		/* A fixes first */
+	bool healing;			/* ACT_GAME_HEAL sent, NOTIFY_GAME_HEAL not back yet */
 };
 
 static void launch(struct game_screen *g);
 static void error_hints(struct game_screen *g);
 
 static bool game_shown;		/* a game screen is up: the battery is said here */
+static struct game_screen *shown;	/* that screen */
 
 bool game_screen_battery(void)
 {
@@ -282,7 +293,7 @@ static void error_hints(struct game_screen *g)
 	pairs[n] = "B";
 	text[n++] = tr(S_BACK);
 	pairs[n] = "A";
-	text[n++] = tr(S_GAME_RETRY);
+	text[n++] = tr(g->heal_offer ? S_GAME_HEAL_RETRY : S_GAME_RETRY);
 	if (n == 4)
 		footer_set(g->err_footer, pairs[0], text[0], pairs[1], text[1], pairs[2], text[2],
 			   pairs[3], text[3], NULL);
@@ -304,6 +315,7 @@ static void retry(struct game_screen *g)
 	lv_obj_remove_local_style_prop(g->scr, LV_STYLE_BG_OPA, 0);
 	g->err_body = g->err_info = g->err_log = g->err_footer = NULL;
 	g->log_shown = false;
+	g->heal_offer = g->healing = false;
 	g->dark_ticks = 0;
 	launch(g);
 }
@@ -331,7 +343,50 @@ static void on_error_key(lv_event_t *e)
 
 static void on_error_click(lv_event_t *e)
 {
-	retry(lv_event_get_user_data(e));
+	struct game_screen *g = lv_event_get_user_data(e);
+	struct game_heal *job;
+
+	if (g->healing)
+		return;		/* its answer comes: then the game starts */
+	if (!g->heal_offer) {
+		retry(g);
+		return;
+	}
+	job = malloc(sizeof(*job));
+	if (!job)
+		return;
+	*job = g->heal;
+	g->healing = true;
+	gui_action_post_data(ACT_GAME_HEAL, 0, job);
+	ui_toast(tr(S_GAME_HEALING));
+}
+
+/* NOTIFY_GAME_HEAL: fixed, the game starts again (a path made writable is in
+ * its layer: its ini read again first); else why not, A then only starts it */
+void game_screen_healed(int result, const char *what)
+{
+	struct game_screen *g = shown;
+	char text[256];
+
+	if (!g || !g->healing)
+		return;
+	g->healing = false;
+	g->heal_offer = false;
+	if (result == GAME_HEAL_DONE) {
+		lv_snprintf(text, sizeof(text), LV_SYMBOL_OK "  %s", tr(S_GAME_HEALED));
+		ui_toast(text);
+		if (g->heal.kind == GAME_HEAL_WRITABLE)
+			view_games_reload(g->heal.folder);
+		retry(g);
+		return;
+	}
+	lv_snprintf(text, sizeof(text), LV_SYMBOL_WARNING "  ");
+	lv_snprintf(text + strlen(text), sizeof(text) - strlen(text),
+		    tr(result == GAME_HEAL_NEED ? S_GAME_HEAL_NEED_FMT : result == GAME_HEAL_EXISTS ?
+		       S_GAME_HEAL_EXISTS_FMT : result == GAME_HEAL_BUSY ? S_GAME_HEAL_BUSY_FMT :
+		       S_GAME_HEAL_FAILED_FMT), g->heal.arg);
+	ui_toast(text);
+	error_hints(g);
 }
 
 /*
@@ -421,6 +476,23 @@ static void show_failed(struct game_screen *g, int status, const struct game_err
 	if (view_platform() && game_setting("BARE_APP_REPORT", view_platform()->report)) {
 		n = (int)strlen(text);
 		snprintf(text + n, sizeof(text) - (size_t)n, " %s", tr(S_GAME_ERR_REPORT));
+	}
+
+	/* what the device can fix: said, and A does it */
+	if (e && view_platform() && game_setting("BARE_APP_GAME_INSTALL", view_platform()->game_install) &&
+	    g->game.def) {
+		char folder[128];
+
+		g->heal_offer = game_heal_of(e, game_log_name(g->game, folder, sizeof(folder)),
+					     !strcmp(g->game.def->id, "wine"), &g->heal);
+	}
+	if (g->heal_offer) {
+		n = (int)strlen(text);
+		snprintf(text + n, sizeof(text) - (size_t)n, "\n\n");
+		n = (int)strlen(text);
+		snprintf(text + n, sizeof(text) - (size_t)n,
+			 tr(g->heal.kind == GAME_HEAL_DLL ? S_GAME_HEAL_DLL_FMT : S_GAME_HEAL_WRITABLE_FMT),
+			 g->heal.arg);
 	}
 
 	n = 0;
@@ -574,6 +646,7 @@ static void *game_init(lv_obj_t *parent, lv_obj_t **root)
 	g->scr = lv_obj_create(NULL);
 	*root = g->scr;
 	game_shown = true;
+	shown = g;
 	launch(g);
 	return g;
 }
@@ -633,6 +706,8 @@ static void game_deinit(void *self)
 	battery_warn_hide(g);
 	battery_corner(g, -1);
 	game_shown = false;
+	if (shown == g)
+		shown = NULL;
 	if (g->err_body && port_input_2d() == lv_group_get_default())
 		port_input_set_2d(NULL);
 	view_input_release(g);
