@@ -12,6 +12,7 @@
 #include "drivers/input_hid.h"
 #include "drivers/input_imu.h"
 #include "drivers/input_pad.h"
+#include "drivers/jack_evdev.h"
 #include "drivers/mixer_alsa.h"
 #include "drivers/pcm_alsa.h"
 #include "drivers/sysfs.h"
@@ -116,10 +117,15 @@ const struct platform platform_ogu = {
 		.path = "/sys/class/backlight/backlight", .min_percent = 5 } },
 #endif
 #ifdef CONFIG_AUDIO
-	/* rk817 codec as on the OGA; no jack detection in the board dts */
+	/* rk817 codec as on the OGA; its jack is not wired to it */
 	.mixer = { &mixer_alsa, &(const struct mixer_alsa_params){
 		.device = "/dev/snd/controlC0", .volume = "Master Playback Volume",
 		.route = "Playback Mux", .route_speaker = "SPK", .route_headphones = "HP" } },
+	/* the plug: gpio-keys "headphones" on GPIOAO_9 (SDK kernel patch),
+	 * EV_SW SW_HEADPHONE_INSERT; a kernel without it: none, "Auto" is
+	 * the speaker as before */
+	.jack = { &jack_evdev, &(const struct jack_evdev_params){
+		.dev_dir = "/dev/input", .sys_dir = "/sys/class/input" } },
 #endif
 #ifdef CONFIG_SOUND_FEEDBACK
 	.pcm = { &pcm_alsa, &(const struct pcm_alsa_params){ .device = "/dev/snd/pcmC0D0p" } },

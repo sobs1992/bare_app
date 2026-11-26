@@ -30,6 +30,8 @@ static struct {
 	int mixer_fd;
 	struct hal_mixer_state mixer_last;
 	bool have_mixer_last;
+	const struct hal_jack_ops *jack_ops;
+	void *jack;		/* the plug the mixer does not see; NULL: none */
 } sv;
 
 static void power_poll(void *ud)
@@ -56,15 +58,25 @@ static void on_power_uevent(const struct uevent *u, void *ud)
 }
 #endif
 
-/* Posts the mixer state if it changed */
+/*
+ * Posts the mixer state if it changed. The plug: the jack detector's while
+ * it knows (a board switch the codec is not told of), else the mixer's
+ * own jack control (the OGA's), else none.
+ */
 static void mixer_poll(void)
 {
 	struct ev e;
+	int in;
 
 	memset(&e, 0, sizeof(e));
 	e.type = EV_MIXER_CHANGED;
 	if (sv.mixer_ops->read(sv.mixer, &e.u.mixer) < 0)
 		return;
+	in = sv.jack ? sv.jack_ops->get(sv.jack) : -1;
+	if (in >= 0) {
+		e.u.mixer.has_jack = true;
+		e.u.mixer.jack = in;
+	}
 	if (sv.have_mixer_last && !memcmp(&sv.mixer_last, &e.u.mixer, sizeof(sv.mixer_last)))
 		return;
 	sv.mixer_last = e.u.mixer;
@@ -81,6 +93,14 @@ static void on_mixer(int fd, short revents, void *ud)
 	(void)revents;
 	(void)ud;
 	mixer_poll();
+}
+
+/* The detector's state changed: in the mixer's from now on */
+static void on_jack(void *ud)
+{
+	(void)ud;
+	if (sv.jack)		/* not from inside its open(): polled after it */
+		mixer_poll();
 }
 
 int services_start(struct mainloop *ml, const struct platform *pf)
@@ -110,11 +130,15 @@ int services_start(struct mainloop *ml, const struct platform *pf)
 		sv.mixer_fd = sv.mixer ? sv.mixer_ops->fd(sv.mixer) : -1;
 		if (sv.mixer_fd >= 0)
 			mainloop_add_fd(ml, sv.mixer_fd, POLLIN, on_mixer, NULL);
+		if (sv.mixer && pf->jack.ops) {
+			sv.jack_ops = pf->jack.ops;
+			sv.jack = sv.jack_ops->open(pf->jack.params, ml, on_jack, NULL);
+		}
 		if (sv.mixer)
 			mixer_poll();
 	}
-	LOGI(TAG, "power %s, backlight %s, mixer %s", sv.power ? "yes" : "no", sv.bl ? "yes" : "no",
-	     sv.mixer ? "yes" : "no");
+	LOGI(TAG, "power %s, backlight %s, mixer %s, jack detector %s", sv.power ? "yes" : "no",
+	     sv.bl ? "yes" : "no", sv.mixer ? "yes" : "no", sv.jack ? "yes" : "no");
 	sound_start(pf);
 #ifdef CONFIG_BLUETOOTH
 	if (bt_service_start(ml, pf) < 0)
@@ -134,6 +158,8 @@ void services_stop(void)
 	}
 	if (sv.bl)
 		sv.bl_ops->close(sv.bl);
+	if (sv.jack)
+		sv.jack_ops->close(sv.jack);
 	if (sv.mixer_fd >= 0)
 		mainloop_remove_fd(sv.ml, sv.mixer_fd);
 	if (sv.mixer)

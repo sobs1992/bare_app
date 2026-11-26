@@ -29,6 +29,7 @@ struct platform {
 	struct hal_dev power;			/* hal_power_ops, optional */
 	struct hal_dev backlight;		/* hal_backlight_ops, optional */
 	struct hal_dev mixer;			/* hal_mixer_ops, optional */
+	struct hal_dev jack;			/* hal_jack_ops, optional: the plug (with a mixer) */
 	struct hal_dev pcm;			/* hal_pcm_ops, optional: interface sounds */
 	/* ALSA PCM device games play to (bare_app_doom -pcm), NULL: games are silent */
 	const char *game_pcm;

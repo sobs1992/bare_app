@@ -1,7 +1,11 @@
 /*
  * Audio: mixer state into CTX_AUDIO, volume and output actions. "Auto"
  * follows the headphone plug: some codecs (the OGA's rk817) leave that to
- * userspace. The output and the volumes are kept in the settings file.
+ * userspace. The plug is the mixer state's jack: the board's switch while
+ * there is one (services: platform.jack, the OGU's), else the mixer's own
+ * jack control (the OGA's), else none (the speaker). "Speaker" and
+ * "Headphones" never follow it. The output and the volumes are kept in the
+ * settings file.
  *
  * Three sinks, each with a volume of its own (as a phone has): the speaker
  * ("volume", the one setting of old), the wired headphones

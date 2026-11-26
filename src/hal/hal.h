@@ -171,6 +171,22 @@ struct hal_mixer_ops {
 	void (*close)(void *h);
 };
 
+/*
+ * The headphone plug where the mixer does not see it (the OGU's switch on
+ * a GPIO). Over the mixer's jack while it knows (services/services.c).
+ */
+typedef void (*hal_jack_cb)(void *ud);
+
+struct hal_jack_ops {
+	const char *name;
+	/* changed(ud) in ml's loop whenever get() may say something else;
+	 * NULL: no detector (none now and none can come) */
+	void *(*open)(const void *params, struct mainloop *ml, hal_jack_cb changed, void *ud);
+	/* 1: headphones plugged in, 0: not, -1: no detector now (not yet, gone) */
+	int (*get)(void *h);
+	void (*close)(void *h);
+};
+
 /* ---- sound output ----------------------------------------------------- */
 
 struct hal_pcm_ops {

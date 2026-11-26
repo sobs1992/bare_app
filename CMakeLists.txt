@@ -133,6 +133,8 @@ if(CONFIG_PLATFORM_OGA OR CONFIG_PLATFORM_OGU)
 	add_if(CONFIG_SOUND_FEEDBACK src/drivers/pcm_alsa.c)
 	add_if(CONFIG_WIFI      src/drivers/wifi_wpa.c)
 endif()
+# the plug as an evdev switch (the OGU's): on the PC for the tests
+add_if(CONFIG_AUDIO             src/drivers/jack_evdev.c)
 if(CONFIG_PLATFORM_PC AND (CONFIG_AUDIO OR CONFIG_WIFI OR CONFIG_POWER OR CONFIG_BLUETOOTH))
 	list(APPEND CORE_SOURCES src/drivers/sim.c)
 endif()
