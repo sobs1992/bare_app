@@ -1300,7 +1300,7 @@ static void joycon_caps(bool left, uint8_t *keys, uint8_t *abs, struct input_abs
  * triggers; a pair leaves the rail out (the left one's BTN_TR/TR2, the
  * right one's BTN_TL/TL2), so each trigger is its own half's; the D-pad
  * and left stick the left one's, the face buttons and right stick the
- * right one's, Capture F5, Home F6, Minus F2, Plus F1. An NES pad of
+ * right one's, Capture F3, Home F6, Minus F2, Plus F1. An NES pad of
  * Switch Online says the left Joy-Con's id: no half, its R stays.
  */
 static void test_joycons(void)
@@ -1311,7 +1311,7 @@ static void test_joycons(void)
 		{ BTN_EAST, GP_A }, { BTN_SOUTH, GP_B }, { BTN_NORTH, GP_X }, { BTN_WEST, GP_Y },
 		{ BTN_TL, GP_L1 }, { BTN_TR, GP_R1 }, { BTN_TL2, GP_L2 }, { BTN_TR2, GP_R2 },
 		{ BTN_START, GP_F1 }, { BTN_SELECT, GP_F2 }, { BTN_THUMBL, GP_F3 }, { BTN_THUMBR, GP_F4 },
-		{ BTN_Z, GP_F5 }, { BTN_MODE, GP_F6 },
+		{ BTN_Z, GP_F3 }, { BTN_MODE, GP_F6 },
 		{ 0 }
 	};
 	const struct pad_params params = { .keys = keys_ogu };
@@ -1386,7 +1386,7 @@ static void test_joycons(void)
 	ev(e, &n, EV_KEY, BTN_MODE, 1);
 	ev(e, &n, EV_KEY, BTN_START, 1);
 	CHECK(pad_test(1, NULL, NULL, NULL, NULL, NULL, NULL, e, n));
-	CHECK(input_buttons_physical() == (GP_BIT(GP_UP) | GP_BIT(GP_F5) | GP_BIT(GP_F2) | GP_BIT(GP_A) |
+	CHECK(input_buttons_physical() == (GP_BIT(GP_UP) | GP_BIT(GP_F3) | GP_BIT(GP_F2) | GP_BIT(GP_A) |
 					   GP_BIT(GP_F6) | GP_BIT(GP_F1)));
 	CHECK(NEAR(input_axis(GP_AXIS_LX), 1) && NEAR(input_axis(GP_AXIS_LY), 0));
 	CHECK(NEAR(input_axis(GP_AXIS_RX), 0) && NEAR(input_axis(GP_AXIS_RY), -1));
@@ -1397,7 +1397,7 @@ static void test_joycons(void)
 	CHECK(!(input_buttons_physical() & GP_BIT(GP_R1)));
 	/* the right one goes: the left one alone, its SL held is R1 again */
 	pad_test_gone(1);
-	CHECK(input_buttons_physical() == (GP_BIT(GP_UP) | GP_BIT(GP_F5) | GP_BIT(GP_F2) | GP_BIT(GP_R1)));
+	CHECK(input_buttons_physical() == (GP_BIT(GP_UP) | GP_BIT(GP_F3) | GP_BIT(GP_F2) | GP_BIT(GP_R1)));
 	CHECK(NEAR(input_axis(GP_AXIS_RY), 0));
 	pad_test_gone(0);
 	CHECK(input_buttons_physical() == 0);

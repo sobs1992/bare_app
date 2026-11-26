@@ -43,15 +43,15 @@ static const struct evdev_key_map ogu_power_keys[] = {
 /* A pad on USB or Bluetooth as the device's own buttons, by place (A on
  * the right, B at the bottom); the F row for what it has and the device
  * has not: Start the game's menu (F1), Select F2, the sticks pressed F3
- * and F4, Capture F5 (Switch pads: hid-nintendo's BTN_Z), Home the quick
- * menu (F6, held: quits the game) */
+ * and F4, Capture F3 as well (Switch pads: hid-nintendo's BTN_Z; F3 is
+ * the games' quick save), Home the quick menu (F6, held: quits the game) */
 static const struct evdev_key_map ogu_pad_keys[] = {
 	{ BTN_DPAD_UP, GP_UP }, { BTN_DPAD_DOWN, GP_DOWN },
 	{ BTN_DPAD_LEFT, GP_LEFT }, { BTN_DPAD_RIGHT, GP_RIGHT },
 	{ BTN_EAST, GP_A }, { BTN_SOUTH, GP_B }, { BTN_NORTH, GP_X }, { BTN_WEST, GP_Y },
 	{ BTN_TL, GP_L1 }, { BTN_TR, GP_R1 }, { BTN_TL2, GP_L2 }, { BTN_TR2, GP_R2 },
 	{ BTN_START, GP_F1 }, { BTN_SELECT, GP_F2 }, { BTN_THUMBL, GP_F3 }, { BTN_THUMBR, GP_F4 },
-	{ BTN_Z, GP_F5 }, { BTN_MODE, GP_F6 },
+	{ BTN_Z, GP_F3 }, { BTN_MODE, GP_F6 },
 	{ 0 }
 };
 
