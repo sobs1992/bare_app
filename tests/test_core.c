@@ -5437,8 +5437,8 @@ static const char *var_of(const struct game_vars *v, const char *name)
  * alsa.conf takes from ALSA_CARD, ALSA_PCM_DEVICE */
 static void wine_sound_vars(int i)
 {
-	struct game_env loop = { .pcm = "/dev/snd/pcmC1D0p" }, dev = { .pcm = "/dev/snd/pcmC0D0p" };
-	struct game_env odd = { .pcm = "/dev/snd/pcmC2D3p" }, none = { 0 }, bad = { .pcm = "/dev/dsp" };
+	struct game_env loop = { .pcm = "/dev/snd/pcmC1D0p", .loop = true }, dev = { .pcm = "/dev/snd/pcmC0D0p" };
+	struct game_env odd = { .pcm = "/dev/snd/pcmC2D3p" }, none = { .loop = true }, bad = { .pcm = "/dev/dsp" };
 	struct game_vars v = { 0 };
 	const char *c, *d;
 
@@ -5447,10 +5447,20 @@ static void wine_sound_vars(int i)
 	d = var_of(&v, "ALSA_PCM_DEVICE");
 	CHECK(c && !strcmp(c, "1") && d && !strcmp(d, "0"));
 	CHECK(var_of(&v, "BARE_APP_WINE_PREFIX") != NULL);	/* the rest as before */
+	/* ...with its "default" of 10 ms periods (data/wine-alsa.conf) */
+	c = var_of(&v, "ALSA_CONFIG_PATH");
+	CHECK(c && strlen(c) > 15 && !strcmp(c + strlen(c) - 15, "/wine-alsa.conf"));
+	setenv("BARE_APP_WINE_ALSA", "/elsewhere/a.conf", 1);
+	memset(&v, 0, sizeof(v));
+	wine_vars(i, &loop, &v);
+	c = var_of(&v, "ALSA_CONFIG_PATH");
+	CHECK(c && !strcmp(c, "/elsewhere/a.conf"));
+	unsetenv("BARE_APP_WINE_ALSA");
 	memset(&v, 0, sizeof(v));
 	wine_vars(i, &dev, &v);		/* it does not: the device, as "default" was */
 	c = var_of(&v, "ALSA_CARD");
 	CHECK(c && !strcmp(c, "0"));
+	CHECK(!var_of(&v, "ALSA_CONFIG_PATH"));		/* alsa-lib's own configuration */
 	memset(&v, 0, sizeof(v));
 	wine_vars(i, &odd, &v);
 	c = var_of(&v, "ALSA_CARD");
@@ -5458,7 +5468,7 @@ static void wine_sound_vars(int i)
 	CHECK(c && !strcmp(c, "2") && d && !strcmp(d, "3"));
 	memset(&v, 0, sizeof(v));
 	wine_vars(i, &none, &v);	/* no sound device: nothing of ALSA */
-	CHECK(!var_of(&v, "ALSA_CARD") && !var_of(&v, "ALSA_PCM_DEVICE"));
+	CHECK(!var_of(&v, "ALSA_CARD") && !var_of(&v, "ALSA_PCM_DEVICE") && !var_of(&v, "ALSA_CONFIG_PATH"));
 	CHECK(var_of(&v, "BARE_APP_WINE_PREFIX") != NULL);
 	memset(&v, 0, sizeof(v));
 	wine_vars(i, &bad, &v);		/* no ALSA node */

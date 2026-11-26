@@ -29,6 +29,7 @@ struct game_env {
 	const struct platform *pf;
 	int width, height;	/* the video layer: the frames' size */
 	const char *pcm;	/* ALSA PCM device node games play to; NULL: silent */
+	bool loop;		/* ...the loopback's: the sound's route runs (audio/route.h) */
 	const char *lang;	/* bare_app's language code ("en", "ru") */
 	const struct game_log_req *log;	/* how the launch is logged (game_spawn.log), may be NULL */
 };

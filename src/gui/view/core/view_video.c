@@ -686,6 +686,9 @@ int view_video_set(enum video_source src)
 					     .title = game_title(vcore.game_sel),
 					     .key = game_key(vcore.game_sel, key) };
 		env.log = &log;
+#ifdef CONFIG_AUDIO_ROUTE
+		env.loop = env.pcm && env.pcm == vcore.route_play;
+#endif
 		fb = hal_layer_acquire(l);
 		env.width = fb->width;
 		env.height = fb->height;

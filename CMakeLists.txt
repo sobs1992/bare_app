@@ -309,6 +309,10 @@ install(TARGETS bare_app RUNTIME DESTINATION bin)
 if(CONFIG_GAMES)
 	install(FILES data/errors.ini DESTINATION share/bare_app)
 endif()
+# alsa-lib's "default" of Windows games on the loopback (games/wine.c)
+if(CONFIG_GAME_WINE)
+	install(FILES data/wine-alsa.conf DESTINATION share/bare_app)
+endif()
 
 # ---- Doom: a separate program under GPLv2 in ports/doom ----------------------
 # Nothing of it is linked into bare_app (see src/games/doom.c)

@@ -25,6 +25,10 @@
 #include "wine.h"
 #include "wine_defaults.h"
 
+#ifndef BARE_APP_SHARE_DIR
+#define BARE_APP_SHARE_DIR "/usr/share/bare_app"
+#endif
+
 #define TAG "wine"
 #define HOST "bare_app_wine"
 /* Directories with a wine.ini on /games: more are left out (and which
@@ -471,8 +475,12 @@ void wine_vars(int i, const struct game_env *ge, struct game_vars *env)
 			game_vars_add(env, "BARE_APP_WINE_INI=%s", out);
 	}
 	/* the sound where bare_app sends the games' (the loopback while the
-	 * route runs, the device otherwise): winealsa plays to "default" */
+	 * route runs, the device otherwise): winealsa plays to "default"; on
+	 * the loopback a "default" of 10 ms periods (its own queues 85 ms) */
 	game_vars_alsa_default(env, ge->pcm);
+	if (ge->pcm && ge->loop)
+		game_vars_add(env, "ALSA_CONFIG_PATH=%s",
+			      game_setting("BARE_APP_WINE_ALSA", BARE_APP_SHARE_DIR "/wine-alsa.conf"));
 }
 
 static struct game_proc *wine_start(int i, const struct game_env *ge)

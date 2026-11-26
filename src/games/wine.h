@@ -15,7 +15,9 @@ bool wine_effective_ini(int entry, char *buf, size_t size);
 /*
  * What entry's bare_app_wine is started with besides ours (the prefix, its
  * cache, Wine's programs, the effective ini; ALSA_CARD and ALSA_PCM_DEVICE
- * of game_env.pcm: the sound where bare_app sends the games')
+ * of game_env.pcm: the sound where bare_app sends the games'; on the
+ * loopback (game_env.loop) ALSA_CONFIG_PATH, BARE_APP_WINE_ALSA or
+ * <share>/wine-alsa.conf: 10 ms periods instead of the loopback's 21)
  */
 struct game_env;
 struct game_vars;
