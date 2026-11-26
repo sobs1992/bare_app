@@ -25,7 +25,7 @@ WAD=/usr/share/games/doom/doom1.wad
 # on the board: the running bare_app's screenshot file ($BARE_APP_SHOT of its
 # environment, else /tmp/bare_app.ppm as view.c), the old one removed, then
 # SIGUSR1; prints the file once it is there
-SHOT_SH='p=$(pidof bare_app | cut -d" " -f1); [ -n "$p" ] || exit 1; s=$(tr "\0" "\n" < /proc/$p/environ | sed -n "s/^BARE_APP_SHOT=//p"); s=${s:-/tmp/bare_app.ppm}; rm -f "$s"; kill -USR1 $p && sleep 0.5 && [ -f "$s" ] && echo "$s"'
+SHOT_SH='(p=$(pidof bare_app | cut -d" " -f1); [ -n "$p" ] || exit 1; s=$(tr "\0" "\n" < /proc/$p/environ | sed -n "s/^BARE_APP_SHOT=//p"); s=${s:-/tmp/bare_app.ppm}; rm -f "$s"; kill -USR1 $p && sleep 0.5 && [ -f "$s" ] && echo "$s")'
 
 build() {
 	[ -f "$HOST/share/buildroot/toolchainfile.cmake" ] ||
