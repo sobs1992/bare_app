@@ -11,7 +11,8 @@
  * EVIOCGSW). No device, or it went away: -1, so the mixer's jack (if any)
  * says. A device that comes later (gpio-keys probed after bare_app started,
  * mdev making its node) is looked for on every "add" uevent of the input
- * subsystem, as input_evdev.c does.
+ * subsystem, as input_evdev.c does, and when the one open goes away (its
+ * successor's "add" may have come before its node closed).
  */
 #include "jack_evdev.h"
 
@@ -107,6 +108,10 @@ static void set_state(struct jack *j, int state)
 	j->changed(j->ud);
 }
 
+static void look_again(struct jack *j);
+
+/* Gone: looked for again at once, as after an "add" (that one may have
+ * come while the old node was still open, and been passed over) */
 static void detach(struct jack *j)
 {
 	if (j->fd < 0)
@@ -116,6 +121,7 @@ static void detach(struct jack *j)
 	close(j->fd);
 	j->fd = -1;
 	set_state(j, -1);
+	look_again(j);
 }
 
 static void on_readable(int fd, short revents, void *ud)
@@ -200,15 +206,26 @@ static void on_retry(void *ud)
 	}
 }
 
+/* Tried every RETRY_MS, RETRIES times: mdev makes the node a little later */
+static void look_again(struct jack *j)
+{
+	j->retries = RETRIES;
+	if (!j->retry)
+		j->retry = mainloop_add_timer(j->ml, RETRY_MS, RETRY_MS, on_retry, j);
+}
+
 static void on_uevent(const struct uevent *u, void *ud)
 {
 	struct jack *j = ud;
 
 	if (j->fd >= 0 || strcmp(u->action, "add") || !u->devname || strncmp(u->devname, "input/event", 11))
-		return;
-	j->retries = RETRIES;
-	if (!j->retry)
-		j->retry = mainloop_add_timer(j->ml, RETRY_MS, RETRY_MS, on_retry, j);
+		return;		/* while one is open: detach() looks again */
+	look_again(j);
+}
+#else
+static void look_again(struct jack *j)
+{
+	(void)j;	/* no uevents: nothing comes later either */
 }
 #endif
 
