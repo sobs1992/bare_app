@@ -144,7 +144,7 @@ list(APPEND CORE_SOURCES src/games/games.c)
 list(APPEND CORE_SOURCES src/media/shot.c)
 add_if(CONFIG_GAMES             src/games/game_proc.c src/games/game_log.c src/games/game_errors.c
 				 src/gui/control/ctl_report.c src/gui/control/ctl_heal.c src/gui/control/ctl_backup.c
-				 src/gui/control/ctl_state.c)
+				 src/gui/control/ctl_state.c src/gui/control/ctl_web.c)
 if(CONFIG_DISPLAY_DRM OR CONFIG_DISPLAY_FBDEV)
 	list(APPEND CORE_SOURCES src/drivers/blit.c src/drivers/console.c)
 elseif(CONFIG_BUILD_TESTS)
@@ -218,7 +218,8 @@ if(CONFIG_VIEW_LVGL)
 		list(APPEND LVGL_SOURCES src/gui/view/lvgl/screens/settings.c
 					 src/gui/view/lvgl/screens/update.c
 					 src/gui/view/lvgl/screens/memcal.c
-					 src/gui/view/lvgl/screens/install.c)
+					 src/gui/view/lvgl/screens/install.c
+					 src/gui/view/lvgl/screens/web.c)
 		if(CONFIG_INPUT_IMU)
 			list(APPEND LVGL_SOURCES src/gui/view/lvgl/screens/motion.c)
 		endif()

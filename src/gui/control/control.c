@@ -38,6 +38,7 @@ static const struct control_ops *const modules[] = {
 	&ctl_heal,
 	&ctl_backup,
 	&ctl_state,
+	&ctl_web,	/* game_setting(): with the games' code */
 #endif
 	&ctl_update,
 	&ctl_install,

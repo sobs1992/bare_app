@@ -78,6 +78,15 @@ static void set_hibernate(bool on)
 	ctx_unlock(CTX_SETTINGS);
 }
 
+/* the key ctl_backup reads when a game ends (1 when not there) */
+static void set_autobackup(bool on)
+{
+	struct gui_ctx *c = ctx_lock();
+
+	c->settings.autobackup = on;
+	ctx_unlock(CTX_SETTINGS);
+}
+
 static void set_lock_screen(bool on)
 {
 	struct gui_ctx *c = ctx_lock();
@@ -474,6 +483,7 @@ static int settings_init(const struct control_env *env)
 	set_stream(config_get_int("stream", 0));
 	set_hibernate(config_get_int("hibernate", 1));
 	set_lock_screen(config_get_int("lock_screen", 1));
+	set_autobackup(config_get_int("autobackup", 1));
 	set_auto_sleep(config_get_int("auto_sleep", 0));
 	config_each(CONTROLS_KEY, load_controls, ctx_lock());
 	ctx_unlock(CTX_SETTINGS);
@@ -499,6 +509,11 @@ static void settings_action(const struct gui_action *a)
 	if (a->type == ACT_SET_HIBERNATE) {
 		set_hibernate(a->arg);
 		config_set_int("hibernate", !!a->arg);
+		return;
+	}
+	if (a->type == ACT_SET_AUTOBACKUP) {
+		set_autobackup(a->arg);
+		config_set_int("autobackup", !!a->arg);
 		return;
 	}
 	if (a->type == ACT_SET_LOCK_SCREEN) {

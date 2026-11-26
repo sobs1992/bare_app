@@ -175,6 +175,41 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_OPT_GAME_DELETED_FMT] = { "\"%s\" deleted" RU("Игра «%s» удалена") },
 	[S_OPT_DATA_DELETED] = { "Saved games and settings deleted" RU("Сохранения и настройки удалены") },
 	[S_OPT_DELETE_FAILED] = { "Could not delete all of it" RU("Не всё удалось удалить") },
+	[S_OPT_RESTORE]     = { "Restore saved games" RU("Восстановить сохранения") },
+	[S_OPT_LISTING]     = { "looking for copies..." RU("ищу копии...") },
+	[S_OPT_NO_COPIES]   = { "no copies" RU("копий нет") },
+	[S_OPT_COPY_CARD]   = { "card" RU("карта") },
+	[S_OPT_COPY_MEMORY] = { "memory" RU("память") },
+	[S_OPT_COPY_AUTO]   = { "auto" RU("авто") },
+	[S_OPT_RESTORE_ASK_FMT] = { "Restore the saved games and settings of \"%s\" from the copy of %s? "
+				    "Those there now are replaced."
+				    RU("Восстановить сохранения и настройки игры «%s» из копии от %s? "
+				       "Нынешние будут заменены.") },
+	[S_OPT_RESTORING]   = { "restoring..." RU("восстанавливаю...") },
+	[S_OPT_RESTORED]    = { "Saved games restored" RU("Сохранения восстановлены") },
+	[S_OPT_RESTORE_FAILED] = { "Could not restore" RU("Не удалось восстановить") },
+	[S_OPT_PICK]        = { "Choose" RU("Выбрать") },
+	[S_OPT_LAYER_RESET] = { "Reset the Workshop's changes" RU("Сбросить правки Мастерской") },
+	[S_OPT_LAYER_ASK_FMT] = { "Reset the Workshop's changes of \"%s\"? Their folder %s is deleted: "
+				  "the game runs by its own recipe again."
+				  RU("Сбросить правки Мастерской для игры «%s»? Папка %s будет удалена: "
+				     "игра снова пойдёт по своему рецепту.") },
+	[S_OPT_RESET]       = { "Reset" RU("Сбросить") },
+	[S_OPT_LAYER_DONE]  = { "The Workshop's changes reset" RU("Правки Мастерской сброшены") },
+	[S_AUTOBACKUP]      = { "Automatic copies of saves" RU("Автокопия сохранений") },
+	[S_WEB]             = { "The device in a browser" RU("Приставка в браузере") },
+	[S_WEB_NOTE]        = { "Open the address in a computer's browser: by the USB cable as it is, over "
+				"Wi-Fi with the PIN below (the computer in the same Wi-Fi network)."
+				RU("Откройте адрес в браузере компьютера: по кабелю USB — сразу, по Wi-Fi — "
+				   "с PIN ниже (компьютер в той же сети Wi-Fi).") },
+	[S_WEB_CABLE]       = { "USB cable" RU("По кабелю USB") },
+	[S_WEB_WIFI]        = { "Wi-Fi" RU("По Wi-Fi") },
+	[S_WEB_NOT_CONNECTED] = { "not connected" RU("не подключено") },
+	[S_WEB_PIN_NOTE]    = { "The PIN for Wi-Fi:" RU("PIN для входа по Wi-Fi:") },
+	[S_WEB_NEW_PIN]     = { "New PIN" RU("Новый PIN") },
+	[S_WEB_PIN_MADE]    = { "A new PIN: browsers over Wi-Fi ask for it again"
+				RU("Новый PIN: браузеры по Wi-Fi спросят его заново") },
+	[S_WEB_PIN_FAILED]  = { "The PIN could not be written" RU("Не удалось записать PIN") },
 	[S_UPDATE]          = { "System update" RU("Обновление системы") },
 	[S_UPD_INSTALLED]   = { "Installed" RU("Установлена") },
 	[S_UPD_PREVIOUS]    = { "Spare" RU("Запасная") },

@@ -28,7 +28,9 @@
  *             "Memory calibration" if it can calibrate its memory
  *             (CTX_MEMCAL: opens its screen);
  *             "Save a report" if the platform writes them (ACT_REPORT
- *             without a game)
+ *             without a game); "Automatic copies of saves" if it makes
+ *             them (CTX_SAVES, ACT_SET_AUTOBACKUP); "The device in a
+ *             browser" if it has a PIN file (CTX_WEB: opens its screen)
  *   Tests     the input test (opens its screen), the stress test (a game:
  *             starts it; a game minimised is closed first if the player
  *             says so)
@@ -54,7 +56,7 @@
 enum row_id {
 	R_BRIGHTNESS, R_AUTO_SLEEP, R_VOLUME, R_OUTPUT, R_WIFI, R_IP, R_STREAM, R_BT, R_BT_ADAPTER,
 	R_GAME_HINT, R_MOTION, R_LANG, R_CLOCK,
-	R_HIBERNATE, R_LOCK, R_GPU, R_DEVICE, R_PLATFORM, R_UPDATE, R_MEMCAL, R_REPORT, R_BATTERY, R_CHARGE, R_INPUT_TEST, R_BENCH,
+	R_HIBERNATE, R_LOCK, R_GPU, R_DEVICE, R_PLATFORM, R_UPDATE, R_MEMCAL, R_REPORT, R_AUTOBACKUP, R_WEB, R_BATTERY, R_CHARGE, R_INPUT_TEST, R_BENCH,
 	R_COUNT
 };
 
@@ -98,6 +100,7 @@ struct settings {
 	bool stream;
 	bool hibernate;
 	bool lock_screen;
+	bool autobackup;
 	int auto_sleep;		/* minutes, shown */
 	int gpu_next;		/* the GPU top clock A chooses, MHz */
 	int charge_next;	/* the charge limit A chooses, % */
@@ -346,6 +349,13 @@ static void row_change(struct row *r, int dir)
 		break;
 	case R_LOCK:
 		gui_action_post(ACT_SET_LOCK_SCREEN, !s->lock_screen);
+		break;
+	case R_AUTOBACKUP:
+		gui_action_post(ACT_SET_AUTOBACKUP, !s->autobackup);
+		break;
+	case R_WEB:
+		kept_row = R_WEB;
+		gui_action_post(ACT_OPEN_SCREEN, SCREEN_WEB);
 		break;
 	case R_AUTO_SLEEP:
 		gui_action_post(ACT_SET_AUTO_SLEEP, auto_sleep_next(s->auto_sleep));
@@ -670,6 +680,12 @@ static void build_system(struct settings *s)
 #ifdef CONFIG_GAMES
 	if (view_platform() && game_setting("BARE_APP_REPORT", view_platform()->report))
 		row_new(s, R_REPORT, ROW_LINK, S_REPORT_SAVE);
+	if (c && c->saves.available)
+		row_new(s, R_AUTOBACKUP, ROW_CHOICE, S_AUTOBACKUP);
+	if (c && c->web.available) {
+		row_new(s, R_WEB, ROW_LINK, S_WEB);
+		ui_set_text(s->rows[R_WEB].value, LV_SYMBOL_RIGHT);
+	}
 #endif
 }
 
@@ -1052,6 +1068,10 @@ static void update_system(struct settings *s, const struct gui_ctx *c)
 	if (s->rows[R_LOCK].obj) {
 		s->lock_screen = c->settings.lock_screen;
 		ui_set_text(s->rows[R_LOCK].value, tr(s->lock_screen ? S_ON : S_OFF));
+	}
+	if (s->rows[R_AUTOBACKUP].obj) {
+		s->autobackup = c->settings.autobackup;
+		ui_set_text(s->rows[R_AUTOBACKUP].value, tr(s->autobackup ? S_ON : S_OFF));
 	}
 	if (s->rows[R_GPU].obj)
 		update_gpu(s, c);

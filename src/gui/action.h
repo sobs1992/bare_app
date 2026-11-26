@@ -81,6 +81,17 @@ enum gui_action_type {
 				 * FILE.taken, then removed (in) or renamed FILE.bad */
 	ACT_GAME_STATE,		/* data = struct game_state of the game running, once a second;
 				 * NULL once it has ended: <run>/state.json (ctl_state) */
+	ACT_SET_AUTOBACKUP,	/* arg = 1 a copy of a game's saves after it ends, 0 none */
+	ACT_WEB,		/* arg = 0 the addresses again (and a PIN made if there is
+				 * none), 1 a new PIN (ctl_web) */
+	ACT_SAVES_LIST,		/* data = a game's folder (a string): its copies (ctl_backup) */
+	ACT_SAVES_RESTORE,	/* data = struct saves_restore: the copy's data back */
+};
+
+/* ACT_SAVES_RESTORE */
+struct saves_restore {
+	char folder[128];	/* game_log_name() */
+	char path[200];
 };
 
 /* ACT_GAME_STATE: what the view knows of the game running now */

@@ -167,6 +167,7 @@ const struct platform platform_ogu = {
 	.run_dir = "/run/bare_app",
 	.recipes = "/games/recipes",
 	.backup = "/usr/sbin/bare-backup",
+	.web_pin = "/data/bare-web.pin",
 	/* one memory lane trained at the edge of its eye (bit 42) */
 	.ddr_calibrate = "/usr/sbin/ddr-calibrate",
 	.ddr_tune = "/usr/sbin/ddr-tune",

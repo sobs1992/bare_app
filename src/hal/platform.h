@@ -101,6 +101,10 @@ struct platform {
 	/* Copies of a game's saved games: "<cmd> auto FOLDER" after it ends
 	 * (the SDK's /usr/sbin/bare-backup). NULL: none. */
 	const char *backup;
+	/* The PIN of the device in a browser from addresses other than its USB
+	 * computer's (Wi-Fi; the SDK's bare-web reads it): six digits written
+	 * there (mode 0600) when its settings screen first opens. NULL: none */
+	const char *web_pin;
 	/* settings file ("~/" = $HOME), NULL: nothing is kept between runs */
 	const char *config_path;
 	/* the battery's history ("~/" = $HOME): "<path>.hist", "<path>.procs"

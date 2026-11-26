@@ -41,6 +41,7 @@ enum screen_id {
 	SCREEN_UPDATE,		/* the system's version, updates into the other A/B slot */
 	SCREEN_INSTALL,		/* games copied onto the card installed (game-install) */
 	SCREEN_MEMCAL,		/* the memory calibration (ddr-calibrate, ddr-tune) */
+	SCREEN_WEB,		/* the device in a browser: its addresses, the Wi-Fi PIN */
 	SCREEN_COUNT
 };
 
@@ -62,10 +63,31 @@ enum ctx_section {
 	CTX_UPDATE	= 1u << 14,
 	CTX_INSTALL	= 1u << 15,
 	CTX_MEMCAL	= 1u << 16,
+	CTX_WEB		= 1u << 17,
+	CTX_SAVES	= 1u << 18,
 	CTX_ALL		= 0xffffffffu,
 };
 
 #define NAV_DEPTH 8
+
+/* A copy of a game's saved games (bare-backup copies FOLDER), the newest first */
+#define SAVES_COPIES_MAX 8
+struct saves_copy {
+	char path[200];
+	char date[20];		/* "YYYY-MM-DD_hh-mm-ss" */
+	unsigned long long size;
+	bool card;		/* on the games card, else in the device's memory */
+	bool automatic;		/* made after the game ended */
+};
+
+enum saves_state {
+	SAVES_IDLE,
+	SAVES_LISTING,		/* bare-backup copies runs */
+	SAVES_LISTED,		/* copies[] are the folder's */
+	SAVES_RESTORING,	/* bare-backup restore runs */
+	SAVES_RESTORED,
+	SAVES_FAILED,		/* result says why */
+};
 
 /* A system update file found (ctl_update) */
 #define UPDATE_FILES_MAX 8
@@ -240,6 +262,7 @@ struct gui_ctx {
 		bool stream;		/* the screen and the sound over RTSP (the view runs it) */
 		bool hibernate;		/* sleep by hibernating (system.can_hibernate) */
 		bool lock_screen;	/* the lock screen after waking up */
+		bool autobackup;	/* a copy of a game's saves after it ends (ctl_backup) */
 		int auto_sleep;		/* minutes without a press before sleep, 0 never */
 		int ncontrols;
 		struct game_controls controls[CONTROLS_MAX];
@@ -362,6 +385,22 @@ struct gui_ctx {
 		unsigned seq;		/* readings since the screen opened; 0: none yet */
 		struct battlog_info info;
 	} battery;
+	struct {
+		bool available;		/* the platform has a PIN file (platform web_pin) */
+		char pin[8];		/* six digits, "" none (could not be written: failed) */
+		bool failed;		/* the PIN file could not be read or written */
+		char cable[16];		/* the address on the USB cable (usb*), "" none */
+		char wifi[16];		/* the address over Wi-Fi (wlan*), "" none */
+	} web;
+	struct {
+		bool available;		/* the platform makes copies (platform backup) */
+		unsigned seq;		/* commands ended (ACT_SAVES_LIST, ACT_SAVES_RESTORE) */
+		enum saves_state state;
+		char folder[128];	/* the game the copies or the restore are of */
+		int n;			/* copies[] listed */
+		struct saves_copy copies[SAVES_COPIES_MAX];
+		char result[256];	/* SAVES_FAILED: why (bare-backup's words) */
+	} saves;
 };
 
 int ctx_init(void);
