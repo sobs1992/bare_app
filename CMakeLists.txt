@@ -157,7 +157,7 @@ if((CONFIG_SCREEN_TASKS OR CONFIG_GAMES) AND NOT CONFIG_SYSMON)
 	# its readings of the cores, memory... (the tasks screen, ctl_state)
 	list(APPEND CORE_SOURCES src/services/sysmon.c)
 endif()
-add_if(CONFIG_STREAM            src/stream/stream.c src/stream/rtp.c src/stream/ts.c src/stream/mp2.c src/stream/h264.c src/stream/h264_v4l2.c
+add_if(CONFIG_STREAM            src/stream/stream.c src/stream/rtp.c src/stream/ts.c src/stream/mp2.c src/stream/session.c src/stream/h264.c src/stream/h264_v4l2.c
 				src/media/mailbox.c src/drivers/pcm_alsa.c)
 # games.c also without games: the home screen's code asks it of the games
 # it has none of
@@ -177,7 +177,7 @@ if(CONFIG_INPUT_HOTPLUG OR CONFIG_POWER_UEVENT OR CONFIG_INPUT_IMU OR CONFIG_BUI
 endif()
 if(CONFIG_BUILD_TESTS)
 	# unit tested even when unused
-	list(APPEND CORE_SOURCES src/media/mailbox.c src/stream/rtp.c src/stream/ts.c src/stream/mp2.c)
+	list(APPEND CORE_SOURCES src/media/mailbox.c src/stream/rtp.c src/stream/ts.c src/stream/mp2.c src/stream/session.c)
 endif()
 list(REMOVE_DUPLICATES CORE_SOURCES)
 if(MP2_HEADERS)

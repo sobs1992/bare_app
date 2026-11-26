@@ -30,6 +30,11 @@
  *                   FILE is renamed FILE.taken first (the writer takes it
  *                   back by removing FILE), FILE.taken removed once the
  *                   settings are in, renamed FILE.bad if they cannot be
+ *   stream on|off   the stream (rtsp://, and /live.ts for the web
+ *                   service) for a while without the setting `stream`
+ *                   written: on starts it, it stops after a minute
+ *                   without a player; off stops it once nobody plays
+ *                   (stream/session.h). The setting on: nothing changes.
  * Windows games take their own commands: bare_app_wine's CTL_PATH.
  */
 #include <errno.h>
@@ -190,6 +195,8 @@ static void line(char *l)
 		view_games_reload(arg && *arg ? arg : NULL);
 	} else if (!strcmp(l, "import-settings") && arg && *arg) {
 		import_settings(arg);
+	} else if (!strcmp(l, "stream") && arg && (!strcmp(arg, "on") || !strcmp(arg, "off"))) {
+		view_stream_ask(!strcmp(arg, "on"));
 	} else if (!strcmp(l, "back")) {
 		gui_action_post(ACT_BACK, 0);
 	} else if (!strcmp(l, "open") && arg && screen_by_name(arg) >= 0) {

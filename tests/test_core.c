@@ -16,6 +16,7 @@
 #include "stream/rtp.h"
 #include "stream/ts.h"
 #include "stream/mp2.h"
+#include "stream/session.h"
 #include "core/input.h"
 #include "core/joystick.h"
 #include "core/mainloop.h"
@@ -2702,6 +2703,69 @@ static void test_ts_mp2(void)
 	c.len = 0;
 	ts_mp2(&m, frame, sizeof(frame), 99900, 90900, ts_capture, &c);
 	CHECK(c.len == 0);
+}
+
+/* The stream's session ("stream on|off" of the FIFO, stream/session.h) */
+static void test_stream_session(void)
+{
+	struct stream_session s = { 0 };
+	const uint64_t idle = STREAM_SESSION_IDLE_MS;
+
+	/* none: the setting */
+	CHECK(!stream_session_want(&s, false, 0, 1000));
+	CHECK(stream_session_want(&s, true, 0, 1000));
+	CHECK(!stream_session_want(&s, false, 3, 1000));	/* players alone start nothing */
+	stream_session_ask(&s, false, 1000);	/* off with none: nothing */
+	CHECK(!s.on && !stream_session_want(&s, false, 0, 1000));
+
+	/* on, nobody comes: a minute from the ask, to the millisecond */
+	stream_session_ask(&s, true, 5000);
+	CHECK(stream_session_want(&s, false, 0, 5000));
+	CHECK(stream_session_want(&s, false, 0, 5000 + idle - 1));
+	CHECK(!stream_session_want(&s, false, 0, 5000 + idle));
+	CHECK(!s.on && !stream_session_want(&s, false, 0, 5000 + idle + 1));
+
+	/* a player for a while: the minute from when it left */
+	stream_session_ask(&s, true, 0);
+	CHECK(stream_session_want(&s, false, 1, 10000));
+	CHECK(stream_session_want(&s, false, 1, 10000 + 2 * idle));
+	CHECK(stream_session_want(&s, false, 0, 100000));
+	CHECK(stream_session_want(&s, false, 0, 100000 + idle - 1));
+	CHECK(!stream_session_want(&s, false, 0, 100000 + idle));
+
+	/* on again while it waits: counted from the new ask */
+	stream_session_ask(&s, true, 0);
+	CHECK(stream_session_want(&s, false, 0, 50000));
+	stream_session_ask(&s, true, 50000);
+	CHECK(stream_session_want(&s, false, 0, idle + 1000));
+	CHECK(stream_session_want(&s, false, 0, 50000 + idle - 1));
+	CHECK(!stream_session_want(&s, false, 0, 50000 + idle));
+
+	/* off while a player plays: on until it goes, then at once */
+	stream_session_ask(&s, true, 0);
+	CHECK(stream_session_want(&s, false, 2, 1000));
+	stream_session_ask(&s, false, 2000);
+	CHECK(stream_session_want(&s, false, 1, 3000));
+	CHECK(!stream_session_want(&s, false, 0, 3001));
+	CHECK(!s.on && !s.ending);
+	/* off with nobody: at once */
+	stream_session_ask(&s, true, 0);
+	stream_session_ask(&s, false, 10);
+	CHECK(!stream_session_want(&s, false, 0, 11));
+	/* on after an off not yet done: the off is forgotten */
+	stream_session_ask(&s, true, 0);
+	CHECK(stream_session_want(&s, false, 1, 5));
+	stream_session_ask(&s, false, 6);
+	stream_session_ask(&s, true, 7);
+	CHECK(stream_session_want(&s, false, 0, 8) && stream_session_want(&s, false, 0, 7 + idle - 1));
+
+	/* the setting on: the session's end stops nothing */
+	stream_session_ask(&s, true, 0);
+	CHECK(stream_session_want(&s, true, 0, idle));
+	CHECK(!s.on && stream_session_want(&s, true, 0, idle + 1));
+	stream_session_ask(&s, true, 0);
+	stream_session_ask(&s, false, 1);
+	CHECK(stream_session_want(&s, true, 0, 2));
 }
 
 /* libavcodec mapped into this process now */
@@ -6477,6 +6541,7 @@ int main(void)
 	test_rtcp_in();
 	test_ts();
 	test_ts_mp2();
+	test_stream_session();
 	test_mp2();
 	test_hid();
 #ifdef CONFIG_GAMES

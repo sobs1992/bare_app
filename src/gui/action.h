@@ -79,8 +79,9 @@ enum gui_action_type {
 				 * "game=<key>" lines: those games' controls and options
 				 * replaced by the file's (ctl_settings); the file renamed
 				 * FILE.taken, then removed (in) or renamed FILE.bad */
-	ACT_GAME_STATE,		/* data = struct game_state of the game running, once a second;
-				 * NULL once it has ended: <run>/state.json (ctl_state) */
+	ACT_GAME_STATE,		/* data = struct game_state of the game running (or the
+				 * stream), once a second; NULL once both have ended:
+				 * <run>/state.json (ctl_state) */
 	ACT_SET_AUTOBACKUP,	/* arg = 1 a copy of a game's saves after it ends, 0 none */
 	ACT_WEB,		/* arg = 0 the addresses again (and a PIN made if there is
 				 * none), 1 a new PIN (ctl_web) */
@@ -96,12 +97,16 @@ struct saves_restore {
 	char path[200];
 };
 
-/* ACT_GAME_STATE: what the view knows of the game running now */
+/* ACT_GAME_STATE: what the view knows of the game running now, and of the
+ * stream (stream/stream.h) */
 struct game_state {
-	char folder[128];	/* game_log_name() */
+	char folder[128];	/* game_log_name(); "": no game runs (the stream does) */
 	int pid;		/* its process (group) */
 	int fps_x10;		/* frames a second * 10 over the last second, -1 unknown */
 	bool minimized;
+	bool stream;		/* the stream runs */
+	int stream_viewers;	/* its players */
+	int stream_kbps;	/* the bit rate it aims at */
 };
 
 /* ACT_SET_CONTROL: button of the device, enum gp_button it is for the game (GP_NONE: none) */

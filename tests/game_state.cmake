@@ -67,7 +67,10 @@ want(snap1.json "^\\{\"running\": \"fake\", \"pid\": [1-9][0-9]*, \"minimized\":
 want(snap1.json "\"cpu_pct\": [0-9]+, \"cpu_total\": [0-9]+")
 want(snap1.json "\"mem_mb\": [0-9]+")
 want(snap1.json "\"time\": [0-9]+\\}\n$")
+# the stream's state too (it does not run here)
+want(snap1.json "\"stream\": \\{\"running\": false, \"viewers\": 0, \"kbps\": 0\\}, \"time\"")
 want(snap3.json "^\\{\"running\": null, \"pid\": 0")
+want(snap3.json "\"stream\": \\{\"running\": false, \"viewers\": 0, \"kbps\": 0\\}")
 # renewed while it ran: another time a second later
 file(READ "${top}/snap1.json" s1)
 file(READ "${top}/snap2.json" s2)

@@ -8,10 +8,12 @@
  * and the file is written anew, atomically:
  *   {"running": "<folder>"|null, "pid": N, "minimized": bool,
  *    "fps": F|null, "cpu_pct": N|null, "cpu_total": N|null, "gpu_pct": N|null,
- *    "gpu_mhz": N, "mem_mb": N|null, "mem_used_mb": N, "time": <epoch s>}
+ *    "gpu_mhz": N, "mem_mb": N|null, "mem_used_mb": N,
+ *    "stream": {"running": bool, "viewers": N, "kbps": N}, "time": <epoch s>}
  * cpu_pct is of one CPU (a game's threads and processes add up), null
  * while unknown (the first second). The readings are taken only while a
- * game runs: nothing is read otherwise.
+ * game runs: nothing is read otherwise. While the stream runs the file is
+ * written once a second as well, "running": null without a game.
  */
 #include <errno.h>
 #include <limits.h>
@@ -79,15 +81,15 @@ static void write_state(const struct game_state *st)
 	const char *run = game_run_dir();
 	struct sysmon_info in;
 	const struct sysmon_proc *p = NULL;
-	bool have = false;
+	bool have = false, game = st && st->folder[0];
 	FILE *f;
 	int bad;
 
 	if (!run || !*run || snprintf(path, sizeof(path), "%s/state.json", run) >= (int)sizeof(path))
 		return;
-	if (st && !mon)
+	if (game && !mon)
 		mon = sysmon_open(NULL);
-	if (st && mon) {
+	if (game && mon) {
 		sysmon_sample(mon, now_ms(), &in);
 		p = game_proc_of(&in, st->pid);
 		have = true;
@@ -101,7 +103,7 @@ static void write_state(const struct game_state *st)
 		return;
 	}
 	fputs("{\"running\": ", f);
-	if (st) {
+	if (game) {
 		json_text(f, st->folder);
 		fprintf(f, ", \"pid\": %d, \"minimized\": %s", st->pid, st->minimized ? "true" : "false");
 		if (st->fps_x10 >= 0)
@@ -117,6 +119,9 @@ static void write_state(const struct game_state *st)
 	json_int(f, "gpu_mhz", have ? in.gpu_mhz : 0, have);
 	json_int(f, "mem_mb", p ? (int)p->rss_mb : 0, p != NULL);
 	json_int(f, "mem_used_mb", have ? (int)in.mem_used_mb : 0, have);
+	fprintf(f, ", \"stream\": {\"running\": %s, \"viewers\": %d, \"kbps\": %d}",
+		st && st->stream ? "true" : "false", st && st->stream ? st->stream_viewers : 0,
+		st && st->stream ? st->stream_kbps : 0);
 	fprintf(f, ", \"time\": %lld}\n", (long long)time(NULL));
 	bad = ferror(f);
 	if (fclose(f) != 0 || bad || rename(tmp, path) < 0) {
@@ -127,10 +132,12 @@ static void write_state(const struct game_state *st)
 
 static void state_action(const struct gui_action *a)
 {
+	const struct game_state *st = a->data;
+
 	if (a->type != ACT_GAME_STATE)
 		return;
-	write_state(a->data);
-	if (!a->data && mon) {	/* the game has ended: nothing to read until the next */
+	write_state(st);
+	if ((!st || !st->folder[0]) && mon) {	/* the game has ended: nothing to read until the next */
 		sysmon_close(mon);
 		mon = NULL;
 	}

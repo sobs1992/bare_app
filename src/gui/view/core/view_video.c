@@ -20,6 +20,7 @@
 #include "media/shot.h"
 #include "media/testpattern.h"
 #ifdef CONFIG_STREAM
+#include "stream/session.h"
 #include "stream/stream.h"
 #endif
 #ifdef CONFIG_AUDIO_ROUTE
@@ -232,10 +233,20 @@ static void game_active(void)
  * The game running now for the tools beside bare_app (ACT_GAME_STATE:
  * ctl_state writes <run>/state.json): once a second while one runs, its
  * frames a second over the last second as the system monitor's FPS row
- * counts them, and once when it has ended
+ * counts them, and once when it has ended; the same while the stream runs
+ * (its players, its bit rate), with no game or with one
  */
 #define STATE_PERIOD_MS 1000
 static struct ml_timer *state_timer;
+
+static bool stream_on(void)
+{
+#ifdef CONFIG_STREAM
+	return stream_running();
+#else
+	return false;
+#endif
+}
 
 static void state_send(void *unused)
 {
@@ -246,8 +257,17 @@ static void state_send(void *unused)
 	unsigned n;
 
 	(void)unused;
-	if (!vcore.video_game || !(st = calloc(1, sizeof(*st))))
+	if ((!vcore.video_game && !stream_on()) || !(st = calloc(1, sizeof(*st))))
 		return;
+#ifdef CONFIG_STREAM
+	st->stream = stream_running();
+	st->stream_viewers = stream_viewers();
+	st->stream_kbps = stream_kbps();
+#endif
+	if (!vcore.video_game) {
+		gui_action_post_data(ACT_GAME_STATE, 0, st);
+		return;
+	}
 	game_log_name(vcore.game, st->folder, sizeof(st->folder));
 	st->pid = game_proc_pid(vcore.video_game);
 	st->minimized = vcore.video_minimized;
@@ -263,12 +283,14 @@ static void state_send(void *unused)
 
 static void state_follow(void)
 {
-	if (vcore.video_game && !state_timer) {
+	bool want = vcore.video_game || stream_on();
+
+	if (want && !state_timer) {
 		state_timer = mainloop_add_timer(vcore.ml, STATE_PERIOD_MS, STATE_PERIOD_MS, state_send, NULL);
-	} else if (!vcore.video_game && state_timer) {
+	} else if (!want && state_timer) {
 		mainloop_timer_cancel(vcore.ml, state_timer);
 		state_timer = NULL;
-		gui_action_post_data(ACT_GAME_STATE, 0, NULL);	/* it has ended */
+		gui_action_post_data(ACT_GAME_STATE, 0, NULL);	/* they have ended */
 	}
 }
 
@@ -720,6 +742,9 @@ static const struct hal_fb *game_full(bool watched)
 
 static void stream_tick_arm(bool watched);
 
+/* The stream started by "stream on" (stream/session.h) */
+static struct stream_session session;
+
 /* The screen as it is into the stream's frame, while somebody watches; a
  * game in front as it drew it when it says (bare_app's own overlays, as
  * the frame rate, are not in it then) */
@@ -731,6 +756,11 @@ static void on_stream_tick(void *ud)
 	int y;
 
 	(void)ud;
+	if (session.on) {	/* its time may be up */
+		view_stream_follow();
+		if (!stream_running())
+			return;
+	}
 	stream_tick_arm(watched);
 	full = game_full(watched);
 	if (full) {
@@ -767,7 +797,7 @@ static void stream_tick_arm(bool watched)
 	vcore.stream_watched = watched;
 }
 
-/* The setting says it runs or not: start or stop it */
+/* The setting (or a session) says it runs or not: start or stop it */
 void view_stream_follow(void)
 {
 	struct hal_display_info di;
@@ -779,22 +809,43 @@ void view_stream_follow(void)
 		.sound = vcore.pf->game_pcm != NULL,
 	};
 
-	if (vcore.snap.settings.stream == stream_running())
+	bool want = stream_session_want(&session, vcore.snap.settings.stream, stream_viewers(), now_ms());
+
+	if (want == stream_running())
 		return;
-	if (!vcore.snap.settings.stream) {
+	if (!want) {
 		mainloop_timer_cancel(vcore.ml, vcore.stream_tick);
 		vcore.stream_tick = NULL;
 		stream_stop();
+		LOGI(TAG, "the stream stops%s", vcore.snap.settings.stream ? "" : " (its session has ended)");
+		state_follow();
 		return;
 	}
 	hal_display_info(vcore.display, &di);
 	c.width = di.width;
 	c.height = di.height;
-	if (stream_start(&c) < 0)
+	if (stream_start(&c) < 0) {
+		session.on = false;	/* nothing to wait for */
 		return;
+	}
 	stream_tick_arm(false);
+	state_follow();
 }
 #endif
+
+/* "stream on|off" (view_ctl.c): a session of the stream (stream/session.h) */
+void view_stream_ask(bool on)
+{
+#ifdef CONFIG_STREAM
+	stream_session_ask(&session, on, now_ms());
+	LOGI(TAG, "stream %s: %s", on ? "on" : "off",
+	     vcore.snap.settings.stream ? "the setting keeps it running" :
+	     on ? "runs until nobody has watched for a minute" : "ends once nobody watches");
+	view_stream_follow();
+#else
+	LOGW(TAG, "stream %s: no stream in this build", on ? "on" : "off");
+#endif
+}
 
 void view_stream_end(void)
 {

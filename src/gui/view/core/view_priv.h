@@ -129,6 +129,8 @@ void view_video_woken(void);
 void view_video_hold(bool hold);
 /* The stream follows the setting (CTX_SETTINGS changed); stopped at the end */
 void view_stream_follow(void);
+/* "stream on|off" of the FIFO: a session of the stream (stream/session.h) */
+void view_stream_ask(bool on);
 void view_stream_end(void);
 /* Games through the loopback while headphones are paired (CTX_BT) */
 void view_route_follow(void);
