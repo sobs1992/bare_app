@@ -532,6 +532,8 @@ static int wine_layer(int i, bool again, char *err, size_t err_size)
 const struct game_def game_wine = {
 	.id = "wine",
 	.hint = S_WINE_HINT,
+	/* bare_app_wine names no sound device: winealsa plays to "default" */
+	.sound_direct = true,
 	.entries = wine_entries,
 	.info = wine_info,
 	.missing = wine_missing,

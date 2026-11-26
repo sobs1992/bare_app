@@ -6516,6 +6516,82 @@ static void test_ctl_saves(void)
 }
 #endif
 
+#ifdef CONFIG_GAMES
+/* state.json (ctl_state): the stream's "sound" and "sound_direct" as the view
+ * says them while a game runs, both false without a game whatever the view
+ * left in them; the Windows games' definition plays to the device itself */
+static void state_of(const char *run, const struct game_state *st, char *text, size_t size)
+{
+	struct gui_action a = { .type = ACT_GAME_STATE, .data = (void *)st };
+	char path[300];
+	FILE *f;
+	size_t n = 0;
+
+	text[0] = '\0';
+	ctl_state.on_action(&a);
+	snprintf(path, sizeof(path), "%s/state.json", run);
+	if ((f = fopen(path, "r"))) {
+		n = fread(text, 1, size - 1, f);
+		fclose(f);
+	}
+	text[n] = '\0';
+}
+
+static void test_ctl_state_sound(void)
+{
+	char run[] = "/tmp/bare_app_state_XXXXXX", text[2048], path[300];
+	struct game_state st = { .folder = "fake", .pid = (int)getpid(), .fps_x10 = 300, .stream = true,
+				 .stream_viewers = 1, .stream_kbps = 3000 };
+
+	if (!mkdtemp(run)) {
+		CHECK(!"mkdtemp");
+		return;
+	}
+	setenv("BARE_APP_RUN", run, 1);
+	CHECK(ctl_state.init(NULL) == 0);
+	/* started while the route ran: its sound is in the stream */
+	st.sound = true;
+	state_of(run, &st, text, sizeof(text));
+	CHECK(strstr(text, "\"stream\": {\"running\": true, \"viewers\": 1, \"kbps\": 3000, "
+			   "\"sound\": true, \"sound_direct\": false}, \"time\": ") != NULL);
+	/* started before it */
+	st.sound = false;
+	state_of(run, &st, text, sizeof(text));
+	CHECK(strstr(text, "\"kbps\": 3000, \"sound\": false, \"sound_direct\": false}") != NULL);
+	/* a game that plays to the device itself */
+	st.sound_direct = true;
+	state_of(run, &st, text, sizeof(text));
+	CHECK(strstr(text, "\"sound\": false, \"sound_direct\": true}") != NULL);
+	/* no game (the stream alone): neither */
+	st.folder[0] = '\0';
+	st.sound = true;
+	state_of(run, &st, text, sizeof(text));
+	CHECK(strstr(text, "{\"running\": null") == text);
+	CHECK(strstr(text, "\"kbps\": 3000, \"sound\": false, \"sound_direct\": false}") != NULL);
+	/* nothing at all (both have ended) */
+	state_of(run, NULL, text, sizeof(text));
+	CHECK(strstr(text, "\"stream\": {\"running\": false, \"viewers\": 0, \"kbps\": 0, "
+			   "\"sound\": false, \"sound_direct\": false}") != NULL);
+	ctl_state.deinit();
+	unsetenv("BARE_APP_RUN");
+	snprintf(path, sizeof(path), "%s/state.json", run);
+	unlink(path);
+	CHECK(rmdir(run) == 0);		/* no temporary left */
+	/* only the Windows games play past the device they are given */
+	int wine = 0;
+
+	for (int i = 0; games[i]; i++) {
+		bool is_wine = !strcmp(games[i]->id, "wine");
+
+		wine += is_wine;
+		CHECK(games[i]->sound_direct == is_wine);
+	}
+#ifdef CONFIG_GAME_WINE
+	CHECK(wine == 1);
+#endif
+}
+#endif
+
 int main(void)
 {
 	test_joystick();
@@ -6546,6 +6622,7 @@ int main(void)
 	test_hid();
 #ifdef CONFIG_GAMES
 	test_game_errors();
+	test_ctl_state_sound();
 #endif
 #if defined(CONFIG_GAME_WINE) || defined(CONFIG_GAME_NATIVE)
 	test_ini();

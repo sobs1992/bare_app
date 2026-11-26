@@ -270,6 +270,10 @@ static void state_send(void *unused)
 	}
 	game_log_name(vcore.game, st->folder, sizeof(st->folder));
 	st->pid = game_proc_pid(vcore.video_game);
+	st->sound_direct = vcore.game.def && vcore.game.def->sound_direct;
+#ifdef CONFIG_AUDIO_ROUTE
+	st->sound = vcore.route_game && !st->sound_direct;
+#endif
 	st->minimized = vcore.video_minimized;
 	n = frametimes_last(&vcore.frame_times, t, FRAMETIMES_MAX);
 	frametimes_summarize(t, n, now - 1000000, view_video_paced() ? 0 : FRAMETIMES_IDLE_US, &s);

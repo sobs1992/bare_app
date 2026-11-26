@@ -89,6 +89,10 @@ struct game_def {
 	 * between frames and the next frame is late (Need for Speed: Most
 	 * Wanted, its "gpu = top") */
 	bool gpu_top;
+	/* Plays to ALSA's default device itself, never to game_env.pcm
+	 * (Windows games: Wine's winealsa "default", the device): its sound is
+	 * never in the stream, whenever it starts (state.json "sound_direct") */
+	bool sound_direct;
 	/*
 	 * Games found at run time (Windows games of the games partition):
 	 * how many entries there are, looked for again if rescan. NULL: one.
