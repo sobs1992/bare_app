@@ -101,6 +101,8 @@ struct game_screen {
 	 * starts the game again */
 	struct game_heal heal;
 	bool heal_offer;		/* A fixes first */
+	lv_obj_t *err_text;		/* the error's text, the offer at its end ... */
+	size_t err_text_base;		/* ... after this many bytes */
 	bool healing;			/* ACT_GAME_HEAL sent, NOTIFY_GAME_HEAL not back yet */
 };
 
@@ -313,7 +315,7 @@ static void retry(struct game_screen *g)
 	lv_group_remove_all_objs(group);
 	lv_obj_clean(g->scr);
 	lv_obj_remove_local_style_prop(g->scr, LV_STYLE_BG_OPA, 0);
-	g->err_body = g->err_info = g->err_log = g->err_footer = NULL;
+	g->err_body = g->err_info = g->err_log = g->err_footer = g->err_text = NULL;
 	g->log_shown = false;
 	g->heal_offer = g->healing = false;
 	g->dark_ticks = 0;
@@ -386,6 +388,18 @@ void game_screen_healed(int result, const char *what)
 		       S_GAME_HEAL_EXISTS_FMT : result == GAME_HEAL_BUSY ? S_GAME_HEAL_BUSY_FMT :
 		       S_GAME_HEAL_FAILED_FMT), g->heal.arg);
 	ui_toast(text);
+	/* the text no longer offers what A does not do now */
+	if (g->err_text) {
+		char *t = strdup(lv_label_get_text(g->err_text));
+
+		if (t && strlen(t) > g->err_text_base) {
+			t[g->err_text_base] = '\0';
+			lv_label_set_text(g->err_text, t);
+		}
+		free(t);
+		LOGI("game", "heal failed: the offer %s the text", strlen(lv_label_get_text(g->err_text)) >
+		     g->err_text_base ? "still in" : "gone from");
+	}
 	error_hints(g);
 }
 
@@ -425,6 +439,7 @@ static void show_error(struct game_screen *g, const char *title, const char *tex
 	lv_obj_set_width(label, LV_PCT(100));
 	lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
 	lv_label_set_text(label, text);
+	g->err_text = label;
 	if (detail && *detail) {
 		label = lv_label_create(g->err_info);
 		lv_obj_set_width(label, LV_PCT(100));
@@ -486,6 +501,7 @@ static void show_failed(struct game_screen *g, int status, const struct game_err
 		g->heal_offer = game_heal_of(e, game_log_name(g->game, folder, sizeof(folder)),
 					     !strcmp(g->game.def->id, "wine"), &g->heal);
 	}
+	g->err_text_base = strlen(text);
 	if (g->heal_offer) {
 		n = (int)strlen(text);
 		snprintf(text + n, sizeof(text) - (size_t)n, "\n\n");
