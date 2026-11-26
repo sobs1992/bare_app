@@ -519,3 +519,8 @@ void route_set_volume(int percent)
 {
 	atomic_store(&rt.volume, CLAMP(percent, 0, 100));
 }
+
+int route_volume(void)
+{
+	return atomic_load(&rt.volume);
+}

@@ -56,7 +56,7 @@
 #define ROW_CELLS 2	/* a category, a setting at least */
 
 enum row_id {
-	R_BRIGHTNESS, R_AUTO_SLEEP, R_VOLUME, R_OUTPUT, R_WIFI, R_IP, R_STREAM, R_BT, R_BT_ADAPTER,
+	R_BRIGHTNESS, R_AUTO_SLEEP, R_VOLUME, R_VOLUME_HP, R_VOLUME_BT, R_OUTPUT, R_WIFI, R_IP, R_STREAM, R_BT, R_BT_ADAPTER,
 	R_GAME_HINT, R_MOTION, R_LANG, R_CLOCK,
 	R_HIBERNATE, R_LOCK, R_GPU, R_DEVICE, R_PLATFORM, R_UPDATE, R_MEMCAL, R_REPORT, R_AUTOBACKUP, R_WEB_MODE, R_WEB, R_BATTERY, R_CHARGE, R_INPUT_TEST, R_BENCH,
 	R_COUNT
@@ -96,7 +96,9 @@ struct settings {
 	int cat;			/* in the panel */
 	int32_t row_h;
 	struct row rows[R_COUNT];
-	int shown_brightness, shown_volume;	/* -2: nothing yet */
+	int shown_brightness;	/* -2: nothing yet */
+	int shown_level[AUDIO_SINK_COUNT];	/* the volumes: the same; R_VOLUME + sink */
+	int shown_sink;		/* marked as heard now, -1 none yet */
 	enum audio_output output;
 	bool game_hint;
 	bool stream;
@@ -159,11 +161,28 @@ static lv_obj_t *row_next(struct settings *s, lv_obj_t *obj, int dir)
 
 static void show_slider(struct row *r, int percent)
 {
-	char text[8];
+	char text[16];
 
 	lv_slider_set_value(r->slider, (percent + STEP / 2) / STEP, LV_ANIM_OFF);
 	snprintf(text, sizeof(text), "%d%%", percent);
 	ui_set_text(r->value, text);
+}
+
+/* A sink's volume row (R_VOLUME + enum audio_sink): the one heard now says so */
+_Static_assert(R_VOLUME + AUDIO_SINK_HEADPHONES == R_VOLUME_HP && R_VOLUME + AUDIO_SINK_BT == R_VOLUME_BT,
+	       "the volume rows in the sinks' order");
+
+static void show_level(struct row *r, int percent, bool now)
+{
+	char text[48];
+
+	lv_slider_set_value(r->slider, (percent + STEP / 2) / STEP, LV_ANIM_OFF);
+	if (now)
+		snprintf(text, sizeof(text), tr(S_VOL_NOW_FMT), percent);
+	else
+		snprintf(text, sizeof(text), "%d%%", percent);
+	ui_set_text(r->value, text);
+	lv_obj_set_style_text_color(r->value, now ? UI_COLOR_ACCENT : UI_COLOR_DIM, 0);
 }
 
 /* ---- the date and time ---------------------------------------------------- */
@@ -322,13 +341,16 @@ static void row_change(struct row *r, int dir)
 		if (v < lv_slider_get_min_value(r->slider) || v > lv_slider_get_max_value(r->slider))
 			return;
 		/* at once, the context follows (the same value: shown already) */
-		show_slider(r, v * STEP);
 		if (r->id == R_BRIGHTNESS) {
+			show_slider(r, v * STEP);
 			s->shown_brightness = v * STEP;
 			gui_action_post(ACT_SET_BRIGHTNESS, v * STEP);
-		} else {
-			s->shown_volume = v * STEP;
-			gui_action_post(ACT_SET_VOLUME, v * STEP);
+		} else {	/* a sink's own, heard now or not */
+			int k = r->id - R_VOLUME;
+
+			show_level(r, v * STEP, s->shown_sink == k);
+			s->shown_level[k] = v * STEP;
+			gui_action_post(ACT_SET_SINK_VOLUME, ACT_SINK_VOLUME_ARG(k, v * STEP));
 		}
 		return;
 	}
@@ -623,7 +645,13 @@ static void update_auto_sleep(struct settings *s, const struct gui_ctx *c)
 #ifdef CONFIG_AUDIO
 static void build_sound(struct settings *s)
 {
-	row_new(s, R_VOLUME, ROW_SLIDER, S_VOLUME);
+	/* a volume each: the speaker, the wired headphones, Bluetooth's
+	 * (shown while there is an adapter: update_audio()) */
+	row_new(s, R_VOLUME, ROW_SLIDER, S_VOL_SPEAKER);
+	row_new(s, R_VOLUME_HP, ROW_SLIDER, S_VOL_HEADPHONES);
+#if defined(CONFIG_BLUETOOTH) && defined(CONFIG_AUDIO_ROUTE)
+	row_new(s, R_VOLUME_BT, ROW_SLIDER, S_VOL_BT);
+#endif
 	row_new(s, R_OUTPUT, ROW_CHOICE, S_OUTPUT);
 }
 #endif
@@ -765,7 +793,9 @@ static void show_cat(struct settings *s, int i)
 	lv_obj_clean(s->panel);		/* its rows leave the group too */
 	memset(s->rows, 0, sizeof(s->rows));
 	s->shown_brightness = -2;
-	s->shown_volume = -2;
+	for (int k = 0; k < AUDIO_SINK_COUNT; k++)
+		s->shown_level[k] = -2;
+	s->shown_sink = -1;
 	categories[i].build(s);
 	lv_obj_scroll_to_y(s->panel, 0, LV_ANIM_OFF);
 	settings_update(s, view_ctx(), CTX_ALL);
@@ -961,8 +991,33 @@ static void update_audio(struct settings *s, const struct gui_ctx *c)
 	};
 	bool has = c->audio.available && c->audio.volume >= 0;
 	char text[64];
+	int k;
 
-	update_slider(&s->rows[R_VOLUME], has, c->audio.volume, &s->shown_volume);
+	/* the speaker's always (or "not available"), the headphones' where
+	 * the output can be chosen, Bluetooth's with an adapter or while the
+	 * sound goes there */
+	for (k = 0; k < AUDIO_SINK_COUNT; k++) {
+		struct row *r = &s->rows[R_VOLUME + k];
+		bool shown = k == AUDIO_SINK_SPEAKER ||
+			     (has && (k == AUDIO_SINK_HEADPHONES ? c->audio.can_route
+								 : (c->bt.available && c->bt.adapter) ||
+								   c->audio.sink == AUDIO_SINK_BT));
+		bool now = has && c->audio.sink == (enum audio_sink)k;
+
+		if (!r->obj)
+			continue;
+		lv_obj_set_hidden(r->obj, !shown);
+		if (!has || c->audio.levels[k] < 0) {
+			lv_obj_set_hidden(r->slider, true);
+			ui_set_text(r->value, tr(S_NOT_AVAILABLE));
+			s->shown_level[k] = -2;
+		} else if (c->audio.levels[k] != s->shown_level[k] || now != (s->shown_sink == k)) {
+			lv_obj_set_hidden(r->slider, false);
+			s->shown_level[k] = c->audio.levels[k];
+			show_level(r, c->audio.levels[k], now);	/* no VALUE_CHANGED, so no loop back */
+		}
+	}
+	s->shown_sink = has ? (int)c->audio.sink : -1;
 	lv_obj_set_hidden(s->rows[R_OUTPUT].obj, !has || !c->audio.can_route);
 	s->output = c->audio.output;
 	/* "Auto" says where the sound goes now; Bluetooth headphones over all */

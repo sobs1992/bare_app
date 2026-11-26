@@ -53,8 +53,9 @@ typedef int (*route_opener)(const char *path, int *pcm_fd, int *ctrl_fd);
  * NULL: none. The sound goes there from its next chunk */
 void route_set_headphones(route_opener open, const char *path, int rate, int channels);
 /* The volume (percent) of the sound to the headphones: the device has a
- * mixer, the headphones get it scaled */
+ * mixer, the headphones get it scaled (ctl_audio: the Bluetooth level) */
 void route_set_volume(int percent);
+int route_volume(void);	/* the last one set */
 
 /*
  * The ALSA loopback (snd-aloop, loaded if it is not): the node games play

@@ -136,6 +136,7 @@ const char *action_name(enum gui_action_type type)
 	case ACT_SET_LANG:       return "set-lang";
 	case ACT_SET_VOLUME:     return "set-volume";
 	case ACT_VOLUME_STEP:    return "volume-step";
+	case ACT_SET_SINK_VOLUME: return "set-sink-volume";
 	case ACT_SET_AUDIO_OUT:  return "set-audio-out";
 	case ACT_WIFI_ENABLE:    return "wifi-enable";
 	case ACT_WIFI_SCAN:      return "wifi-scan";

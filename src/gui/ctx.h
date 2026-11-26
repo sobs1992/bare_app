@@ -159,6 +159,11 @@ enum memcal_unfinished {
 /* Where the sound goes: the setting */
 enum audio_output { AUDIO_OUT_AUTO, AUDIO_OUT_SPEAKER, AUDIO_OUT_HEADPHONES, AUDIO_OUT_COUNT };
 
+/* Where the sound is heard now, each with a volume of its own (ctl_audio):
+ * Bluetooth headphones while there are some, else the wired headphones
+ * while the codec plays to them, else the speaker */
+enum audio_sink { AUDIO_SINK_SPEAKER, AUDIO_SINK_HEADPHONES, AUDIO_SINK_BT, AUDIO_SINK_COUNT };
+
 enum wifi_link { WIFI_OFF, WIFI_DISCONNECTED, WIFI_CONNECTING, WIFI_CONNECTED };
 
 /* The server of the device in a browser (the setting "web", ctl_web): always
@@ -275,7 +280,9 @@ struct gui_ctx {
 	} settings;
 	struct {
 		bool available;		/* the platform has a mixer */
-		int volume;		/* percent, -1 unknown */
+		int volume;		/* percent of the sink heard now (levels[sink]), -1 unknown */
+		enum audio_sink sink;	/* heard now: the volume keys set its level */
+		int levels[AUDIO_SINK_COUNT];	/* each one's volume, percent; -1 unknown */
 		bool can_route;		/* the output can be chosen */
 		enum audio_output output;
 		bool headphones;	/* the sound goes to the headphones now */

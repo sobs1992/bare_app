@@ -79,8 +79,9 @@ void screens_rebuild(void);
 
 /* backend.c */
 void ui_toast(const char *text);
-/* Volume level over everything; repeated calls update the same box */
-void ui_volume_osd(int percent);
+/* Volume level over everything, of which sink (its name before it);
+ * repeated calls update the same box */
+void ui_volume_osd(int percent, enum audio_sink sink);
 /* LV_SYMBOL_MUTE / VOLUME_MID / VOLUME_MAX for a level */
 const char *ui_volume_symbol(int percent);
 /* Status icons: a symbol's label exactly as wide as its glyph (ui_icon_w),

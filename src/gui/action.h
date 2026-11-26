@@ -11,8 +11,8 @@ enum gui_action_type {
 	ACT_OPEN_SCREEN,	/* arg = enum screen_id */
 	ACT_SET_BRIGHTNESS,	/* arg = percent */
 	ACT_SET_LANG,		/* str = language code */
-	ACT_SET_VOLUME,		/* arg = percent */
-	ACT_VOLUME_STEP,	/* arg = +/- percent (volume keys: shows the level) */
+	ACT_SET_VOLUME,		/* arg = percent: the volume of the sink heard now */
+	ACT_VOLUME_STEP,	/* arg = +/- percent (volume keys: shows the level), the same */
 	ACT_SET_AUDIO_OUT,	/* arg = enum audio_output */
 	ACT_WIFI_ENABLE,	/* arg = 1 on, 0 off */
 	ACT_WIFI_SCAN,
@@ -89,6 +89,7 @@ enum gui_action_type {
 	ACT_SAVES_RESTORE,	/* data = struct saves_restore: the copy's data back */
 	ACT_SET_WEB_MODE,	/* arg = enum web_mode: the server of the device in a
 				 * browser always on, on with a computer or Wi-Fi, off (ctl_web) */
+	ACT_SET_SINK_VOLUME,	/* arg = ACT_SINK_VOLUME_ARG(enum audio_sink, percent) */
 };
 
 /* ACT_SAVES_RESTORE */
@@ -110,7 +111,14 @@ struct game_state {
 	/* the game's sound goes into the loopback, so into the stream: it was
 	 * started while the route ran (audio/route.h); false without a game */
 	bool sound;
+	int volume;		/* of the sink heard now (ctx audio), percent; -1 unknown */
+	int sink;		/* enum audio_sink heard now */
 };
+
+/* ACT_SET_SINK_VOLUME: one sink's volume, heard now or not */
+#define ACT_SINK_VOLUME_ARG(sink, percent) ((sink) << 8 | (percent))
+#define ACT_SINK_VOLUME_SINK(arg) (((arg) >> 8) & 0xff)
+#define ACT_SINK_VOLUME_PERCENT(arg) ((arg) & 0xff)
 
 /* ACT_SET_CONTROL: button of the device, enum gp_button it is for the game (GP_NONE: none) */
 #define ACT_CONTROL_ARG(from, to) ((from) | ((to) + 1) << 8)

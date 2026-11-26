@@ -16,7 +16,7 @@
 static lv_display_t *disp;
 static lv_style_t focus_style;
 static struct {
-	lv_obj_t *box, *icon, *bar, *value;
+	lv_obj_t *box, *sink, *icon, *bar, *value;
 	lv_timer_t *timer;
 } osd;
 static lv_obj_t *hold_box;
@@ -298,8 +298,13 @@ void ui_volume_icon_set(lv_obj_t *icon, int percent)
 	lv_obj_invalidate(icon);
 }
 
-void ui_volume_osd(int percent)
+void ui_volume_osd(int percent, enum audio_sink sink)
 {
+	static const enum str_id sink_names[AUDIO_SINK_COUNT] = {
+		[AUDIO_SINK_SPEAKER] = S_OUT_SPEAKER, [AUDIO_SINK_HEADPHONES] = S_OUT_HEADPHONES,
+		[AUDIO_SINK_BT] = S_BT,
+	};
+
 	if (!osd.box) {
 		osd.box = lv_obj_create(lv_layer_top());
 		lv_obj_remove_style_all(osd.box);
@@ -312,6 +317,10 @@ void ui_volume_osd(int percent)
 		lv_obj_set_flex_flow(osd.box, LV_FLEX_FLOW_ROW);
 		lv_obj_set_flex_align(osd.box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
 				      LV_FLEX_ALIGN_CENTER);
+		/* which volume it is: the speaker's, the headphones', Bluetooth's */
+		osd.sink = lv_label_create(osd.box);
+		lv_obj_set_style_text_font(osd.sink, UI_FONT_MID, 0);
+		lv_obj_set_style_text_color(osd.sink, UI_COLOR_DIM, 0);
 		/* as wide at every level */
 		osd.icon = ui_volume_icon_create(osd.box, UI_FONT_MID);
 		osd.bar = lv_bar_create(osd.box);
@@ -325,6 +334,7 @@ void ui_volume_osd(int percent)
 	} else {
 		lv_timer_reset(osd.timer);
 	}
+	ui_set_text(osd.sink, tr(sink_names[sink < AUDIO_SINK_COUNT ? sink : AUDIO_SINK_SPEAKER]));
 	ui_volume_icon_set(osd.icon, percent);
 	lv_bar_set_value(osd.bar, percent, LV_ANIM_OFF);
 	lv_label_set_text_fmt(osd.value, "%d%%", percent);
@@ -478,7 +488,7 @@ static void backend_notify(const struct gui_notify *n)
 			lv_snprintf(text, sizeof(text), "%s", tr(S_CHARGER_DISCONNECTED));
 		break;
 	case NOTIFY_VOLUME:
-		ui_volume_osd(n->value);
+		ui_volume_osd(NOTIFY_VOLUME_PERCENT(n->value), NOTIFY_VOLUME_SINK(n->value));
 		return;
 	case NOTIFY_QUIT_HOLD:
 		hold(S_QUIT_HOLD, n->value);

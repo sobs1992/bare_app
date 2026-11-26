@@ -11,7 +11,8 @@ enum notify_kind {
 	NOTIFY_BATTERY_LOW,	/* value = capacity */
 	NOTIFY_CHARGER,		/* value = 1 connected, 0 disconnected */
 	NOTIFY_SNAPSHOT,	/* debug: write a screenshot (handled by the view core) */
-	NOTIFY_VOLUME,		/* value = percent, after a volume key */
+	NOTIFY_VOLUME,		/* value = NOTIFY_VOLUME_ARG(enum audio_sink, percent), after a
+				   volume key: the level of the sink heard now */
 	NOTIFY_WIFI_CONNECTED,	/* to the network the user picked */
 	NOTIFY_WIFI_WRONG_KEY,
 	NOTIFY_WIFI_FAILED,	/* the connection could not be started */
@@ -31,6 +32,11 @@ enum notify_kind {
 	NOTIFY_GAME_HEAL,	/* ACT_GAME_HEAL done: value = enum game_heal_result, str = what
 				   was put in place (the library's path, writable's value), cut */
 };
+
+/* NOTIFY_VOLUME: which sink, its level */
+#define NOTIFY_VOLUME_ARG(sink, percent) ((sink) << 8 | (percent))
+#define NOTIFY_VOLUME_SINK(v) (((v) >> 8) & 0xff)
+#define NOTIFY_VOLUME_PERCENT(v) ((v) & 0xff)
 
 /* NOTIFY_BT_FAILED: a pairing (1) or a connection (0) the user asked for, and why */
 #define NOTIFY_BT_FAIL(pairing, err) ((pairing) << 8 | (err))

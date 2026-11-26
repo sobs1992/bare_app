@@ -358,6 +358,13 @@ if(CONFIG_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
 		add_test(NAME stream COMMAND test_stream)
 		set_tests_properties(stream PROPERTIES TIMEOUT 60)
 	endif()
+	# the volume of each sink (ctl_audio) with a mixer of its own
+	if(CONFIG_AUDIO)
+		add_executable(test_audio tests/test_audio.c)
+		target_compile_options(test_audio PRIVATE ${WARN})
+		target_link_libraries(test_audio PRIVATE bare_app_core m)
+		add_test(NAME audio COMMAND test_audio)
+	endif()
 	# Bluetooth: the BlueZ driver's mirror on D-Bus messages, the service
 	# and ctl_bt with a fake driver
 	if(CONFIG_BLUETOOTH_BLUEZ)
