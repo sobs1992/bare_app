@@ -188,6 +188,12 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_OPT_RESTORING]   = { "restoring..." RU("восстанавливаю...") },
 	[S_OPT_RESTORED]    = { "Saved games restored" RU("Сохранения восстановлены") },
 	[S_OPT_RESTORE_FAILED] = { "Could not restore" RU("Не удалось восстановить") },
+	[S_OPT_LIST_FAILED] = { "Could not list the copies" RU("Не удалось получить список копий") },
+	[S_OPT_LIST_FAILED_FMT] = { "Could not list the copies: %s" RU("Не удалось получить список копий: %s") },
+	[S_OPT_BUSY_RESTORE_FMT] = { "the saved games of \"%s\" are being restored, wait..."
+				     RU("идёт восстановление сохранений игры «%s», подождите...") },
+	[S_OPT_BUSY_LIST_FMT] = { "the copies of \"%s\" are being looked for, wait..."
+				  RU("идёт поиск копий игры «%s», подождите...") },
 	[S_OPT_PICK]        = { "Choose" RU("Выбрать") },
 	[S_OPT_LAYER_RESET] = { "Reset the Workshop's changes" RU("Сбросить правки Мастерской") },
 	[S_OPT_LAYER_ASK_FMT] = { "Reset the Workshop's changes of \"%s\"? Their folder %s is deleted: "
@@ -913,6 +919,8 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_MC_WHY_OTHER]    = { "an error" RU("ошибка") },
 	[S_MC_GAME_BLOCKED] = { "The memory calibration is running: games start once it has ended."
 				RU("Идёт калибровка памяти: игры запустятся после её конца.") },
+	[S_GAME_RESTORING]  = { "Its saved games are being restored: start it once that has ended."
+				RU("Идёт восстановление сохранений этой игры: запустите её, когда оно закончится.") },
 };
 
 static int lang = LANG_EN;

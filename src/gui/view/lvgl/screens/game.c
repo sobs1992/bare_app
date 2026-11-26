@@ -20,6 +20,9 @@
  * failed is said, and A then only starts it. A game that ended
  * with 0 whose log matches a crash rule failed too (Wine games, Half-Life).
  *
+ * While its saved games are being restored (ctx saves, the options
+ * screen's command) the game does not start: the screen says so.
+ *
  * A low battery is said over the game (CTX_POWER): a warning at the top
  * for a few seconds when the game starts or comes back with the battery at
  * 15 % or less, and again each time it goes down to 10, 5, 3 and 1 %; at
@@ -668,6 +671,16 @@ static void *game_init(lv_obj_t *parent, lv_obj_t **root)
 }
 
 /* The game starts (or comes back from minimised); a message if it cannot */
+/* Its saved games are being restored (ctl_backup: ctx saves) */
+static bool restoring(const struct game_screen *g)
+{
+	const struct gui_ctx *c = view_ctx();
+	char name[128];
+
+	return c && c->saves.state == SAVES_RESTORING && game_log_name(g->game, name, sizeof(name)) &&
+	       !strcmp(c->saves.folder, name);
+}
+
 static void launch(struct game_screen *g)
 {
 	char text[256];
@@ -675,6 +688,9 @@ static void launch(struct game_screen *g)
 	game_log_forget();
 	if (!g->game.def) {
 		show_error(g, tr(S_GAME_NOT_STARTED), tr(S_GAME_FAILED), NULL);
+	} else if (restoring(g)) {
+		/* not over its data being written: after the restore */
+		show_message(g, tr(S_GAME_RESTORING));
 	} else if (view_video_set(VIDEO_GAME) == 0) {	/* or back from minimised */
 		/* the home screen puts it first (a game of the tiles: not the
 		 * stress test, a round button) */

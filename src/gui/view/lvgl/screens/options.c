@@ -86,7 +86,11 @@ struct options {
 	lv_obj_t *copy_row[SAVES_COPIES_MAX];
 	struct saves_copy copies[SAVES_COPIES_MAX];
 	int n_copies, picked;
-	unsigned saves_wait;		/* ctx saves.seq the command runs to, 0 none */
+	/* the command of the screen (SAVES_LISTING, SAVES_RESTORING; SAVES_IDLE
+	 * none): asked for, or this game's one running when the screen opened */
+	struct saves_wait wait;
+	bool other_shown;		/* another game's command said on the row */
+	struct saves_restore again;	/* the restore asked for */
 };
 
 /* ---- the frame limit ------------------------------------------------------ */
@@ -392,12 +396,9 @@ static void job_done(struct options *o, const struct files_progress *p)
 	/* deleted (or not all of it) */
 	if (part == PART_LAYER) {
 		ui_set_text(o->delete_value[part], "");
-		if (p->state != FILES_DONE) {
-			ui_toast(tr(S_OPT_DELETE_FAILED));
-			return;
-		}
-		view_games_reload(o->folder);	/* the game's ini without it */
-		ui_toast(tr(S_OPT_LAYER_DONE));
+		/* the game's ini without what is gone of it, all of it or not */
+		view_games_reload(o->folder);
+		ui_toast(tr(p->state == FILES_DONE ? S_OPT_LAYER_DONE : S_OPT_DELETE_FAILED));
 		find_paths(o);
 		if (!o->n_paths[PART_LAYER]) {
 			lv_obj_set_hidden(o->delete_row[PART_LAYER], true);
@@ -444,26 +445,39 @@ static void date_text(char *buf, size_t size, const char *date)
 		snprintf(buf, size, "%s", date);
 }
 
+/* The command (SAVES_LISTING, SAVES_RESTORING: o->again) asked for */
+static void saves_ask(struct options *o, const struct gui_ctx *c, enum saves_state want)
+{
+	struct saves_restore *r = NULL;
+	char *folder = NULL;
+
+	if (want == SAVES_RESTORING ? !(r = malloc(sizeof(*r))) : !(folder = strdup(o->folder)))
+		return;
+	saves_wait_begin(&o->wait, c, want);
+	o->other_shown = false;
+	ui_set_text(o->restore_value, tr(want == SAVES_RESTORING ? S_OPT_RESTORING : S_OPT_LISTING));
+	lv_obj_set_hidden(o->restore_note, true);
+	if (r) {
+		*r = o->again;
+		gui_action_post_data(ACT_SAVES_RESTORE, 0, r);
+	} else {
+		gui_action_post_data(ACT_SAVES_LIST, 0, folder);
+	}
+}
+
 static void on_copy_yes(void *ud)
 {
 	struct options *o = ud;
-	struct saves_restore *r;
 	const struct gui_ctx *c = view_ctx();
 
-	if (o->saves_wait || o->picked < 0 || o->picked >= o->n_copies || !c)
+	if (o->wait.want || o->picked < 0 || o->picked >= o->n_copies || !c)
 		return;
-	r = calloc(1, sizeof(*r));
-	if (!r)
-		return;
-	snprintf(r->folder, sizeof(r->folder), "%s", o->folder);
-	snprintf(r->path, sizeof(r->path), "%s", o->copies[o->picked].path);
+	snprintf(o->again.folder, sizeof(o->again.folder), "%s", o->folder);
+	snprintf(o->again.path, sizeof(o->again.path), "%s", o->copies[o->picked].path);
 	/* bare-backup refuses while the game runs: this one minimised is closed */
 	if (minimised_here(o))
 		view_video_set(VIDEO_NONE);
-	o->saves_wait = c->saves.seq + 1;
-	ui_set_text(o->restore_value, tr(S_OPT_RESTORING));
-	lv_obj_set_hidden(o->restore_note, true);
-	gui_action_post_data(ACT_SAVES_RESTORE, 0, r);
+	saves_ask(o, c, SAVES_RESTORING);
 }
 
 static void on_copy(lv_event_t *e)
@@ -473,7 +487,7 @@ static void on_copy(lv_event_t *e)
 	char text[1024], date[32];
 	int n;
 
-	if (o->saves_wait)
+	if (o->wait.want)
 		return;
 	for (o->picked = 0; o->picked < o->n_copies && o->copy_row[o->picked] != target; o->picked++)
 		;
@@ -491,12 +505,9 @@ static void on_restore(lv_event_t *e)
 	struct options *o = lv_event_get_user_data(e);
 	const struct gui_ctx *c = view_ctx();
 
-	if (o->saves_wait || !c)
+	if (o->wait.want || !c)
 		return;
-	o->saves_wait = c->saves.seq + 1;
-	ui_set_text(o->restore_value, tr(S_OPT_LISTING));
-	lv_obj_set_hidden(o->restore_note, true);
-	gui_action_post_data(ACT_SAVES_LIST, 0, strdup(o->folder));
+	saves_ask(o, c, SAVES_LISTING);
 }
 
 /* The copies listed (c saves) as rows under "Restore saved games" */
@@ -533,7 +544,8 @@ static void copies_show(struct options *o, const struct gui_ctx *c)
 /* The command of the screen has ended (c saves.state) */
 static void saves_done(struct options *o, const struct gui_ctx *c)
 {
-	o->saves_wait = 0;
+	char text[320];
+
 	if (c->saves.state == SAVES_LISTED) {
 		copies_show(o, c);
 		return;
@@ -553,17 +565,73 @@ static void saves_done(struct options *o, const struct gui_ctx *c)
 		return;
 	}
 	ui_set_text(o->restore_value, "");
-	ui_toast(tr(S_OPT_RESTORE_FAILED));
-	if (c->saves.result[0]) {
+	ui_toast(tr(c->saves.restore ? S_OPT_RESTORE_FAILED : S_OPT_LIST_FAILED));
+	if (c->saves.result[0] || !c->saves.restore) {
 		const char *why = c->saves.result;
 
 		if (!strncmp(why, "bare-backup: ", 13))
 			why += 13;
-		ui_set_text(o->restore_note, why);
+		if (c->saves.restore)
+			snprintf(text, sizeof(text), "%s", why);
+		else if (*why)
+			snprintf(text, sizeof(text), tr(S_OPT_LIST_FAILED_FMT), why);
+		else
+			snprintf(text, sizeof(text), "%s", tr(S_OPT_LIST_FAILED));
+		ui_set_text(o->restore_note, text);
 		lv_obj_set_hidden(o->restore_note, false);
 		/* the note above the copy chosen: that one in view again */
 		if (lv_group_get_focused(o->group))
 			lv_obj_scroll_to_view(lv_group_get_focused(o->group), LV_ANIM_OFF);
+	}
+}
+
+/* Another game's command running said on the row ("" once none runs) */
+static void saves_other(struct options *o, const struct gui_ctx *c)
+{
+	bool running = c->saves.state == SAVES_LISTING || c->saves.state == SAVES_RESTORING;
+	char text[320];
+	struct game_ref g;
+
+	if (!running || !strcmp(c->saves.folder, o->folder)) {
+		if (o->other_shown)
+			ui_set_text(o->restore_value, "");
+		o->other_shown = false;
+		return;
+	}
+	snprintf(text, sizeof(text), tr(c->saves.state == SAVES_RESTORING ? S_OPT_BUSY_RESTORE_FMT : S_OPT_BUSY_LIST_FMT),
+		 game_find(c->saves.folder, &g) ? game_title(g) : c->saves.folder);
+	ui_set_text(o->restore_value, text);
+	o->other_shown = true;
+}
+
+/* What ctx saves says of the screen's command (saves_wait_step()) */
+static void saves_follow(struct options *o, const struct gui_ctx *c)
+{
+	enum saves_state was = o->wait.want;
+
+	if (!o->restore_value)
+		return;
+	if (!was) {
+		saves_other(o, c);
+		return;
+	}
+	switch (saves_wait_step(&o->wait, c, o->folder)) {
+	case SAVES_STEP_WAIT:
+		if (o->other_shown || o->wait.want != was) {	/* this game's own runs */
+			o->other_shown = false;
+			ui_set_text(o->restore_value,
+				    tr(o->wait.want == SAVES_RESTORING ? S_OPT_RESTORING : S_OPT_LISTING));
+		}
+		break;
+	case SAVES_STEP_OTHER:
+		saves_other(o, c);
+		break;
+	case SAVES_STEP_ASK:
+		saves_ask(o, c, o->wait.want);	/* nothing runs now */
+		break;
+	case SAVES_STEP_DONE:
+		saves_done(o, c);
+		break;
 	}
 }
 
@@ -581,6 +649,15 @@ static void more_rows(struct options *o, const struct gui_ctx *c)
 		lv_obj_add_event_cb(o->restore_row, on_restore, LV_EVENT_CLICKED, o);
 		o->restore_note = note(o->list, "");
 		lv_obj_set_hidden(o->restore_note, true);
+		/* this game's command still runs (the screen left and opened
+		 * again): its end is waited for; another game's is said */
+		if ((c->saves.state == SAVES_LISTING || c->saves.state == SAVES_RESTORING) &&
+		    !strcmp(c->saves.folder, o->folder)) {
+			saves_wait_begin(&o->wait, c, c->saves.state);
+			ui_set_text(o->restore_value, tr(c->saves.state == SAVES_RESTORING ? S_OPT_RESTORING : S_OPT_LISTING));
+		} else {
+			saves_other(o, c);
+		}
 	}
 	if (game_recipes() && (size_t)snprintf(o->layer, sizeof(o->layer), "%s/%s", game_recipes(), o->folder) >=
 	    sizeof(o->layer))
@@ -666,10 +743,8 @@ static void options_update(void *self, const struct gui_ctx *ctx, uint32_t chang
 		job_done(o, &ctx->files.progress);
 	if (changed & CTX_FILES)
 		count_more(o, ctx);
-	if ((changed & CTX_SAVES) && o->saves_wait && ctx->saves.seq >= o->saves_wait &&
-	    !strcmp(ctx->saves.folder, o->folder) &&
-	    ctx->saves.state != SAVES_LISTING && ctx->saves.state != SAVES_RESTORING)
-		saves_done(o, ctx);
+	if (changed & CTX_SAVES)
+		saves_follow(o, ctx);
 	o->fps = ctx_fps_limit(ctx, o->key, o->fps_default);
 	own = ctx_fps_limit_own(ctx, o->key);
 	if (o->fps_shown == o->fps && o->own_shown == own)
