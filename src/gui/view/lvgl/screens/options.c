@@ -521,7 +521,7 @@ static void copies_show(struct options *o, const struct gui_ctx *c)
 			 o->copies[i].automatic ? ", " : "", o->copies[i].automatic ? tr(S_OPT_COPY_AUTO) : "", size);
 		v = row(o, name, true, &o->copy_row[i]);
 		ui_set_text(v, value);
-		lv_obj_move_to_index(o->copy_row[i], at + 1 + i);
+		lv_obj_move_to_index(o->copy_row[i], at + 2 + i);	/* under the result's note */
 		lv_obj_add_event_cb(o->copy_row[i], on_copy, LV_EVENT_CLICKED, o);
 		o->n_copies++;
 	}
@@ -555,8 +555,15 @@ static void saves_done(struct options *o, const struct gui_ctx *c)
 	ui_set_text(o->restore_value, "");
 	ui_toast(tr(S_OPT_RESTORE_FAILED));
 	if (c->saves.result[0]) {
-		ui_set_text(o->restore_note, c->saves.result);
+		const char *why = c->saves.result;
+
+		if (!strncmp(why, "bare-backup: ", 13))
+			why += 13;
+		ui_set_text(o->restore_note, why);
 		lv_obj_set_hidden(o->restore_note, false);
+		/* the note above the copy chosen: that one in view again */
+		if (lv_group_get_focused(o->group))
+			lv_obj_scroll_to_view(lv_group_get_focused(o->group), LV_ANIM_OFF);
 	}
 }
 

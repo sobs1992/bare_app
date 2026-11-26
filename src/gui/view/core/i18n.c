@@ -198,14 +198,12 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_OPT_LAYER_DONE]  = { "The Workshop's changes reset" RU("Правки Мастерской сброшены") },
 	[S_AUTOBACKUP]      = { "Automatic copies of saves" RU("Автокопия сохранений") },
 	[S_WEB]             = { "The device in a browser" RU("Приставка в браузере") },
-	[S_WEB_NOTE]        = { "Open the address in a computer's browser: by the USB cable as it is, over "
-				"Wi-Fi with the PIN below (the computer in the same Wi-Fi network)."
-				RU("Откройте адрес в браузере компьютера: по кабелю USB — сразу, по Wi-Fi — "
-				   "с PIN ниже (компьютер в той же сети Wi-Fi).") },
+	[S_WEB_NOTE]        = { "Open it in a computer's browser (over Wi-Fi with the PIN)."
+				RU("Откройте адрес в браузере компьютера (по Wi-Fi — с PIN).") },
 	[S_WEB_CABLE]       = { "USB cable" RU("По кабелю USB") },
 	[S_WEB_WIFI]        = { "Wi-Fi" RU("По Wi-Fi") },
 	[S_WEB_NOT_CONNECTED] = { "not connected" RU("не подключено") },
-	[S_WEB_PIN_NOTE]    = { "The PIN for Wi-Fi:" RU("PIN для входа по Wi-Fi:") },
+	[S_WEB_PIN_NOTE]    = { "PIN for Wi-Fi" RU("PIN для Wi-Fi") },
 	[S_WEB_NEW_PIN]     = { "New PIN" RU("Новый PIN") },
 	[S_WEB_PIN_MADE]    = { "A new PIN: browsers over Wi-Fi ask for it again"
 				RU("Новый PIN: браузеры по Wi-Fi спросят его заново") },

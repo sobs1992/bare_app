@@ -1,8 +1,8 @@
 /*
  * The device in a browser (SCREEN_WEB, Settings, System; ctl_web): the
  * addresses to open on a computer, by the USB cable (no PIN) and over
- * Wi-Fi (the PIN, big, below), and "New PIN" (A; the old one's sessions
- * end with it). Opening the screen makes a PIN if there is none (ACT_WEB
+ * Wi-Fi (the PIN, big, in the last row; A there: a new one, the old one's
+ * sessions end with it). Opening the screen makes a PIN if there is none (ACT_WEB
  * 0); the addresses are asked for again every few seconds (DHCP may give
  * Wi-Fi another one).
  */
@@ -87,18 +87,15 @@ static void *web_init(lv_obj_t *parent, lv_obj_t **root)
 	lv_obj_set_scroll_dir(w->list, LV_DIR_VER);
 	*root = w->scr;
 
-	note(w->list, tr(S_WEB_NOTE));
+	label = note(w->list, tr(S_WEB_NOTE));
+	lv_obj_set_style_pad_bottom(label, ui_cell() / 4, 0);
 	w->cable = row(w, tr(S_WEB_CABLE), NULL);
 	w->wifi = row(w, tr(S_WEB_WIFI), NULL);
-	label = note(w->list, tr(S_WEB_PIN_NOTE));
-	lv_obj_set_style_pad_top(label, ui_cell() / 2, 0);
-	w->pin = lv_label_create(w->list);
-	lv_obj_set_width(w->pin, LV_PCT(100));
-	lv_obj_set_style_text_align(w->pin, LV_TEXT_ALIGN_CENTER, 0);
+	/* the PIN big at the right of its row; A on it: a new one */
+	w->pin = row(w, tr(S_WEB_PIN_NOTE), &w->new_row);
 	lv_obj_set_style_text_font(w->pin, PIN_FONT, 0);
 	lv_obj_set_style_text_color(w->pin, UI_COLOR_ACCENT, 0);
-	lv_label_set_text(w->pin, "");
-	row(w, tr(S_WEB_NEW_PIN), &w->new_row);
+	lv_obj_set_style_pad_ver(w->new_row, 0, 0);
 	lv_group_add_obj(w->group, w->new_row);
 	lv_obj_add_event_cb(w->new_row, on_new, LV_EVENT_CLICKED, w);
 	lv_group_focus_obj(w->new_row);
