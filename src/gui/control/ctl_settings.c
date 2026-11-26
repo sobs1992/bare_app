@@ -1,8 +1,9 @@
 /*
  * Settings kept in the config file (CTX_SETTINGS): the UI language, the
  * games in the order they were played, the controls hint at a game's
- * start, the stream, sleeping by hibernation, each game's own controls
- * ("controls.<game_key()>") and options ("options.<game_key()>").
+ * start, the external pads' triggers ("pad_triggers=normal|swapped",
+ * anything else normal), the stream, sleeping by hibernation, each game's
+ * own controls ("controls.<game_key()>") and options ("options.<game_key()>").
  */
 #include <errno.h>
 #include <limits.h>
@@ -59,6 +60,14 @@ static void set_game_hint(bool on)
 	struct gui_ctx *c = ctx_lock();
 
 	c->settings.game_hint = on;
+	ctx_unlock(CTX_SETTINGS);
+}
+
+static void set_pad_triggers(bool swapped)
+{
+	struct gui_ctx *c = ctx_lock();
+
+	c->settings.pad_triggers_swapped = swapped;
 	ctx_unlock(CTX_SETTINGS);
 }
 
@@ -476,10 +485,12 @@ static int settings_init(const struct control_env *env)
 {
 	const char *lang = env->lang && *env->lang ? env->lang : config_get("lang");
 	const char *recent = config_get("recent");
+	const char *triggers = config_get("pad_triggers");
 
 	set_lang(lang ? lang : "en");
 	set_recent(recent ? recent : "");
 	set_game_hint(config_get_int("game_hint", 0));
+	set_pad_triggers(triggers && !strcmp(triggers, "swapped"));
 	set_stream(config_get_int("stream", 0));
 	set_hibernate(config_get_int("hibernate", 1));
 	set_lock_screen(config_get_int("lock_screen", 1));
@@ -499,6 +510,11 @@ static void settings_action(const struct gui_action *a)
 	if (a->type == ACT_SET_GAME_HINT) {
 		set_game_hint(a->arg);
 		config_set_int("game_hint", !!a->arg);
+		return;
+	}
+	if (a->type == ACT_SET_PAD_TRIGGERS) {
+		set_pad_triggers(a->arg);
+		config_set("pad_triggers", a->arg ? "swapped" : "normal");
 		return;
 	}
 	if (a->type == ACT_SET_STREAM) {

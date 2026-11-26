@@ -1270,6 +1270,17 @@ static void test_pad_driver(void)
 	mainloop_free(ml);
 }
 
+/* A copy of platforms/ogu.c's ogu_pad_keys */
+static const struct evdev_key_map keys_ogu[] = {
+	{ BTN_DPAD_UP, GP_UP }, { BTN_DPAD_DOWN, GP_DOWN },
+	{ BTN_DPAD_LEFT, GP_LEFT }, { BTN_DPAD_RIGHT, GP_RIGHT },
+	{ BTN_EAST, GP_A }, { BTN_SOUTH, GP_B }, { BTN_NORTH, GP_X }, { BTN_WEST, GP_Y },
+	{ BTN_TL, GP_L1 }, { BTN_TR, GP_R1 }, { BTN_TL2, GP_L2 }, { BTN_TR2, GP_R2 },
+	{ BTN_START, GP_F1 }, { BTN_SELECT, GP_F2 }, { BTN_THUMBL, GP_F3 }, { BTN_THUMBR, GP_F4 },
+	{ BTN_Z, GP_F3 }, { BTN_MODE, GP_F6 },
+	{ 0 }
+};
+
 /* A Joy-Con as hid-nintendo makes it (not in the charging grip): the rail's
  * SL/SR as the other half's triggers */
 static void joycon_caps(bool left, uint8_t *keys, uint8_t *abs, struct input_absinfo *ai)
@@ -1305,15 +1316,6 @@ static void joycon_caps(bool left, uint8_t *keys, uint8_t *abs, struct input_abs
  */
 static void test_joycons(void)
 {
-	static const struct evdev_key_map keys_ogu[] = {
-		{ BTN_DPAD_UP, GP_UP }, { BTN_DPAD_DOWN, GP_DOWN },
-		{ BTN_DPAD_LEFT, GP_LEFT }, { BTN_DPAD_RIGHT, GP_RIGHT },
-		{ BTN_EAST, GP_A }, { BTN_SOUTH, GP_B }, { BTN_NORTH, GP_X }, { BTN_WEST, GP_Y },
-		{ BTN_TL, GP_L1 }, { BTN_TR, GP_R1 }, { BTN_TL2, GP_L2 }, { BTN_TR2, GP_R2 },
-		{ BTN_START, GP_F1 }, { BTN_SELECT, GP_F2 }, { BTN_THUMBL, GP_F3 }, { BTN_THUMBR, GP_F4 },
-		{ BTN_Z, GP_F3 }, { BTN_MODE, GP_F6 },
-		{ 0 }
-	};
 	const struct pad_params params = { .keys = keys_ogu };
 	const struct input_id id_l = { BUS_BLUETOOTH, 0x057e, 0x2006, 0 };
 	const struct input_id id_r = { BUS_BLUETOOTH, 0x057e, 0x2007, 0 };
@@ -1426,6 +1428,181 @@ static void test_joycons(void)
 	mainloop_free(ml);
 }
 
+/* A pad of hid-generic's or xpad's kind: shoulder buttons, triggers as
+ * buttons (triggers 0), on Z/RZ beside an RX/RY stick (1, hid-playstation)
+ * or on BRAKE/GAS (2, an Xbox pad over Bluetooth) */
+static void trigger_pad_caps(int triggers, uint8_t *keys, uint8_t *abs, struct input_absinfo *ai)
+{
+	memset(keys, 0, KEY_MAX / 8 + 1);
+	memset(abs, 0, ABS_MAX / 8 + 1);
+	memset(ai, 0, sizeof(*ai) * ABS_CNT);
+	bit(keys, BTN_SOUTH), bit(keys, BTN_EAST), bit(keys, BTN_NORTH), bit(keys, BTN_WEST);
+	bit(keys, BTN_TL), bit(keys, BTN_TR), bit(keys, BTN_START), bit(keys, BTN_SELECT);
+	if (!triggers)
+		bit(keys, BTN_TL2), bit(keys, BTN_TR2);
+	bit(abs, ABS_X), bit(abs, ABS_Y), bit(abs, ABS_RX), bit(abs, ABS_RY);
+	ai[ABS_X] = ai[ABS_Y] = ai[ABS_RX] = ai[ABS_RY] =
+		(struct input_absinfo){ .minimum = -32768, .maximum = 32767 };
+	if (triggers == 1) {
+		bit(abs, ABS_Z), bit(abs, ABS_RZ);
+		ai[ABS_Z] = ai[ABS_RZ] = (struct input_absinfo){ .minimum = 0, .maximum = 255 };
+	} else if (triggers == 2) {
+		bit(abs, ABS_BRAKE), bit(abs, ABS_GAS);
+		ai[ABS_BRAKE] = ai[ABS_GAS] = (struct input_absinfo){ .minimum = 0, .maximum = 1023 };
+	}
+}
+
+/* One key or axis of slot's pad to value, what core/input holds then */
+static uint32_t pad_set(int slot, int type, int code, int value)
+{
+	struct input_event e[2];
+	int n = 0;
+
+	ev(e, &n, type, code, value);
+	CHECK(pad_test(slot, NULL, NULL, NULL, NULL, NULL, NULL, e, n));
+	return input_buttons_physical();
+}
+
+#define L1 GP_BIT(GP_L1)
+#define L2 GP_BIT(GP_L2)
+#define R1 GP_BIT(GP_R1)
+#define R2 GP_BIT(GP_R2)
+
+/*
+ * The setting pad_triggers (input_set_pad_triggers_swapped()): as they
+ * are, BTN_TL is L1; swapped, each of the four the other one of its side,
+ * analog triggers too; a change while held lets go of the old button and
+ * presses the new one; the device's own buttons never swapped; a single
+ * Joy-Con's rail by the same rule, a pair's rail still left out.
+ */
+static void test_pad_triggers(void)
+{
+	static const struct {
+		int code;
+		uint32_t normal, swapped;
+	} buttons[] = {
+		{ BTN_TL, L1, L2 }, { BTN_TL2, L2, L1 }, { BTN_TR, R1, R2 }, { BTN_TR2, R2, R1 },
+	};
+	static const struct {
+		int triggers, code, full;
+		uint32_t normal, swapped;
+	} analog[] = {
+		{ 1, ABS_Z, 255, L2, L1 }, { 1, ABS_RZ, 255, R2, R1 },
+		{ 2, ABS_BRAKE, 1023, L2, L1 }, { 2, ABS_GAS, 1023, R2, R1 },
+	};
+	const struct pad_params params = { .keys = keys_ogu };
+	const struct input_id id_l = { BUS_BLUETOOTH, 0x057e, 0x2006, 0 };
+	const struct input_id id_r = { BUS_BLUETOOTH, 0x057e, 0x2007, 0 };
+	struct input_config cfg = { .repeat_delay_ms = 400, .repeat_period_ms = 120,
+				    .stick_press = 0.5f, .stick_release = 0.3f, .stick_deadzone = 0.15f };
+	uint8_t keys[KEY_MAX / 8 + 1], abs[ABS_MAX / 8 + 1], props[INPUT_PROP_MAX / 8 + 1] = { 0 };
+	struct input_absinfo ai[ABS_CNT];
+	struct mainloop *ml = mainloop_new("triggers");
+	size_t i;
+
+	input_init(ml, &cfg, on_pad_input, NULL);
+	memset(&pev, 0, sizeof(pev));
+	CHECK(!input_pad_triggers_swapped());	/* the default: as they are */
+	trigger_pad_caps(0, keys, abs, ai);
+	CHECK(pad_test(0, &params, keys, abs, props, ai, NULL, NULL, 0));
+	/* each button alone, as they are, then swapped */
+	for (int sw = 0; sw < 2; sw++) {
+		input_set_pad_triggers_swapped(sw);
+		CHECK(input_pad_triggers_swapped() == sw);
+		for (i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++) {
+			CHECK(pad_set(0, EV_KEY, buttons[i].code, 1) == (sw ? buttons[i].swapped : buttons[i].normal));
+			CHECK(pad_set(0, EV_KEY, buttons[i].code, 0) == 0);
+		}
+	}
+	/* analog ones: past half way, the same rule */
+	for (i = 0; i < sizeof(analog) / sizeof(analog[0]); i++)
+		for (int sw = 0; sw < 2; sw++) {
+			input_set_pad_triggers_swapped(sw);
+			trigger_pad_caps(analog[i].triggers, keys, abs, ai);
+			CHECK(pad_test(1, &params, keys, abs, props, ai, NULL, NULL, 0));
+			CHECK(pad_set(1, EV_ABS, analog[i].code, analog[i].full) ==
+			      (sw ? analog[i].swapped : analog[i].normal));
+			CHECK(pad_set(1, EV_ABS, analog[i].code, 0) == 0);
+			pad_test_gone(1);
+		}
+
+	/* a change while held: swapped, BTN_TL is L2; as they are: L2 let go,
+	 * L1 pressed; let go: nothing left */
+	input_set_pad_triggers_swapped(true);
+	memset(&pev, 0, sizeof(pev));
+	CHECK(pad_set(0, EV_KEY, BTN_TL, 1) == L2 && pev.down[GP_L2] == 1);
+	input_set_pad_triggers_swapped(false);
+	CHECK(input_buttons_physical() == L1 && pev.up[GP_L2] == 1 && pev.down[GP_L1] == 1);
+	CHECK(pad_set(0, EV_KEY, BTN_TL, 0) == 0 && pev.up[GP_L1] == 1);
+	/* the other way, the right side: BTN_TR2 R2, swapped R1 */
+	memset(&pev, 0, sizeof(pev));
+	CHECK(pad_set(0, EV_KEY, BTN_TR2, 1) == R2);
+	input_set_pad_triggers_swapped(true);
+	CHECK(input_buttons_physical() == R1 && pev.up[GP_R2] == 1 && pev.down[GP_R1] == 1);
+	/* the same again: nothing happens */
+	input_set_pad_triggers_swapped(true);
+	CHECK(input_buttons_physical() == R1 && pev.down[GP_R1] == 1 && pev.up[GP_R2] == 1);
+	/* the pad goes while held: let go as what it is now */
+	pad_test_gone(0);
+	CHECK(input_buttons_physical() == 0 && pev.up[GP_R1] == 1);
+	/* L1 and L2 held together: the same two either way, no event */
+	trigger_pad_caps(0, keys, abs, ai);
+	CHECK(pad_test(0, &params, keys, abs, props, ai, NULL, NULL, 0));
+	pad_set(0, EV_KEY, BTN_TL, 1);
+	CHECK(pad_set(0, EV_KEY, BTN_TL2, 1) == (L1 | L2));
+	memset(&pev, 0, sizeof(pev));
+	input_set_pad_triggers_swapped(false);
+	CHECK(input_buttons_physical() == (L1 | L2) && !pev.up[GP_L1] && !pev.up[GP_L2]);
+	pad_set(0, EV_KEY, BTN_TL, 0);
+	CHECK(pad_set(0, EV_KEY, BTN_TL2, 0) == 0);
+
+	/* the device's own buttons: never swapped, beside a pad's that are */
+	input_set_pad_triggers_swapped(true);
+	for (int b = GP_L1; b <= GP_R2; b++) {
+		input_report_button((enum gp_button)b, true);
+		CHECK(input_buttons_physical() == GP_BIT(b));
+		input_report_button((enum gp_button)b, false);
+	}
+	input_report_button(GP_L1, true);
+	CHECK(pad_set(0, EV_KEY, BTN_TL, 1) == (L1 | L2));
+	CHECK(pad_set(0, EV_KEY, BTN_TL, 0) == L1);
+	memset(&pev, 0, sizeof(pev));
+	input_set_pad_triggers_swapped(false);	/* the device's L1 held: no event */
+	CHECK(input_buttons_physical() == L1 && !pev.up[GP_L1] && !pev.down[GP_L1]);
+	input_report_button(GP_L1, false);
+	pad_test_gone(0);
+	CHECK(input_buttons_physical() == 0);
+
+	/* a left Joy-Con alone: its rail's SL (BTN_TR) R1, swapped R2 */
+	input_set_pad_triggers_swapped(true);
+	joycon_caps(true, keys, abs, ai);
+	CHECK(pad_test(0, &params, keys, abs, props, ai, &id_l, NULL, 0));
+	CHECK(pad_set(0, EV_KEY, BTN_TR, 1) == R2);
+	CHECK(pad_set(0, EV_KEY, BTN_TR2, 1) == (R1 | R2));
+	CHECK(pad_set(0, EV_KEY, BTN_TR, 0) == R1);	/* SR: R2, swapped R1 */
+	/* the right one comes: a pair, the rail out (SR still held), each
+	 * half's own L/ZL, R/ZR swapped */
+	joycon_caps(false, keys, abs, ai);
+	CHECK(pad_test(1, &params, keys, abs, props, ai, &id_r, NULL, 0));
+	CHECK(input_buttons_physical() == 0);
+	CHECK(pad_set(0, EV_KEY, BTN_TL, 1) == L2);	/* L */
+	CHECK(pad_set(1, EV_KEY, BTN_TR2, 1) == (L2 | R1));	/* ZR */
+	CHECK(pad_set(1, EV_KEY, BTN_TL, 1) == (L2 | R1));	/* the right one's rail: nothing */
+	input_set_pad_triggers_swapped(false);
+	CHECK(input_buttons_physical() == (L1 | R2));
+	pad_test_gone(1);	/* the left one alone again: its SR held, R2 */
+	CHECK(input_buttons_physical() == (L1 | R2));
+	pad_test_gone(0);
+	CHECK(input_buttons_physical() == 0);
+	input_deinit();
+	mainloop_free(ml);
+}
+
+#undef L1
+#undef L2
+#undef R1
+#undef R2
+
 static void test_pads(void)
 {
 	struct input_config cfg = { .repeat_delay_ms = 400, .repeat_period_ms = 120,
@@ -1507,6 +1684,7 @@ int main(void)
 	test_pad_battery();
 	test_pad_driver();
 	test_joycons();
+	test_pad_triggers();
 	test_pads();
 	test_kind_error();
 	test_model();

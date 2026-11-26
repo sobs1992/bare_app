@@ -383,6 +383,21 @@ if(CONFIG_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
 	add_test(NAME headless_smoke
 		COMMAND ${CMAKE_COMMAND} -DBARE_APP=$<TARGET_FILE:bare_app>
 			-P ${CMAKE_CURRENT_SOURCE_DIR}/tests/headless_smoke.cmake)
+	# the external pads' triggers: the file, the settings row, core/input
+	if(CONFIG_VIEW_LVGL AND CONFIG_INPUT_PAD AND CONFIG_GAMES AND CONFIG_INPUT_SCRIPT)
+		set(cats 1)	# above Games on the settings screen: Screen, ...
+		foreach(c CONFIG_AUDIO CONFIG_SCREEN_BLUETOOTH)
+			if(${c})
+				math(EXPR cats "${cats} + 1")
+			endif()
+		endforeach()
+		if(CONFIG_WIFI AND CONFIG_SCREEN_WIFI)
+			math(EXPR cats "${cats} + 1")
+		endif()
+		add_test(NAME pad_triggers
+			COMMAND ${CMAKE_COMMAND} -DBARE_APP=$<TARGET_FILE:bare_app> -DDOWNS=${cats}
+				-P ${CMAKE_CURRENT_SOURCE_DIR}/tests/pad_triggers.cmake)
+	endif()
 	# a game of game_ipc_client.h, started from the menu by its game.ini
 	if(CONFIG_GAME_NATIVE AND CONFIG_VIEW_LVGL)
 		add_executable(fake_game tests/fake_game.c)

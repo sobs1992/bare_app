@@ -114,7 +114,7 @@ control делится по областям данных, а не по видж
 | `ctl_audio` | `EV_MIXER_CHANGED`, `ACT_SET_VOLUME`, `ACT_VOLUME_STEP`, `ACT_SET_AUDIO_OUT` | `CTX_AUDIO`, `NOTIFY_VOLUME`; в режиме «авто» переключает выход по штекеру |
 | `ctl_wifi` | `EV_WIFI_*`, `ACT_WIFI_*` | `CTX_WIFI` (связь, адрес, сети рядом), уведомления о подключении и неверном ключе |
 | `ctl_usb_disk` | `ACT_OPEN_SCREEN`, `ACT_BACK`, `ACT_USB_DISK` | `CTX_USB_DISK`; открывает раздел с играми компьютеру командой платформы |
-| `ctl_settings` | `ACT_SET_LANG`, `ACT_GAME_PLAYED`, `ACT_SET_GAME_HINT`, `ACT_SET_STREAM`, `ACT_SET_CONTROL`, `ACT_RESET_CONTROLS` | `CTX_SETTINGS`: язык, порядок игр, подсказка при запуске, трансляция, своё управление игр; всё хранится в файле настроек |
+| `ctl_settings` | `ACT_SET_LANG`, `ACT_GAME_PLAYED`, `ACT_SET_GAME_HINT`, `ACT_SET_PAD_TRIGGERS`, `ACT_SET_STREAM`, `ACT_SET_CONTROL`, `ACT_RESET_CONTROLS` | `CTX_SETTINGS`: язык, порядок игр, подсказка при запуске, курки внешних геймпадов, трансляция, своё управление игр; всё хранится в файле настроек |
 | `ctl_sysmon` | `ACT_SYSMON` | `CTX_SYSMON`: пока монитор открыт, раз в секунду замер `services/sysmon.c` |
 | `ctl_battery` | `ACT_GAME_ACTIVE`, `ACT_SCREEN_OFF`, `ACT_SET_CLOCK`, `ACT_SUSPEND`, `ACT_OPEN_SCREEN`, `ACT_BACK` | `CTX_BATTERY`: всё время замер батареи раз в 5 с в историю `services/battlog.c` (в `/data/battery.*`), пока `SCREEN_BATTERY` наверху — раз в секунду и сводка в контекст; стоит перед `ctl_power`, чтобы закрыть запись до сна |
 | `ctl_tasks` | `ACT_OPEN_SCREEN`, `ACT_BACK` | `CTX_TASKS`: пока `SCREEN_TASKS` наверху стека, раз в секунду замер `services/sysmon.c` и `services/tasks.c` (потоки, процессы, GPU по fdinfo); уход с экрана закрывает их (и `profiling` panfrost) |
@@ -222,6 +222,16 @@ evdev-код → `GP_*` (раскладка платформы) → UI-клав�
 hid-playstation, hid-nintendo) или Z/RZ (hid-generic: Xbox по Bluetooth, 8BitDo),
 курки — Z/RZ при RX/RY, BRAKE/GAS или кнопки; раскладку клавиш задаёт платформа
 (`pad_params.keys`).
+Настройка `pad_triggers` (`settings.pad_triggers_swapped`, ctl_settings) меняет
+местами L1↔L2 и R1↔R2 у геймпадов: ядро view отдаёт её в
+`input_set_pad_triggers_swapped()` при первом снимке контекста и при каждом
+изменении `CTX_SETTINGS`. Замена — в одном месте, в core/input над тем, что дал
+`input_report_pad()` (`pads = ∪ swap(pad_buttons[i])`), а не в драйвере: так она
+одна для кнопок, аналоговых курков и рельсы Joy-Con, никогда не трогает `phys`
+(кнопки приставки), а смена настройки сразу пересчитывает `pads` из сохранённого
+состояния каждого геймпада и `sync_state()` шлёт отпускание прежней кнопки и
+нажатие новой. Слушатель (ядро view, затем `screens/game.c` с переназначениями
+игры, `core/remap`) видит уже поменянные кнопки.
 
 ## Видео-слой
 

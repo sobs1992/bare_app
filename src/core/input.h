@@ -82,6 +82,18 @@ void input_report_axes(const float value[GP_AXIS_COUNT], uint32_t mask);
 void input_report_pad(int pad, uint32_t buttons, const float axes[GP_AXIS_COUNT]);
 
 /*
+ * The external pads' triggers (the setting pad_triggers): swapped, L1 and
+ * L2 change places on every pad, and R1 and R2 (whatever presses them:
+ * shoulder buttons, triggers as buttons or analog ones, a Joy-Con's rail),
+ * the device's own buttons never. Done here, on what input_report_pad()
+ * gives, before the listener: a game's own controls (core/remap.h) get the
+ * buttons swapped already. A change takes what the pads hold at once: a
+ * button held is let go as what it was and pressed as what it is now.
+ */
+void input_set_pad_triggers_swapped(bool swapped);
+bool input_pad_triggers_swapped(void);
+
+/*
  * Keyboards and mice (drivers/input_hid.c). While raw(false) says so (a
  * game in front that takes a keyboard, as Windows games and Heroes III do)
  * keys go to the listener as they are: GP_EV_KEY with Linux key codes;

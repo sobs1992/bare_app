@@ -471,6 +471,10 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_CHANGE]          = { "Change" RU("Изменить") },
 	[S_SET_GAMES]       = { "Games" RU("Игры") },
 	[S_GAME_HINT]       = { "Controls at the start" RU("Подсказка при запуске") },
+	[S_PAD_TRIGGERS]    = { "Triggers of external pads" RU("Курки внешних геймпадов") },
+	[S_PAD_TRIGGERS_NORMAL] = { "As they are" RU("Как есть") },
+	/* the fonts have no arrow (Noto Sans: none of U+2190..2199) */
+	[S_PAD_TRIGGERS_SWAPPED] = { "L1/L2, R1/R2 swapped" RU("L1/L2, R1/R2 наоборот") },
 	[S_ON]              = { "On" RU("Вкл.") },
 	[S_OFF]             = { "Off" RU("Выкл.") },
 	[S_CALIBRATE]       = { "Calibrate" RU("Калибровка") },

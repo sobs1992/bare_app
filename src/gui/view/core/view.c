@@ -143,8 +143,11 @@ static int prepare(void *ud)
 
 	(void)ud;
 	changed = ctx_snapshot(&vcore.snap);
-	if (changed & CTX_SETTINGS)
+	if (changed & CTX_SETTINGS) {
 		view_stream_follow();
+		/* before the listener and a game's own controls */
+		input_set_pad_triggers_swapped(vcore.snap.settings.pad_triggers_swapped);
+	}
 	if (changed & CTX_BT)
 		view_route_follow();
 	if (changed)
@@ -237,6 +240,8 @@ static void *view_thread(void *arg)
 	vcore.status = open_devices();
 	if (!vcore.status) {
 		ctx_snapshot(&vcore.snap);
+		/* the pads opened already re-reported as the setting says */
+		input_set_pad_triggers_swapped(vcore.snap.settings.pad_triggers_swapped);
 		vcore.status = vcore.be->init(vcore.display, vcore.ml);
 		if (vcore.status)
 			LOGE(TAG, "backend \"%s\" failed to start", vcore.be->name);

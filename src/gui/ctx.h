@@ -273,6 +273,9 @@ struct gui_ctx {
 		bool lock_screen;	/* the lock screen after waking up */
 		bool autobackup;	/* a copy of a game's saves after it ends (ctl_backup) */
 		int auto_sleep;		/* minutes without a press before sleep, 0 never */
+		/* the external pads' L1 <-> L2, R1 <-> R2 (the view gives it to
+		 * core/input: input_set_pad_triggers_swapped()) */
+		bool pad_triggers_swapped;
 		int ncontrols;
 		struct game_controls controls[CONTROLS_MAX];
 		int noptions;

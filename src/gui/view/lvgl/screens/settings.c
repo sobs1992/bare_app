@@ -16,7 +16,9 @@
  *   Bluetooth on, off, what is connected: opens the Bluetooth screen; the
  *             adapter (CTX_BT)
  *   Games     the controls hint when a game starts (CTX_SETTINGS); the
- *             motion sensor, plugged in or not (CTX_INPUT): opens its
+ *             external pads' triggers as they are or L1/L2, R1/R2 swapped
+ *             (CTX_SETTINGS, CONFIG_INPUT_PAD: shown with no pad too, set
+ *             beforehand); the motion sensor, plugged in or not (CTX_INPUT): opens its
  *             screen (CONFIG_INPUT_IMU)
  *   Battery   its level (CTX_POWER), the charge limit (CTX_SYSTEM, if there
  *             is a choice)
@@ -57,7 +59,7 @@
 
 enum row_id {
 	R_BRIGHTNESS, R_AUTO_SLEEP, R_VOLUME, R_VOLUME_HP, R_VOLUME_BT, R_OUTPUT, R_WIFI, R_IP, R_STREAM, R_BT, R_BT_ADAPTER,
-	R_GAME_HINT, R_MOTION, R_LANG, R_CLOCK,
+	R_GAME_HINT, R_PAD_TRIGGERS, R_MOTION, R_LANG, R_CLOCK,
 	R_HIBERNATE, R_LOCK, R_GPU, R_DEVICE, R_PLATFORM, R_UPDATE, R_MEMCAL, R_REPORT, R_AUTOBACKUP, R_WEB_MODE, R_WEB, R_BATTERY, R_CHARGE, R_INPUT_TEST, R_BENCH,
 	R_COUNT
 };
@@ -101,6 +103,7 @@ struct settings {
 	int shown_sink;		/* marked as heard now, -1 none yet */
 	enum audio_output output;
 	bool game_hint;
+	bool pad_swapped;	/* the pads' triggers, shown */
 	bool stream;
 	bool hibernate;
 	bool lock_screen;
@@ -365,6 +368,9 @@ static void row_change(struct row *r, int dir)
 		break;
 	case R_GAME_HINT:
 		gui_action_post(ACT_SET_GAME_HINT, !s->game_hint);
+		break;
+	case R_PAD_TRIGGERS:
+		gui_action_post(ACT_SET_PAD_TRIGGERS, !s->pad_swapped);
 		break;
 	case R_STREAM:
 		gui_action_post(ACT_SET_STREAM, !s->stream);
@@ -683,6 +689,9 @@ static void build_bluetooth(struct settings *s)
 static void build_games(struct settings *s)
 {
 	row_new(s, R_GAME_HINT, ROW_CHOICE, S_GAME_HINT);
+#ifdef CONFIG_INPUT_PAD
+	row_new(s, R_PAD_TRIGGERS, ROW_CHOICE, S_PAD_TRIGGERS);
+#endif
 #ifdef CONFIG_INPUT_IMU
 	row_new(s, R_MOTION, ROW_LINK, S_MOTION);	/* plugged in or not: update_motion() */
 #endif
@@ -1196,6 +1205,11 @@ static void update_games(struct settings *s, const struct gui_ctx *c)
 {
 	s->game_hint = c->settings.game_hint;
 	ui_set_text(s->rows[R_GAME_HINT].value, tr(s->game_hint ? S_ON : S_OFF));
+	if (s->rows[R_PAD_TRIGGERS].obj) {
+		s->pad_swapped = c->settings.pad_triggers_swapped;
+		ui_set_text(s->rows[R_PAD_TRIGGERS].value,
+			    tr(s->pad_swapped ? S_PAD_TRIGGERS_SWAPPED : S_PAD_TRIGGERS_NORMAL));
+	}
 }
 
 #ifdef CONFIG_INPUT_IMU

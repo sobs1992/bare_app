@@ -2,7 +2,9 @@
  * A game's own controls: which gamepad button each button of the device
  * is for that game. The view core applies it to what goes to the game
  * (screens/game.c); the buttons bare_app keeps for itself (the minimise
- * button, the quit combo, the volume) are taken before it.
+ * button, the quit combo, the volume) are taken before it. The external
+ * pads' triggers are swapped (if so: input_set_pad_triggers_swapped())
+ * before that too: the table is of the buttons the pads press then.
  *
  * Each axis of the sticks can be inverted for the game as well: the game
  * gets the axis the other way round, and the left stick's directions (the

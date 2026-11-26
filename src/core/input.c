@@ -28,8 +28,9 @@ static struct {
 	input_cb cb;
 	void *ud;
 	uint32_t phys;		/* reported by drivers */
-	uint32_t pads;		/* held on the external pads, all of them */
-	uint32_t pad_buttons[INPUT_PADS];
+	uint32_t pads;		/* held on the external pads, all of them, triggers swapped if so */
+	uint32_t pad_buttons[INPUT_PADS];	/* as each pad reports them */
+	bool pad_swap;		/* L1 <-> L2, R1 <-> R2 on the pads */
 	float pad_axes[INPUT_PADS][GP_AXIS_COUNT];
 	float own[GP_AXIS_COUNT];	/* the device's sticks after their tune */
 	uint32_t virt;		/* from the stick */
@@ -281,6 +282,40 @@ static void update_stick(int s)
 	publish_stick(s);
 }
 
+/* A pad's buttons as the listener gets them: its triggers swapped or not */
+static uint32_t pad_triggers(uint32_t b)
+{
+	const uint32_t t = GP_BIT(GP_L1) | GP_BIT(GP_L2) | GP_BIT(GP_R1) | GP_BIT(GP_R2);
+
+	if (!in.pad_swap)
+		return b;
+	return (b & ~t) | (b & GP_BIT(GP_L1) ? GP_BIT(GP_L2) : 0) | (b & GP_BIT(GP_L2) ? GP_BIT(GP_L1) : 0) |
+	       (b & GP_BIT(GP_R1) ? GP_BIT(GP_R2) : 0) | (b & GP_BIT(GP_R2) ? GP_BIT(GP_R1) : 0);
+}
+
+/* What the pads hold, all of them, to the state */
+static void pads_update(void)
+{
+	in.pads = 0;
+	for (int p = 0; p < INPUT_PADS; p++)
+		in.pads |= pad_triggers(in.pad_buttons[p]);
+	sync_state();
+}
+
+void input_set_pad_triggers_swapped(bool swapped)
+{
+	if (in.pad_swap == swapped)
+		return;
+	in.pad_swap = swapped;
+	LOGI(TAG, "the pads' triggers %s", swapped ? "swapped: L1/L2, R1/R2" : "as they are");
+	pads_update();
+}
+
+bool input_pad_triggers_swapped(void)
+{
+	return in.pad_swap;
+}
+
 void input_report_pad(int pad, uint32_t buttons, const float axes[GP_AXIS_COUNT])
 {
 	int a, s;
@@ -290,10 +325,7 @@ void input_report_pad(int pad, uint32_t buttons, const float axes[GP_AXIS_COUNT]
 	in.pad_buttons[pad] = buttons;
 	for (a = 0; a < GP_AXIS_COUNT; a++)
 		in.pad_axes[pad][a] = axes ? axes[a] : 0;
-	in.pads = 0;
-	for (s = 0; s < INPUT_PADS; s++)
-		in.pads |= in.pad_buttons[s];
-	sync_state();
+	pads_update();
 	for (s = 0; s < INPUT_STICKS; s++)
 		publish_stick(s);
 }

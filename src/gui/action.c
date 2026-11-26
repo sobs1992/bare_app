@@ -84,6 +84,7 @@ const char *action_name(enum gui_action_type type)
 	case ACT_GAME_PLAYED:    return "game-played";
 	case ACT_GAME_ACTIVE:    return "game-active";
 	case ACT_SET_GAME_HINT:  return "set-game-hint";
+	case ACT_SET_PAD_TRIGGERS: return "set-pad-triggers";
 	case ACT_SET_CONTROL:    return "set-control";
 	case ACT_RESET_CONTROLS: return "reset-controls";
 	case ACT_SET_INVERT:     return "set-invert";
