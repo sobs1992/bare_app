@@ -77,7 +77,8 @@ enum gui_action_type {
 				 * a string): its saved games copied if they changed (ctl_backup) */
 	ACT_IMPORT_SETTINGS,	/* data = the path of a file of "controls.<key>=", "options.<key>=",
 				 * "game=<key>" lines: those games' controls and options
-				 * replaced by the file's (ctl_settings) */
+				 * replaced by the file's (ctl_settings); the file renamed
+				 * FILE.taken, then removed (in) or renamed FILE.bad */
 	ACT_GAME_STATE,		/* data = struct game_state of the game running, once a second;
 				 * NULL once it has ended: <run>/state.json (ctl_state) */
 };

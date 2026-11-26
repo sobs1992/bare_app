@@ -4,9 +4,12 @@
  * start, the stream, sleeping by hibernation, each game's own controls
  * ("controls.<game_key()>") and options ("options.<game_key()>").
  */
+#include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "control.h"
 #include "core/log.h"
@@ -364,19 +367,34 @@ static const char *import_key_game(const char *k)
 /*
  * The games the file names ("game=<key>", "controls.<key>=", "options.<key>=")
  * lose their own controls and options, then get the file's: nothing else of
- * the settings changes, whatever else the file says
+ * the settings changes, whatever else the file says.
+ * The file is taken first (renamed to FILE.taken: who wrote it can still
+ * take it back by removing FILE, then nothing happens); FILE.taken is
+ * removed once the settings are in (their file is written a second later),
+ * renamed to FILE.bad if they could not be: the writer knows which
  */
-static void import_settings(const char *path)
+static void import_settings(const char *file)
 {
 	struct import im = { 0 };
 	struct import_out { char key[sizeof(CONTROLS_KEY) + GAME_KEY_LEN]; char text[256]; } *out;
-	char line[512], *k, *v;
+	char line[512], *k, *v, path[PATH_MAX], bad[PATH_MAX];
 	struct gui_ctx *c;
-	FILE *f = fopen(path, "r");
+	FILE *f;
 	int i, n_out = 0, lines = 0;
 
+	if (snprintf(path, sizeof(path), "%s.taken", file) >= (int)sizeof(path) ||
+	    snprintf(bad, sizeof(bad), "%s.bad", file) >= (int)sizeof(bad)) {
+		LOGW(TAG, "import %s: the name is too long", file);
+		return;
+	}
+	if (rename(file, path) < 0) {
+		LOGW(TAG, "import %s: %s", file, errno == ENOENT ? "taken back" : strerror(errno));
+		return;
+	}
+	f = fopen(path, "r");
 	if (!f) {
 		LOGW(TAG, "import %s: cannot be read", path);
+		rename(path, bad);
 		return;
 	}
 	while (fgets(line, sizeof(line), f)) {
@@ -392,6 +410,7 @@ static void import_settings(const char *path)
 	if (!out) {
 		fclose(f);
 		LOGW(TAG, "import %s: %s", path, im.n ? "no memory" : "no games in it");
+		rename(path, bad);
 		return;
 	}
 	/* those games' entries go, then the file's come in */
@@ -440,7 +459,8 @@ static void import_settings(const char *path)
 			config_unset(out[i].key);
 	}
 	free(out);
-	LOGI(TAG, "import %s: %d games, %d settings", path, im.n, lines);
+	unlink(path);
+	LOGI(TAG, "import %s: %d games, %d settings", file, im.n, lines);
 }
 
 static int settings_init(const struct control_env *env)

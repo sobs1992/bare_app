@@ -26,7 +26,10 @@
  *   import-settings FILE  the "controls.<key>=", "options.<key>=" lines
  *                   of FILE (as in bare_app.conf; "game=<key>" names a game
  *                   with none of them) replace those games' own controls
- *                   and options; the settings file is written by bare_app
+ *                   and options; the settings file is written by bare_app.
+ *                   FILE is renamed FILE.taken first (the writer takes it
+ *                   back by removing FILE), FILE.taken removed once the
+ *                   settings are in, renamed FILE.bad if they cannot be
  * Windows games take their own commands: bare_app_wine's CTL_PATH.
  */
 #include <errno.h>

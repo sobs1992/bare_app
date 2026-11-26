@@ -35,6 +35,7 @@ function(game_key out text)	# games.c game_key(): FNV-1a, 8 hex digits
 endfunction()
 game_key(fake "native/Fake game")
 file(WRITE "${top}/bare_app.conf" "controls.${fake}=ry=invert\ncontrols.0badc0de=lx=invert\ngame_hint=1\n")
+file(WRITE "${top}/nogames.ini" "lang=xx\n")
 file(WRITE "${top}/import.ini" "; a backup's settings\ngame=${fake}\noptions.${fake}=fps=30\nlang=xx\n")
 
 set(ENV{BARE_APP_NATIVE_DIRS} "${top}/games")
@@ -58,6 +59,8 @@ printf 'mode = 640x480\n' > "$t/games/recipes/pirates/wine.ini"
 echo "reload pirates" > "$t/ctl"; sleep 0.5
 cp "$t/run/ini/pirates.ini" "$t/snap2.ini"
 echo "import-settings $t/import.ini" > "$t/ctl"; sleep 0.5
+echo "import-settings $t/nogames.ini" > "$t/ctl"; sleep 0.5
+ls "$t" > "$t/snap4.txt"
 rm "$t/games/recipes/pirates/wine.ini"
 echo "reload" > "$t/ctl"; sleep 0.5
 ls "$t/run/ini" > "$t/snap3.txt"
@@ -104,6 +107,10 @@ want(snap2.ini "\nmode = 640x480\n")
 want(snap2.ini "\n\\[keys\\]\na = lbutton\n")
 unwanted(snap3.txt "pirates.ini")
 unwanted(snap3.json "\"has_layer\": true")
+# the import file taken (renamed .taken), then removed once the settings are in
+unwanted(snap4.txt "import.ini")
+# a file that names no games: renamed .bad, nothing changed
+want(snap4.txt "nogames.ini.bad")
 want(backup.calls "^auto fake\n")
 # the settings file after bare_app ended: the fake game's controls gone, its
 # options from the file; the other game's controls and game_hint as they
