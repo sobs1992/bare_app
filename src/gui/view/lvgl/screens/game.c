@@ -691,6 +691,9 @@ static void launch(struct game_screen *g)
 	} else if (restoring(g)) {
 		/* not over its data being written: after the restore */
 		show_message(g, tr(S_GAME_RESTORING));
+	} else if (game_log_name(g->game, text, sizeof(text)) && game_deleting(text)) {
+		/* not from a folder going away under it (the site's delete) */
+		show_message(g, tr(S_GAME_DELETING));
 	} else if (view_video_set(VIDEO_GAME) == 0) {	/* or back from minimised */
 		/* the home screen puts it first (a game of the tiles: not the
 		 * stress test, a round button) */

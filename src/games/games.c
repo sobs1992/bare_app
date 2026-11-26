@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <dirent.h>
+#include <signal.h>
 #include <sys/stat.h>
 
 #include "core/log.h"
@@ -379,6 +380,26 @@ const char *game_recipes(void)
 	const char *env = getenv("BARE_APP_RECIPES");
 
 	return env && *env ? env : recipes_dir;
+}
+
+bool game_deleting(const char *folder)
+{
+	const char *run = game_run_dir();
+	char path[PATH_MAX], buf[32] = "";
+	FILE *f;
+	long pid;
+
+	if (!run || !*run || !folder || !*folder || strchr(folder, '/') ||
+	    snprintf(path, sizeof(path), "%s/deleting/%s", run, folder) >= (int)sizeof(path))
+		return false;
+	if (!(f = fopen(path, "re")))
+		return false;
+	if (!fgets(buf, sizeof(buf), f))
+		buf[0] = '\0';
+	fclose(f);
+	pid = strtol(buf, NULL, 10);
+	/* a mark left by a server that was killed: not deleting any more */
+	return pid > 0 && (kill((pid_t)pid, 0) == 0 || errno == EPERM);
 }
 
 const char *game_effective_ini(const char *name, char *buf, size_t size)

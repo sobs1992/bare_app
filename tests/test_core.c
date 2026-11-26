@@ -1,5 +1,7 @@
 /* Host unit tests for the toolkit independent core. */
+#include <fcntl.h>
 #include <math.h>
+#include <sys/file.h>
 #include <signal.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -7,7 +9,9 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "core/bus.h"
 #include "core/frametimes.h"
+#include "hal/platform.h"
 #include "core/remap.h"
 #include "stream/rtp.h"
 #include "stream/ts.h"
@@ -5692,6 +5696,29 @@ static void web_step_test(void *ud)
 			return;
 		}
 		CHECK(t >= WEB_STOP_DELAY_MS - 100 && web_calls(w, "stop") == w->stops + 1);
+		web_next(w);
+		web_mode(WEB_MODE_ALWAYS);
+		return;
+	case 8:
+		if (!w->snap.web.running)
+			return;
+		/* a slow "stop" (3 s): the ticks meanwhile see it running and not
+		 * wanted, yet start no second script */
+		snprintf(path, sizeof(path), "%s/slow", w->root);
+		web_file(path, "");
+		web_next(w);
+		web_mode(WEB_MODE_OFF);
+		return;
+	case 9:
+		if (t < 2900) {	/* the script writes its call as it starts: not yet, or once */
+			CHECK(web_calls(w, "stop") <= w->stops + 1);
+			return;
+		}
+		if (w->snap.web.running)
+			return;
+		CHECK(web_calls(w, "stop") == w->stops + 1 && t < 7000);
+		snprintf(path, sizeof(path), "%s/slow", w->root);
+		unlink(path);
 		w->ok = true;
 		mainloop_quit(w->ml);
 		return;
@@ -5745,7 +5772,8 @@ static void test_ctl_web_service(void)
 			"case $1 in\n"
 			"up) python3 -c \"$SERVER\" $D bare-web </dev/null >/dev/null 2>&1 &\n"
 			"    echo $! > $D/bare-web.pid ;;\n"
-			"stop) kill $(cat $D/bare-web.pid) 2>/dev/null; rm -f $D/bare-web.pid ;;\nesac\n", w.root);
+			"stop) [ -e $D/slow ] && sleep 3\n"
+			"    kill $(cat $D/bare-web.pid) 2>/dev/null; rm -f $D/bare-web.pid ;;\nesac\n", w.root);
 		fclose(f);
 	}
 	chmod(script, 0755);
@@ -5816,6 +5844,164 @@ static void test_ctl_web_service(void)
 	unlink(script);
 	rmdir(w.root);
 }
+
+/* bare-web's mark of a game it deletes: bare_app does not start that game */
+static void test_game_deleting(void)
+{
+	char root[] = "/tmp/bare_app_deleting_XXXXXX", dir[300], mark[340], text[32];
+	pid_t dead;
+	FILE *f;
+
+	if (!mkdtemp(root)) {
+		CHECK(!"mkdtemp");
+		return;
+	}
+	setenv("BARE_APP_RUN", root, 1);
+	snprintf(dir, sizeof(dir), "%s/deleting", root);
+	snprintf(mark, sizeof(mark), "%s/pirates", dir);
+	CHECK(!game_deleting("pirates"));		/* no mark */
+	mkdir(dir, 0755);
+	snprintf(text, sizeof(text), "%d\n", (int)getpid());
+	if ((f = fopen(mark, "w"))) {
+		fputs(text, f);
+		fclose(f);
+	}
+	CHECK(game_deleting("pirates"));		/* its pid alive */
+	CHECK(!game_deleting("worms"));		/* another game's */
+	CHECK(!game_deleting("../deleting/pirates") && !game_deleting(""));
+	dead = fork();
+	if (dead == 0)
+		_exit(0);
+	waitpid(dead, NULL, 0);
+	if ((f = fopen(mark, "w"))) {		/* left by a server killed meanwhile */
+		fprintf(f, "%d\n", (int)dead);
+		fclose(f);
+	}
+	CHECK(!game_deleting("pirates"));
+	if ((f = fopen(mark, "w")))		/* empty, not a pid */
+		fclose(f);
+	CHECK(!game_deleting("pirates"));
+	unsetenv("BARE_APP_RUN");
+	unlink(mark);
+	rmdir(dir);
+	rmdir(root);
+}
+
+#ifdef CONFIG_SCREEN_FILES
+/* ctl_files: a game's folder deleted under game-install's lock */
+static struct gui_ctx lock_snap;
+static char lock_path[300];
+static int lock_after;		/* held when the job had ended: 1, free 0 */
+
+static int lock_held(const char *path);
+
+static void lock_tick(void *ud)
+{
+	struct mainloop *ml = ud;
+
+	ctx_snapshot(&lock_snap);
+	if (lock_snap.files.progress.state != FILES_RUNNING) {
+		lock_after = lock_held(lock_path);
+		mainloop_quit(ml);
+	}
+}
+
+static int lock_held(const char *path)
+{
+	int fd = open(path, O_RDWR | O_CREAT, 0644);
+	int r;
+
+	if (fd < 0)
+		return -1;
+	r = flock(fd, LOCK_EX | LOCK_NB) < 0;
+	close(fd);
+	return r;
+}
+
+static void lock_job(struct mainloop **ml, const char *src, bool install_lock)
+{
+	const char *paths[] = { src };
+	struct files_job *j = files_job_new(FILES_DELETE, paths, 1, NULL, 0);
+	struct gui_action a = { .type = ACT_FILES };
+	struct ml_timer *t;
+
+	j->install_lock = install_lock;
+	a.data = j;
+	ctl_files.on_action(&a);
+	free(j);
+	t = mainloop_add_timer(*ml, 20, 20, lock_tick, *ml);
+	mainloop_run(*ml);
+	mainloop_timer_cancel(*ml, t);
+	/* a loop once quit stays so: a new one for the next job */
+	ctl_files.deinit();
+	bus_deinit();
+	mainloop_free(*ml);
+	*ml = mainloop_new("files");
+	bus_init(*ml);
+}
+
+static void test_ctl_files_lock(void)
+{
+	char root[] = "/tmp/bare_app_filelock_XXXXXX", game[300], file[340], lockp[300];
+	struct platform pf = { 0 };
+	struct control_env env = { 0 };
+	struct mainloop *ml = mainloop_new("files");
+	unsigned job;
+	int fd;
+	FILE *f;
+
+	if (!mkdtemp(root)) {
+		CHECK(!"mkdtemp");
+		return;
+	}
+	snprintf(game, sizeof(game), "%s/game", root);
+	snprintf(file, sizeof(file), "%s/wine.ini", game);
+	snprintf(lockp, sizeof(lockp), "%s/game-install.lock", root);
+	snprintf(lock_path, sizeof(lock_path), "%s", lockp);
+	mkdir(game, 0755);
+	if ((f = fopen(file, "w"))) {
+		fputs("name = x\n", f);
+		fclose(f);
+	}
+	setenv("BARE_APP_INSTALL_LOCK", lockp, 1);
+	CHECK(ctx_init() == 0);
+	bus_init(ml);
+	env.ml = ml;
+	env.pf = &pf;
+	ctl_files.init(&env);
+	/* held (an install, the site's delete): refused at once, nothing deleted */
+	fd = open(lockp, O_RDWR | O_CREAT, 0644);
+	CHECK(fd >= 0 && flock(fd, LOCK_EX) == 0);
+	ctx_snapshot(&lock_snap);
+	job = lock_snap.files.job;
+	lock_job(&ml, game, true);
+	ctl_files.init(&env);
+	CHECK(lock_snap.files.job == job + 1 && lock_snap.files.progress.state == FILES_FAILED &&
+	      lock_snap.files.progress.err == EBUSY && lock_snap.files.progress.files_done == 0);
+	CHECK(access(file, F_OK) == 0);
+	/* a job that does not ask for it runs whoever holds it */
+	{
+		char other[320];
+
+		snprintf(other, sizeof(other), "%s/other", root);
+		if ((f = fopen(other, "w")))
+			fclose(f);
+		lock_job(&ml, other, false);
+		ctl_files.init(&env);
+		CHECK(lock_snap.files.progress.state == FILES_DONE && access(other, F_OK) != 0);
+	}
+	close(fd);
+	/* free: deleted, the lock let go after */
+	lock_job(&ml, game, true);
+	CHECK(lock_snap.files.progress.state == FILES_DONE && access(game, F_OK) != 0);
+	CHECK(lock_after == 0);		/* let go at the job's end */
+	bus_deinit();
+	mainloop_free(ml);
+	unsetenv("BARE_APP_INSTALL_LOCK");
+	unlink(lockp);
+	rmdir(root);
+}
+#endif
 
 /* ---- ctl_backup: a game's copies, one restored ---------------------------- */
 
@@ -6127,6 +6313,10 @@ int main(void)
 	test_ctl_web();
 	test_web_rule();
 	test_ctl_web_service();
+	test_game_deleting();
+#ifdef CONFIG_SCREEN_FILES
+	test_ctl_files_lock();
+#endif
 	test_saves_wait();
 	test_ctl_saves();
 #ifdef CONFIG_GAME_HALFLIFE

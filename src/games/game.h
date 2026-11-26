@@ -224,6 +224,9 @@ uint32_t game_list_stamp(void);
 void game_dirs_set(const char *run, const char *recipes);
 const char *game_run_dir(void);
 const char *game_recipes(void);
+/* The SDK's bare-web deletes the game of this folder now: <run>/deleting/
+ * <folder> holds a pid that is alive (the mark it writes for its job) */
+bool game_deleting(const char *folder);
 /* <run>/ini/<name> into buf, NULL if there is no run directory */
 const char *game_effective_ini(const char *name, char *buf, size_t size);
 /*

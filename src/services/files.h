@@ -65,6 +65,8 @@ struct files_job {
 	enum files_op op;
 	bool overwrite;		/* COPY, MOVE: replace what is there of the same name */
 	bool card_rw;		/* may write onto the games card (files_job_on_card()) */
+	bool install_lock;	/* under game-install's lock (ctl_files): a game's folder
+				 * deleted, not while an install or the site's delete runs */
 	char dir[PATH_MAX];
 	char name[FILES_NAME_MAX];
 	char *text;		/* SAVE: inside the block */

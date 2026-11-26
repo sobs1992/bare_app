@@ -33,6 +33,7 @@
  * folder (FILES_DELETE, the card writable for it), then the game's ini is
  * read again (view_games_reload()).
  */
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -249,6 +250,8 @@ static void post_job(struct options *o, enum part part, enum files_op op)
 	if (!j || !c)
 		return;
 	j->card_rw = true;	/* the player said yes (deleting); counting writes nothing */
+	/* the game's folder: not while an install or the site's delete runs */
+	j->install_lock = part == PART_FILES && op == FILES_DELETE;
 	o->job_part = part;
 	o->job_op = op;
 	o->job_no = c->files.job + 1;
@@ -413,6 +416,10 @@ static void job_done(struct options *o, const struct files_progress *p)
 		return;
 	}
 	ui_set_text(o->delete_value[part], "");
+	if (part == PART_FILES && p->state == FILES_FAILED && p->err == EBUSY && !p->files_done) {
+		ui_toast(tr(S_OPT_DEL_BUSY));	/* game-install's lock: nothing deleted */
+		return;
+	}
 	if (p->state == FILES_DONE)
 		ui_toast(tr(S_OPT_DATA_DELETED));
 	else

@@ -93,6 +93,10 @@ struct platform {
 	/* Installs the games copied onto the card: "<cmd> scan", "<cmd>
 	 * install PATH ..." (the SDK's /usr/bin/game-install). NULL: none. */
 	const char *game_install;
+	/* Its lock (flock): held while it installs, removes or heals, and while
+	 * the SDK's bare-web deletes a game; bare_app deletes a game's folder
+	 * under it too. NULL: none. */
+	const char *game_install_lock;
 	/* What bare_app says of the games for the device's tools (games.json,
 	 * the effective ini files: games/game.h game_run_dir()) and where the
 	 * recipes' layers are (games/ini_layer.h). NULL: none. */

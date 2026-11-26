@@ -175,6 +175,8 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_OPT_GAME_DELETED_FMT] = { "\"%s\" deleted" RU("Игра «%s» удалена") },
 	[S_OPT_DATA_DELETED] = { "Saved games and settings deleted" RU("Сохранения и настройки удалены") },
 	[S_OPT_DELETE_FAILED] = { "Could not delete all of it" RU("Не всё удалось удалить") },
+	[S_OPT_DEL_BUSY]    = { "An installation or a deletion on the site runs: delete the game once it has ended"
+				RU("Идёт установка или удаление с сайта: удалите игру, когда это закончится") },
 	[S_OPT_RESTORE]     = { "Restore saved games" RU("Восстановить сохранения") },
 	[S_OPT_LISTING]     = { "looking for copies..." RU("ищу копии...") },
 	[S_OPT_NO_COPIES]   = { "no copies" RU("копий нет") },
@@ -931,6 +933,8 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				RU("Идёт калибровка памяти: игры запустятся после её конца.") },
 	[S_GAME_RESTORING]  = { "Its saved games are being restored: start it once that has ended."
 				RU("Идёт восстановление сохранений этой игры: запустите её, когда оно закончится.") },
+	[S_GAME_DELETING]   = { "The site is deleting this game from the card."
+				RU("Сайт приставки удаляет эту игру с карты.") },
 };
 
 static int lang = LANG_EN;

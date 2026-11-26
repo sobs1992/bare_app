@@ -5,9 +5,15 @@
  * bus (EV_FILES, at most every FILES_PROGRESS_MS) into the context. One job
  * at a time: another one while it runs is refused (the screen waits for
  * the end anyway). ACT_FILES_CANCEL stops it between two pieces of work.
+ * A job that says install_lock (a game's folder deleted) runs under
+ * game-install's lock (platform game_install_lock, BARE_APP_INSTALL_LOCK
+ * instead), taken without waiting: held by an install or the site's delete,
+ * the job fails at once with EBUSY, nothing done.
  */
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
+#include <sys/file.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -28,7 +34,36 @@ static struct {
 	volatile bool cancel;
 	struct files_job *job;
 	unsigned job_no;
-} cf;
+	const char *install_lock;	/* game-install's lock file, NULL none */
+	int lock_fd;			/* held for the job, -1 none */
+} cf = { .lock_fd = -1 };
+
+static void unlock(void)
+{
+	if (cf.lock_fd >= 0)
+		close(cf.lock_fd);
+	cf.lock_fd = -1;
+}
+
+/* game-install's lock taken for the job: false if someone holds it */
+static bool lock(void)
+{
+	int fd;
+
+	if (!cf.install_lock)
+		return true;
+	fd = open(cf.install_lock, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+	if (fd < 0) {	/* no lock to keep: nothing else installs either */
+		LOGW(TAG, "%s: %s", cf.install_lock, strerror(errno));
+		return true;
+	}
+	if (flock(fd, LOCK_EX | LOCK_NB) < 0) {
+		close(fd);
+		return false;
+	}
+	cf.lock_fd = fd;
+	return true;
+}
 
 static const char *op_name(enum files_op op)
 {
@@ -88,6 +123,7 @@ static void on_progress(const struct ev *e, void *ud)
 		     (unsigned long long)p->bytes_done);
 	free(cf.job);
 	cf.job = NULL;
+	unlock();
 }
 
 static void start(const struct files_job *j)
@@ -98,9 +134,20 @@ static void start(const struct files_job *j)
 		LOGW(TAG, "%s refused: a job runs", op_name(j->op));
 		return;
 	}
-	cf.job = files_job_dup(j);
-	if (!cf.job)
+	if (j->install_lock && !lock()) {
+		LOGW(TAG, "%s refused: %s is held (an install or the site's delete)", op_name(j->op),
+		     cf.install_lock);
+		cf.job_no++;
+		p.state = FILES_FAILED;
+		p.err = EBUSY;
+		publish(&p);
 		return;
+	}
+	cf.job = files_job_dup(j);
+	if (!cf.job) {
+		unlock();
+		return;
+	}
 	cf.cancel = false;
 	cf.job_no++;
 	publish(&p);	/* the screen sees it taken at once */
@@ -110,6 +157,7 @@ static void start(const struct files_job *j)
 		publish(&p);
 		free(cf.job);
 		cf.job = NULL;
+		unlock();
 		return;
 	}
 	cf.running = true;
@@ -123,8 +171,11 @@ static int files_init(const struct control_env *env)
 
 	/* the card made writable through the platform's card-rw, where there
 	 * is one (without it, as before: the job remounts it itself) */
-	files_card_rw(env->pf->card_rw && access(env->pf->card_rw, X_OK) == 0 ? env->pf->card_rw : NULL,
-		      "/games");
+	files_card_rw(env->pf && env->pf->card_rw && access(env->pf->card_rw, X_OK) == 0 ?
+		      env->pf->card_rw : NULL, "/games");
+	cf.install_lock = getenv("BARE_APP_INSTALL_LOCK");
+	if (!cf.install_lock || !*cf.install_lock)
+		cf.install_lock = env->pf ? env->pf->game_install_lock : NULL;
 	cf.sub = bus_subscribe(EV_FILES, on_progress, NULL);
 	if (cf.sub <= 0)
 		return -1;
@@ -151,6 +202,7 @@ static void files_deinit(void)
 	}
 	free(cf.job);
 	cf.job = NULL;
+	unlock();
 	bus_unsubscribe(cf.sub);
 }
 

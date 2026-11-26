@@ -164,6 +164,7 @@ const struct platform platform_ogu = {
 	.ab_state = "/usr/sbin/ab-state",
 	.system_update = "/usr/sbin/system-update",
 	.game_install = "/usr/bin/game-install",
+	.game_install_lock = "/run/game-install.lock",
 	.run_dir = "/run/bare_app",
 	.recipes = "/games/recipes",
 	.backup = "/usr/sbin/bare-backup",
