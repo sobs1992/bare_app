@@ -5325,6 +5325,268 @@ static void test_ini_layer(void)
 }
 #endif
 
+#ifdef CONFIG_GAMES
+/* ---- ctl_web: the PIN of the device in a browser over Wi-Fi ---------------- */
+
+static bool pin_file(const char *path, char *pin)
+{
+	char buf[16] = "";
+	FILE *f = fopen(path, "r");
+	size_t n;
+
+	if (!f)
+		return false;
+	n = fread(buf, 1, sizeof(buf) - 1, f);
+	fclose(f);
+	if (n != 7 || buf[6] != '\n' || strspn(buf, "0123456789") != 6)
+		return false;
+	memcpy(pin, buf, 6);
+	pin[6] = '\0';
+	return true;
+}
+
+static void web_act(int arg, struct gui_ctx *snap)
+{
+	struct gui_action a = { .type = ACT_WEB, .arg = arg };
+
+	ctl_web.on_action(&a);
+	ctx_snapshot(snap);
+}
+
+static void test_ctl_web(void)
+{
+	char root[] = "/tmp/bare_app_web_XXXXXX", path[300], other[300], pin[8], pin2[8], tmp[320];
+	struct control_env env = { 0 };
+	struct gui_ctx snap;
+	struct stat st;
+	bool changed = false;
+	FILE *f;
+
+	if (!mkdtemp(root)) {
+		CHECK(!"mkdtemp");
+		return;
+	}
+	snprintf(path, sizeof(path), "%s/bare-web.pin", root);
+	snprintf(other, sizeof(other), "%s/other", root);
+	snprintf(tmp, sizeof(tmp), "%s.new", path);
+	CHECK(ctx_init() == 0);
+	/* none on the platform: nothing offered, nothing written */
+	unsetenv("BARE_APP_WEB_PIN");
+	ctl_web.init(&env);
+	ctx_snapshot(&snap);
+	CHECK(!snap.web.available);
+	web_act(0, &snap);
+	CHECK(access(path, F_OK) != 0);
+
+	setenv("BARE_APP_WEB_PIN", path, 1);
+	ctl_web.init(&env);
+	ctx_snapshot(&snap);
+	CHECK(snap.web.available);
+	/* the first open: one made, 0600, shown */
+	web_act(0, &snap);
+	CHECK(pin_file(path, pin));
+	CHECK(stat(path, &st) == 0 && (st.st_mode & 0777) == 0600);
+	CHECK(!strcmp(snap.web.pin, pin) && !snap.web.failed);
+	CHECK(access(tmp, F_OK) != 0);
+	/* opened again: the same one */
+	web_act(0, &snap);
+	CHECK(pin_file(path, pin2) && !strcmp(pin, pin2) && !strcmp(snap.web.pin, pin));
+	/* a new one (another, in a million: tried three times) */
+	for (int i = 0; i < 3 && !changed; i++) {
+		web_act(1, &snap);
+		changed = pin_file(path, pin2) && strcmp(pin, pin2) && !strcmp(snap.web.pin, pin2);
+	}
+	CHECK(changed);
+	CHECK(stat(path, &st) == 0 && (st.st_mode & 0777) == 0600);
+	/* not a PIN there: a new one; one with its newline only kept */
+	for (int k = 0; k < 4; k++) {
+		static const char *const bad[] = { "12345\n", "1234567\n", "abcdef\n", "12 456\n" };
+
+		if ((f = fopen(path, "w"))) {
+			fputs(bad[k], f);
+			fclose(f);
+		}
+		web_act(0, &snap);
+		CHECK(pin_file(path, pin2) && !strcmp(snap.web.pin, pin2));
+	}
+	if ((f = fopen(path, "w"))) {
+		fputs("042001\r\n", f);
+		fclose(f);
+	}
+	web_act(0, &snap);
+	CHECK(!strcmp(snap.web.pin, "042001"));
+	/* a link there: replaced by a file of its own, what it pointed at untouched */
+	unlink(path);
+	if ((f = fopen(other, "w"))) {
+		fputs("111111\n", f);
+		fclose(f);
+	}
+	CHECK(symlink(other, path) == 0);
+	web_act(0, &snap);
+	CHECK(lstat(path, &st) == 0 && S_ISREG(st.st_mode));
+	CHECK(pin_file(other, pin2) && !strcmp(pin2, "111111"));
+	CHECK(strcmp(snap.web.pin, "111111") && strlen(snap.web.pin) == 6);
+	/* cannot be written: failed, no PIN shown */
+	snprintf(path, sizeof(path), "%s/none/bare-web.pin", root);
+	setenv("BARE_APP_WEB_PIN", path, 1);
+	ctl_web.init(&env);
+	web_act(0, &snap);
+	CHECK(snap.web.failed && !snap.web.pin[0]);
+	web_act(1, &snap);
+	CHECK(snap.web.failed && !snap.web.pin[0]);
+	unsetenv("BARE_APP_WEB_PIN");
+	snprintf(path, sizeof(path), "%s/bare-web.pin", root);
+	unlink(path);
+	unlink(other);
+	rmdir(root);
+}
+
+/* ---- ctl_backup: a game's copies, one restored ---------------------------- */
+
+struct saves_wait {
+	struct mainloop *ml;
+	unsigned seq;
+	int ticks;
+};
+
+static struct gui_ctx saves_snap;	/* ctx_snapshot() copies only when something changed */
+
+static void saves_tick(void *ud)
+{
+	struct saves_wait *w = ud;
+
+	ctx_snapshot(&saves_snap);
+	if (saves_snap.saves.seq >= w->seq || ++w->ticks > 200)
+		mainloop_quit(w->ml);
+}
+
+/* the action, then a control loop (a new one: a loop once quit stays so)
+ * until the command ends (10 s at most) */
+static void saves_run(struct control_env *env, struct gui_action *a, struct gui_ctx *snap)
+{
+	struct saves_wait w = { mainloop_new("saves"), 0, 0 };
+	struct ml_timer *t;
+
+	env->ml = w.ml;
+	ctl_backup.init(env);
+	ctx_snapshot(&saves_snap);
+	w.seq = saves_snap.saves.seq + 1;
+	ctl_backup.on_action(a);
+	t = mainloop_add_timer(w.ml, 50, 50, saves_tick, &w);
+	mainloop_run(w.ml);
+	mainloop_timer_cancel(w.ml, t);
+	mainloop_free(w.ml);
+	env->ml = NULL;
+	ctx_snapshot(&saves_snap);
+	*snap = saves_snap;
+	CHECK(snap->saves.seq == w.seq);
+}
+
+static void test_ctl_saves(void)
+{
+	char root[] = "/tmp/bare_app_saves_XXXXXX", cmd[300], calls[300], line[400];
+	struct control_env env = { 0 };
+	struct gui_ctx snap;
+	struct gui_action a;
+	struct saves_restore *r;
+	FILE *f;
+
+	if (!mkdtemp(root)) {
+		CHECK(!"mkdtemp");
+		return;
+	}
+	snprintf(cmd, sizeof(cmd), "%s/bare-backup", root);
+	snprintf(calls, sizeof(calls), "%s/calls", root);
+	/* bare-backup of the test: "copies pirates" three (and a line not of
+	 * the form), any other game none; "restore": a copy named "running"
+	 * refused as bare-backup does (3, its reason on stderr) */
+	if ((f = fopen(cmd, "w"))) {
+		fprintf(f, "#!/bin/sh\necho \"$*\" >> %s\n"
+			"case \"$1 $2\" in\n"
+			"'copies pirates') printf 'data\\t/d/backups/saves-pirates-2026-11-25_09-00-00.zip\\t300\\t"
+			"2026-11-25_09-00-00\\t-\\n'\n"
+			"  printf 'card\\t/g/backups/saves-pirates-2026-11-24_08-00-00-auto.zip\\t7000\\t"
+			"2026-11-24_08-00-00\\tauto\\n'\n"
+			"  printf 'junk line\\n'\n"
+			"  printf 'card\\t/g/backups/saves-pirates-2026-11-20_10-00-00.zip\\t5\\t2026-11-20_10-00-00\\t-\\n' ;;\n"
+			"copies*) ;;\n"
+			"restore*running*) echo 'Игра pirates сейчас запущена: закройте её и повторите.' >&2; exit 3 ;;\n"
+			"restore*) echo '{\"restored\": [\"pirates\"]}' ;;\n"
+			"esac\n", calls);
+		fclose(f);
+	}
+	chmod(cmd, 0755);
+	setenv("BARE_APP_BACKUP", cmd, 1);
+	CHECK(ctx_init() == 0);
+	ctl_backup.init(&env);
+	ctx_snapshot(&saves_snap);
+	CHECK(saves_snap.saves.available);
+
+	a = (struct gui_action){ .type = ACT_SAVES_LIST, .data = strdup("pirates") };
+	saves_run(&env, &a, &snap);
+	free(a.data);
+	CHECK(snap.saves.state == SAVES_LISTED && !strcmp(snap.saves.folder, "pirates"));
+	CHECK(snap.saves.n == 3);
+	CHECK(!strcmp(snap.saves.copies[0].path, "/d/backups/saves-pirates-2026-11-25_09-00-00.zip"));
+	CHECK(!snap.saves.copies[0].card && !snap.saves.copies[0].automatic && snap.saves.copies[0].size == 300);
+	CHECK(snap.saves.copies[1].card && snap.saves.copies[1].automatic && snap.saves.copies[1].size == 7000);
+	CHECK(!strcmp(snap.saves.copies[1].date, "2026-11-24_08-00-00"));
+	CHECK(!strcmp(snap.saves.copies[2].date, "2026-11-20_10-00-00"));
+	/* another game: none */
+	a = (struct gui_action){ .type = ACT_SAVES_LIST, .data = strdup("worms") };
+	saves_run(&env, &a, &snap);
+	free(a.data);
+	CHECK(snap.saves.state == SAVES_LISTED && snap.saves.n == 0 && !strcmp(snap.saves.folder, "worms"));
+
+	r = calloc(1, sizeof(*r));
+	snprintf(r->folder, sizeof(r->folder), "pirates");
+	snprintf(r->path, sizeof(r->path), "/d/backups/saves-pirates-2026-11-25_09-00-00.zip");
+	a = (struct gui_action){ .type = ACT_SAVES_RESTORE, .data = r };
+	saves_run(&env, &a, &snap);
+	CHECK(snap.saves.state == SAVES_RESTORED);
+	snprintf(r->path, sizeof(r->path), "/d/backups/running.zip");
+	saves_run(&env, &a, &snap);
+	CHECK(snap.saves.state == SAVES_FAILED);
+	CHECK(!strcmp(snap.saves.result, "Игра pirates сейчас запущена: закройте её и повторите."));
+	/* folders and copies it never passes on: nothing runs */
+	for (int k = 0; k < 3; k++) {
+		static const char *const bad[] = { "../x", "-x", "a/b" };
+
+		a = (struct gui_action){ .type = ACT_SAVES_LIST, .data = strdup(bad[k]) };
+		ctl_backup.on_action(&a);
+		free(a.data);
+	}
+	snprintf(r->path, sizeof(r->path), "relative.zip");
+	a = (struct gui_action){ .type = ACT_SAVES_RESTORE, .data = r };
+	ctl_backup.on_action(&a);
+	usleep(300000);
+	free(r);
+	/* what ran, in order */
+	if ((f = fopen(calls, "r"))) {
+		static const char *const want[] = {
+			"copies pirates", "copies worms",
+			"restore /d/backups/saves-pirates-2026-11-25_09-00-00.zip --game pirates",
+			"restore /d/backups/running.zip --game pirates",
+		};
+		int n = 0;
+
+		while (fgets(line, sizeof(line), f)) {
+			line[strcspn(line, "\n")] = '\0';
+			CHECK(n < 4 && !strcmp(line, want[n]));
+			n++;
+		}
+		fclose(f);
+		CHECK(n == 4);
+	} else {
+		CHECK(!"calls");
+	}
+	unsetenv("BARE_APP_BACKUP");
+	unlink(cmd);
+	unlink(calls);
+	rmdir(root);
+}
+#endif
+
 int main(void)
 {
 	test_joystick();
@@ -5361,6 +5623,8 @@ int main(void)
 	test_game_labels();
 	test_wine_storage();
 	test_ini_layer();
+	test_ctl_web();
+	test_ctl_saves();
 #ifdef CONFIG_GAME_HALFLIFE
 	test_halflife_labels();
 #endif

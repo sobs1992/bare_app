@@ -21,6 +21,17 @@
  * one minimised is closed first. The game deleted, the screen goes home
  * (the tile goes with the files); its saved games deleted, it counts
  * again. Only what is there is offered.
+ *
+ * "Restore saved games" (where the platform makes copies: CTX_SAVES) lists
+ * the game's copies on the card and in the device's memory (ACT_SAVES_LIST:
+ * bare-backup copies) under it; A on one and yes restores it
+ * (ACT_SAVES_RESTORE: bare-backup restore, which refuses while the game
+ * runs: a minimised one of this game is closed first, as for deleting),
+ * the result shown under the copies, the saves counted again.
+ * "Reset the Workshop's changes" only where the game has a layer
+ * (<game_recipes()>/<folder>, games/ini_layer.h): A and yes delete that
+ * folder (FILES_DELETE, the card writable for it), then the game's ini is
+ * read again (view_games_reload()).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,8 +48,9 @@
 static const int fps_choices[] = { 20, 30, 35, 40, 50, 60, 0 };
 #define FPS_CHOICES ((int)(sizeof(fps_choices) / sizeof(fps_choices[0])))
 
-/* What the screen counts or deletes: the game's files, its saved games */
-enum part { PART_FILES, PART_DATA, PARTS };
+/* What the screen counts or deletes: the game's files, its saved games,
+ * its recipe's layer (deleted only, never counted) */
+enum part { PART_FILES, PART_DATA, PART_LAYER, PARTS };
 
 struct options {
 	struct game_ref game;
@@ -66,6 +78,15 @@ struct options {
 	unsigned job_no;
 	bool count_next[PARTS];		/* to count once no job runs */
 	enum part asked;		/* what the player was asked to delete */
+
+	char folder[128];		/* game_log_name(): bare-backup's, the layer's */
+	char layer[256];		/* <recipes>/<folder>, "" none */
+	/* the copies (CTX_SAVES): the row, those listed under it, the result */
+	lv_obj_t *restore_row, *restore_value, *restore_note;
+	lv_obj_t *copy_row[SAVES_COPIES_MAX];
+	struct saves_copy copies[SAVES_COPIES_MAX];
+	int n_copies, picked;
+	unsigned saves_wait;		/* ctx saves.seq the command runs to, 0 none */
 };
 
 /* ---- the frame limit ------------------------------------------------------ */
@@ -127,9 +148,17 @@ static void choices_make(struct options *o)
 
 static void hints(struct options *o, lv_obj_t *focused)
 {
+	bool copy = false;
+
+	for (int i = 0; i < o->n_copies; i++)
+		copy |= focused == o->copy_row[i];
 	if (focused == o->fps_row)
 		footer_set(o->footer, "X", tr(S_DEFAULT), "B", tr(S_BACK),
 			   LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, tr(S_CHANGE), NULL);
+	else if (focused == o->restore_row || copy)
+		footer_set(o->footer, "B", tr(S_BACK), "A", tr(S_OPT_PICK), NULL);
+	else if (focused == o->delete_row[PART_LAYER])
+		footer_set(o->footer, "B", tr(S_BACK), "A", tr(S_OPT_RESET), NULL);
 	else
 		footer_set(o->footer, "B", tr(S_BACK), "A", tr(S_FILES_DELETE), NULL);
 }
@@ -254,7 +283,12 @@ static void find_paths(struct options *o)
 {
 	struct stat st;
 
-	o->n_paths[PART_FILES] = o->n_paths[PART_DATA] = 0;
+	o->n_paths[PART_FILES] = o->n_paths[PART_DATA] = o->n_paths[PART_LAYER] = 0;
+	/* the layer: a folder of its own (no link) */
+	if (o->layer[0] && lstat(o->layer, &st) == 0 && S_ISDIR(st.st_mode))
+		o->paths[PART_LAYER][o->n_paths[PART_LAYER]++] = o->layer;
+	if (!o->st)
+		return;
 	if (o->st->files[0] && stat(o->st->files, &st) == 0)
 		o->paths[PART_FILES][o->n_paths[PART_FILES]++] = o->st->files;
 	for (int i = 0; i < o->st->n_data; i++)
@@ -269,7 +303,7 @@ static void on_delete_yes(void *ud)
 
 	if (o->job_part >= 0)
 		return;	/* the screen's own job runs: the row says so */
-	if (minimised_here(o))
+	if (p != PART_LAYER && minimised_here(o))
 		view_video_set(VIDEO_NONE);
 	ui_set_text(o->delete_value[p], tr(S_OPT_DELETING));
 	post_job(o, p, FILES_DELETE);
@@ -278,13 +312,20 @@ static void on_delete_yes(void *ud)
 static void on_delete(lv_event_t *e)
 {
 	struct options *o = lv_event_get_user_data(e);
-	enum part p = lv_event_get_target_obj(e) == o->delete_row[PART_FILES] ? PART_FILES : PART_DATA;
+	lv_obj_t *target = lv_event_get_target_obj(e);
+	enum part p = target == o->delete_row[PART_FILES] ? PART_FILES :
+		      target == o->delete_row[PART_LAYER] ? PART_LAYER : PART_DATA;
 	char text[1024], size[48] = "";
 	int n;
 
 	if (o->job_part >= 0 || !o->n_paths[p])
 		return;
 	o->asked = p;
+	if (p == PART_LAYER) {	/* the game's next start reads it: a minimised one runs on */
+		snprintf(text, sizeof(text), tr(S_OPT_LAYER_ASK_FMT), game_title(o->game), o->paths[p][0]);
+		ui_confirm(o->scr, text, tr(S_OPT_RESET), on_delete_yes, o);
+		return;
+	}
 	if (o->sized[p])
 		size_text(size, sizeof(size), o->size[p]);
 	if (p == PART_FILES) {
@@ -349,6 +390,21 @@ static void job_done(struct options *o, const struct files_progress *p)
 		return;
 	}
 	/* deleted (or not all of it) */
+	if (part == PART_LAYER) {
+		ui_set_text(o->delete_value[part], "");
+		if (p->state != FILES_DONE) {
+			ui_toast(tr(S_OPT_DELETE_FAILED));
+			return;
+		}
+		view_games_reload(o->folder);	/* the game's ini without it */
+		ui_toast(tr(S_OPT_LAYER_DONE));
+		find_paths(o);
+		if (!o->n_paths[PART_LAYER]) {
+			lv_obj_set_hidden(o->delete_row[PART_LAYER], true);
+			lv_group_focus_obj(o->fps_row);
+		}
+		return;
+	}
 	if (part == PART_FILES && p->state == FILES_DONE) {
 		snprintf(text, sizeof(text), tr(S_OPT_GAME_DELETED_FMT), game_title(o->game));
 		ui_toast(text);
@@ -372,6 +428,160 @@ static void job_done(struct options *o, const struct files_progress *p)
 			lv_obj_set_hidden(o->delete_row[part], true);
 		if (o->fps_row)
 			lv_group_focus_obj(o->fps_row);
+	}
+}
+
+/* ---- the copies of its saved games ---------------------------------------- */
+
+/* "2026-11-26_03-11-24" as "26.11.2026 03:11" */
+static void date_text(char *buf, size_t size, const char *date)
+{
+	int y, mo, d, h, mi, s;
+
+	if (sscanf(date, "%4d-%2d-%2d_%2d-%2d-%2d", &y, &mo, &d, &h, &mi, &s) == 6)
+		snprintf(buf, size, "%02d.%02d.%04d %02d:%02d", d, mo, y, h, mi);
+	else
+		snprintf(buf, size, "%s", date);
+}
+
+static void on_copy_yes(void *ud)
+{
+	struct options *o = ud;
+	struct saves_restore *r;
+	const struct gui_ctx *c = view_ctx();
+
+	if (o->saves_wait || o->picked < 0 || o->picked >= o->n_copies || !c)
+		return;
+	r = calloc(1, sizeof(*r));
+	if (!r)
+		return;
+	snprintf(r->folder, sizeof(r->folder), "%s", o->folder);
+	snprintf(r->path, sizeof(r->path), "%s", o->copies[o->picked].path);
+	/* bare-backup refuses while the game runs: this one minimised is closed */
+	if (minimised_here(o))
+		view_video_set(VIDEO_NONE);
+	o->saves_wait = c->saves.seq + 1;
+	ui_set_text(o->restore_value, tr(S_OPT_RESTORING));
+	lv_obj_set_hidden(o->restore_note, true);
+	gui_action_post_data(ACT_SAVES_RESTORE, 0, r);
+}
+
+static void on_copy(lv_event_t *e)
+{
+	struct options *o = lv_event_get_user_data(e);
+	lv_obj_t *target = lv_event_get_target_obj(e);
+	char text[1024], date[32];
+	int n;
+
+	if (o->saves_wait)
+		return;
+	for (o->picked = 0; o->picked < o->n_copies && o->copy_row[o->picked] != target; o->picked++)
+		;
+	if (o->picked == o->n_copies)
+		return;
+	date_text(date, sizeof(date), o->copies[o->picked].date);
+	n = snprintf(text, sizeof(text), tr(S_OPT_RESTORE_ASK_FMT), game_title(o->game), date);
+	if (minimised_here(o) && n > 0 && (size_t)n < sizeof(text))
+		snprintf(text + n, sizeof(text) - (size_t)n, "\n\n%s", tr(S_OPT_CLOSES_GAME));
+	ui_confirm(o->scr, text, tr(S_OPT_RESTORE), on_copy_yes, o);
+}
+
+static void on_restore(lv_event_t *e)
+{
+	struct options *o = lv_event_get_user_data(e);
+	const struct gui_ctx *c = view_ctx();
+
+	if (o->saves_wait || !c)
+		return;
+	o->saves_wait = c->saves.seq + 1;
+	ui_set_text(o->restore_value, tr(S_OPT_LISTING));
+	lv_obj_set_hidden(o->restore_note, true);
+	gui_action_post_data(ACT_SAVES_LIST, 0, strdup(o->folder));
+}
+
+/* The copies listed (c saves) as rows under "Restore saved games" */
+static void copies_show(struct options *o, const struct gui_ctx *c)
+{
+	int32_t at = lv_obj_get_index(o->restore_row);
+	char name[64], value[96], size[48];
+
+	for (int i = 0; i < o->n_copies; i++) {
+		lv_group_remove_obj(o->copy_row[i]);
+		lv_obj_delete(o->copy_row[i]);
+		o->copy_row[i] = NULL;
+	}
+	o->n_copies = 0;
+	for (int i = 0; i < c->saves.n && i < SAVES_COPIES_MAX; i++) {
+		lv_obj_t *v;
+
+		o->copies[i] = c->saves.copies[i];
+		date_text(name, sizeof(name), o->copies[i].date);
+		size_text(size, sizeof(size), o->copies[i].size);
+		snprintf(value, sizeof(value), "%s%s%s, %s", tr(o->copies[i].card ? S_OPT_COPY_CARD : S_OPT_COPY_MEMORY),
+			 o->copies[i].automatic ? ", " : "", o->copies[i].automatic ? tr(S_OPT_COPY_AUTO) : "", size);
+		v = row(o, name, true, &o->copy_row[i]);
+		ui_set_text(v, value);
+		lv_obj_move_to_index(o->copy_row[i], at + 1 + i);
+		lv_obj_add_event_cb(o->copy_row[i], on_copy, LV_EVENT_CLICKED, o);
+		o->n_copies++;
+	}
+	ui_set_text(o->restore_value, o->n_copies ? "" : tr(S_OPT_NO_COPIES));
+	if (o->n_copies)
+		lv_group_focus_obj(o->copy_row[0]);
+}
+
+/* The command of the screen has ended (c saves.state) */
+static void saves_done(struct options *o, const struct gui_ctx *c)
+{
+	o->saves_wait = 0;
+	if (c->saves.state == SAVES_LISTED) {
+		copies_show(o, c);
+		return;
+	}
+	if (c->saves.state == SAVES_RESTORED) {
+		ui_set_text(o->restore_value, "");
+		ui_toast(tr(S_OPT_RESTORED));
+		/* what is there now */
+		if (o->st && o->size_value[PART_DATA]) {
+			find_paths(o);
+			o->sized[PART_DATA] = false;
+			o->count_next[PART_DATA] = o->n_paths[PART_DATA] > 0;
+			if (o->n_paths[PART_DATA])
+				show_part(o, PART_DATA);
+			count_more(o, c);
+		}
+		return;
+	}
+	ui_set_text(o->restore_value, "");
+	ui_toast(tr(S_OPT_RESTORE_FAILED));
+	if (c->saves.result[0]) {
+		ui_set_text(o->restore_note, c->saves.result);
+		lv_obj_set_hidden(o->restore_note, false);
+	}
+}
+
+/* "Restore saved games" (its copies under it, the result under them), "Reset
+ * the Workshop's changes" (only with a layer) */
+static void more_rows(struct options *o, const struct gui_ctx *c)
+{
+	char name[128];
+
+	if (!o->game.def || !game_log_name(o->game, name, sizeof(name)) || !name[0])
+		return;
+	snprintf(o->folder, sizeof(o->folder), "%s", name);
+	if (c && c->saves.available) {
+		o->restore_value = row(o, tr(S_OPT_RESTORE), true, &o->restore_row);
+		lv_obj_add_event_cb(o->restore_row, on_restore, LV_EVENT_CLICKED, o);
+		o->restore_note = note(o->list, "");
+		lv_obj_set_hidden(o->restore_note, true);
+	}
+	if (game_recipes() && (size_t)snprintf(o->layer, sizeof(o->layer), "%s/%s", game_recipes(), o->folder) >=
+	    sizeof(o->layer))
+		o->layer[0] = '\0';
+	find_paths(o);
+	if (o->n_paths[PART_LAYER] && c && c->files.available) {
+		o->delete_value[PART_LAYER] = row(o, tr(S_OPT_LAYER_RESET), true, &o->delete_row[PART_LAYER]);
+		lv_obj_add_event_cb(o->delete_row[PART_LAYER], on_delete, LV_EVENT_CLICKED, o);
 	}
 }
 
@@ -430,6 +640,7 @@ static void *options_init(lv_obj_t *parent, lv_obj_t **root)
 			o->st = NULL;
 		}
 	}
+	more_rows(o, c);
 	lv_group_focus_obj(o->fps_row);
 	hints(o, o->fps_row);
 	count_more(o, c);
@@ -448,6 +659,10 @@ static void options_update(void *self, const struct gui_ctx *ctx, uint32_t chang
 		job_done(o, &ctx->files.progress);
 	if (changed & CTX_FILES)
 		count_more(o, ctx);
+	if ((changed & CTX_SAVES) && o->saves_wait && ctx->saves.seq >= o->saves_wait &&
+	    !strcmp(ctx->saves.folder, o->folder) &&
+	    ctx->saves.state != SAVES_LISTING && ctx->saves.state != SAVES_RESTORING)
+		saves_done(o, ctx);
 	o->fps = ctx_fps_limit(ctx, o->key, o->fps_default);
 	own = ctx_fps_limit_own(ctx, o->key);
 	if (o->fps_shown == o->fps && o->own_shown == own)
@@ -474,7 +689,7 @@ static void options_deinit(void *self)
 
 const struct widget_ops options_screen = {
 	.name = "options",
-	.deps = CTX_SETTINGS | CTX_FILES,
+	.deps = CTX_SETTINGS | CTX_FILES | CTX_SAVES,
 	.init = options_init,
 	.update = options_update,
 	.deinit = options_deinit,
