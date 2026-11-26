@@ -107,6 +107,14 @@ struct files_card_ops {
 	int (*remount)(const char *dir, bool rw);
 };
 void files_card_test(const struct files_card_ops *ops);
+/* The partition on dir (the card's mount point, "/games") is made writable
+ * through cmd (/usr/sbin/card-rw): "cmd begin PID" before a job writes on
+ * it, "cmd end PID" after (each begin that succeeded has its end, the job
+ * failed or cancelled too). Every job that writes there begins, the card
+ * writable now or not (another writer's end must not make it read-only
+ * under this job); without card_rw a job begins only if it is writable
+ * now. NULL cmd: remounted by the job itself as above. */
+void files_card_rw(const char *cmd, const char *dir);
 
 enum files_state {
 	FILES_IDLE,

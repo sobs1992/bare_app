@@ -57,6 +57,11 @@ struct platform {
 	/* Shares the games partition as a USB disk: "<cmd> start|status|stop"
 	 * (the SDK's /usr/sbin/usb-disk). NULL: no USB disk screen. */
 	const char *usb_disk;
+	/* The games card (/games, read-only) writable for a writer: "<cmd>
+	 * begin PID", "<cmd> end PID" (one count of writers for every tool
+	 * that writes on it; the SDK's /usr/sbin/card-rw). NULL: the file
+	 * manager remounts the card itself. */
+	const char *card_rw;
 	/* The GPU's top clock, kept per device: "<cmd> list" (the MHz to choose
 	 * from), "<cmd> get", "<cmd> set MHZ" (the SDK's /usr/sbin/gpu-freq).
 	 * NULL: no such setting. */

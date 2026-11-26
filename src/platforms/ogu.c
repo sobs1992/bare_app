@@ -150,6 +150,7 @@ const struct platform platform_ogu = {
 	.hibernate = "/usr/sbin/pm-hibernate",
 	.clock = "/usr/sbin/rtc-clock",
 	.usb_disk = "/usr/sbin/usb-disk",
+	.card_rw = "/usr/sbin/card-rw",
 	/* 666 or 800 MHz: one unit reads memory wrong under DOOM 3 at 800 */
 	.gpu_freq = "/usr/sbin/gpu-freq",
 	/* 100, 90 or 85%: kept full on the charger a battery swells */

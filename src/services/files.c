@@ -244,10 +244,17 @@ struct files_job *files_job_dup(const struct files_job *j)
 #define CARD_MAX 4	/* partitions of the card one job writes to */
 
 static struct files_card_ops card;
+static char card_rw_cmd[PATH_MAX], card_rw_dir[PATH_MAX];	/* "": none */
 
 void files_card_test(const struct files_card_ops *ops)
 {
 	card = ops ? *ops : (struct files_card_ops){ 0 };
+}
+
+void files_card_rw(const char *cmd, const char *dir)
+{
+	snprintf(card_rw_cmd, sizeof(card_rw_cmd), "%s", cmd && dir ? cmd : "");
+	snprintf(card_rw_dir, sizeof(card_rw_dir), "%s", cmd && dir ? dir : "");
 }
 
 /* dir resolved (links, ".."), or the nearest directory above it that is
@@ -347,6 +354,24 @@ static int remount(const char *dir, bool rw)
 	return WIFEXITED(st) && WEXITSTATUS(st) == 0 ? 0 : -EROFS;
 }
 
+/* "card-rw begin|end PID": 0, or -EROFS (it said no, or did not run) */
+static int card_rw_run(const char *what)
+{
+	char pid[24];
+	char *const argv[] = { card_rw_cmd, (char *)what, pid, NULL };
+	extern char **environ;
+	pid_t child;
+	int st;
+
+	snprintf(pid, sizeof(pid), "%ld", (long)getpid());
+	if (posix_spawn(&child, card_rw_cmd, NULL, NULL, argv, environ) != 0)
+		return -EROFS;
+	while (waitpid(child, &st, 0) < 0)
+		if (errno != EINTR)
+			return -EROFS;
+	return WIFEXITED(st) && WEXITSTATUS(st) == 0 ? 0 : -EROFS;
+}
+
 /* d into out[] unless it is there (n of max) */
 static void add_once(char out[][PATH_MAX], int *n, int max, const char *d)
 {
@@ -386,16 +411,22 @@ static int job_dirs(const struct files_job *j, char out[][PATH_MAX], int max)
 	return n;
 }
 
-/* The card's read-only partitions the job writes to, each once */
-static int job_card(const struct files_job *j, char out[][PATH_MAX], int max)
+/* The card's partitions the job writes to (only the read-only ones), each
+ * once */
+static int job_card_parts(const struct files_job *j, bool only_ro, char out[][PATH_MAX], int max)
 {
 	char dirs[2 * CARD_MAX][PATH_MAX], c[PATH_MAX];
 	int nd = job_dirs(j, dirs, 2 * CARD_MAX), n = 0;
 
 	for (int i = 0; i < nd; i++)
-		if (card_dir(dirs[i], c, sizeof(c)) && dir_ro(c))
+		if (card_dir(dirs[i], c, sizeof(c)) && (!only_ro || dir_ro(c)))
 			add_once(out, &n, max, c);
 	return n;
+}
+
+static int job_card(const struct files_job *j, char out[][PATH_MAX], int max)
+{
+	return job_card_parts(j, true, out, max);
 }
 
 bool files_job_on_card(const struct files_job *j)
@@ -934,8 +965,9 @@ static int run_job(struct run *r)
 void files_run(const struct files_job *j, files_progress_cb cb, void *ud, const volatile bool *cancel)
 {
 	struct run r = { .j = j, .cb = cb, .ud = ud, .cancel = cancel };
-	char rw[CARD_MAX][PATH_MAX];
-	int err = 0, nrw = 0;
+	char parts[CARD_MAX][PATH_MAX], rw[CARD_MAX][PATH_MAX];
+	bool begun = false;
+	int err = 0, nrw = 0, np;
 
 	r.p.state = FILES_RUNNING;
 	r.p.op = j->op;
@@ -947,20 +979,34 @@ void files_run(const struct files_job *j, files_progress_cb cb, void *ud, const 
 		return;
 	}
 	report(&r, true);
-	/* the card's partitions it writes to writable for it */
-	if (j->card_rw)
-		nrw = job_card(j, rw, CARD_MAX);
-	for (int i = 0; i < nrw; i++) {
-		err = remount(rw[i], true);
-		if (err) {
-			nrw = i;
-			fail(&r, -err, rw[i]);
-			break;
+	/* the card's partitions it writes to writable for it: card-rw's one
+	 * (a writer of it, also while it is writable for another one), the
+	 * others remounted here if read-only */
+	np = job_card_parts(j, false, parts, CARD_MAX);
+	for (int i = 0; i < np && !err; i++) {
+		if (card_rw_cmd[0] && !strcmp(parts[i], card_rw_dir)) {
+			if (!j->card_rw && dir_ro(parts[i]))
+				continue;	/* refused by the file system */
+			err = card_rw_run("begin");
+			if (err)
+				fail(&r, -err, parts[i]);
+			else
+				begun = true;
+			LOGI(TAG, "%s: card-rw begin%s", parts[i], err ? " refused" : "");
+		} else if (j->card_rw && dir_ro(parts[i])) {
+			err = remount(parts[i], true);
+			if (err) {
+				fail(&r, -err, parts[i]);
+				break;
+			}
+			memcpy(rw[nrw++], parts[i], PATH_MAX);
+			LOGI(TAG, "%s writable", parts[i]);
 		}
-		LOGI(TAG, "%s writable", rw[i]);
 	}
 	if (!err)
 		err = run_job(&r);
+	if (begun && card_rw_run("end"))
+		LOGW(TAG, "%s: card-rw end failed", card_rw_dir);
 	for (int i = 0; i < nrw; i++) {
 		int e = remount(rw[i], false);
 

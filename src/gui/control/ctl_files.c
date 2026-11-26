@@ -10,11 +10,13 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "control.h"
 #include "core/bus.h"
 #include "core/log.h"
 #include "gui/ctx.h"
+#include "hal/platform.h"
 #include "services/files.h"
 
 #define TAG "files"
@@ -119,7 +121,10 @@ static int files_init(const struct control_env *env)
 {
 	struct gui_ctx *c;
 
-	(void)env;
+	/* the card made writable through the platform's card-rw, where there
+	 * is one (without it, as before: the job remounts it itself) */
+	files_card_rw(env->pf->card_rw && access(env->pf->card_rw, X_OK) == 0 ? env->pf->card_rw : NULL,
+		      "/games");
 	cf.sub = bus_subscribe(EV_FILES, on_progress, NULL);
 	if (cf.sub <= 0)
 		return -1;

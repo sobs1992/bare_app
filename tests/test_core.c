@@ -3614,6 +3614,217 @@ static void test_files_card(void)
 	(void)r;
 }
 
+/* A card-rw of the test: begin/end counted in <root>/count, the card's
+ * directory writable from the first begin to the last end, each call a line
+ * "begin|end PID" in <root>/calls; <root>/refuse makes begin say no */
+static bool fcrw_ro(const char *dir)
+{
+	return !strcmp(dir, fcard.dir) && access(dir, W_OK) < 0;
+}
+
+static int fcrw_remount(const char *dir, bool rw)
+{
+	(void)dir;
+	(void)rw;
+	fcard.rw_calls++;	/* card-rw's partition: never remounted here */
+	return -EPERM;
+}
+
+/* "begin PID" lines and "end PID" lines in calls; the pid of all of them
+ * is ours */
+static void fcrw_calls(const char *calls, int *begins, int *ends, bool *ours)
+{
+	char line[128];
+	FILE *f = fopen(calls, "r");
+
+	*begins = *ends = 0;
+	*ours = true;
+	if (!f)
+		return;
+	while (fgets(line, sizeof(line), f)) {
+		char what[16];
+		long pid;
+
+		if (sscanf(line, "%15s %ld", what, &pid) != 2)
+			continue;
+		if (pid != (long)getpid())
+			*ours = false;
+		if (!strcmp(what, "begin"))
+			(*begins)++;
+		else if (!strcmp(what, "end"))
+			(*ends)++;
+	}
+	fclose(f);
+}
+
+/* The file manager's jobs through card-rw: every job that writes on the card
+ * is a writer of it (begin before, end after: failed, cancelled, or with the
+ * card writable for another writer too), none that does not write there */
+static void test_files_card_rw(void)
+{
+	char root[] = "/tmp/bare_app_cardrw_XXXXXX", p[600], q[600], state[300], data[300], cmd[300],
+	     calls[300], count[300], refuse[300];
+	struct files_card_ops ops = { state, fcrw_ro, fcrw_remount };
+	struct files_job *j;
+	struct stat st;
+	int begins, ends, r;
+	bool ours;
+	FILE *f;
+
+	if (!mkdtemp(root)) {
+		CHECK(!"mkdtemp");
+		return;
+	}
+	snprintf(fcard.dir, sizeof(fcard.dir), "%s/card", root);
+	snprintf(data, sizeof(data), "%s/data", root);
+	snprintf(state, sizeof(state), "%s/mounted", root);
+	snprintf(cmd, sizeof(cmd), "%s/card-rw", root);
+	snprintf(calls, sizeof(calls), "%s/calls", root);
+	snprintf(count, sizeof(count), "%s/count", root);
+	snprintf(refuse, sizeof(refuse), "%s/refuse", root);
+	mkdir(fcard.dir, 0755);
+	mkdir(data, 0755);
+	snprintf(p, sizeof(p), "%s/game", fcard.dir);
+	mkdir(p, 0755);
+	snprintf(p, sizeof(p), "%s/game/a.txt", fcard.dir);
+	if ((f = fopen(p, "w"))) {
+		fputs("a\n", f);
+		fclose(f);
+	}
+	snprintf(p, sizeof(p), "%s/b.txt", data);
+	if ((f = fopen(p, "w"))) {
+		fputs("b\n", f);
+		fclose(f);
+	}
+	if ((f = fopen(state, "w"))) {
+		fprintf(f, "/dev/mmcblk0p1 %s\n", fcard.dir);
+		fclose(f);
+	}
+	if ((f = fopen(cmd, "w"))) {
+		fprintf(f, "#!/bin/sh\n"
+			   "echo \"$1 $2\" >> '%s'\n"
+			   "n=$(cat '%s' 2>/dev/null || echo 0)\n"
+			   "case $1 in\n"
+			   "begin) [ -e '%s' ] && exit 1\n"
+			   "  [ $n -eq 0 ] && chmod u+w '%s' '%s/game'\n"
+			   "  echo $((n + 1)) > '%s' ;;\n"
+			   "end) n=$((n - 1)); echo $n > '%s'\n"
+			   "  [ $n -eq 0 ] && chmod u-w '%s' '%s/game' ;;\n"
+			   "esac\n"
+			   "exit 0\n",
+			calls, count, refuse, fcard.dir, fcard.dir, count, count, fcard.dir, fcard.dir);
+		fclose(f);
+	}
+	chmod(cmd, 0755);
+	snprintf(p, sizeof(p), "%s/game", fcard.dir);
+	chmod(p, 0555);
+	chmod(fcard.dir, 0555);
+	fcard.rw_calls = 0;
+	files_card_test(&ops);
+	files_card_rw(cmd, fcard.dir);
+
+	/* the card read-only, the job allowed to write there: one writer */
+	snprintf(p, sizeof(p), "%s/game", fcard.dir);
+	j = fcard_job(FILES_MKFILE, p, "new.txt", NULL);
+	CHECK(j && files_job_on_card(j));
+	if (j) {
+		j->card_rw = true;
+		files_run(j, fcard_progress, NULL, NULL);
+		fcrw_calls(calls, &begins, &ends, &ours);
+		CHECK(fcard_last.state == FILES_DONE && begins == 1 && ends == 1 && ours);
+		snprintf(q, sizeof(q), "%s/game/new.txt", fcard.dir);
+		CHECK(stat(q, &st) == 0 && fcrw_ro(fcard.dir));
+		/* not allowed: the file system says no, card-rw not asked */
+		j->card_rw = false;
+		snprintf(j->name, sizeof(j->name), "other.txt");
+		files_run(j, fcard_progress, NULL, NULL);
+		fcrw_calls(calls, &begins, &ends, &ours);
+		CHECK(fcard_last.state == FILES_FAILED && begins == 1 && ends == 1);
+		free(j);
+	}
+	/* the job fails while it writes (the name is there): begin and end */
+	j = fcard_job(FILES_MKDIR, p, "a.txt", NULL);
+	if (j) {
+		j->card_rw = true;
+		files_run(j, fcard_progress, NULL, NULL);
+		fcrw_calls(calls, &begins, &ends, &ours);
+		CHECK(fcard_last.state == FILES_FAILED && begins == 2 && ends == 2 && fcrw_ro(fcard.dir));
+		free(j);
+	}
+	/* cancelled before its first piece of work: begin and end */
+	snprintf(q, sizeof(q), "%s/game/new.txt", fcard.dir);
+	j = fcard_job(FILES_DELETE, "", NULL, q);
+	if (j) {
+		static const volatile bool cancelled = true;
+
+		j->card_rw = true;
+		files_run(j, fcard_progress, NULL, &cancelled);
+		fcrw_calls(calls, &begins, &ends, &ours);
+		CHECK(fcard_last.state == FILES_CANCELLED && begins == 3 && ends == 3 && fcrw_ro(fcard.dir));
+		free(j);
+	}
+	/* card-rw says no: the job fails before it writes, no end */
+	if ((f = fopen(refuse, "w")))
+		fclose(f);
+	j = fcard_job(FILES_DELETE, "", NULL, q);
+	if (j) {
+		j->card_rw = true;
+		files_run(j, fcard_progress, NULL, NULL);
+		fcrw_calls(calls, &begins, &ends, &ours);
+		CHECK(fcard_last.state == FILES_FAILED && fcard_last.err == EROFS && begins == 4 && ends == 3);
+		CHECK(stat(q, &st) == 0);
+		free(j);
+	}
+	unlink(refuse);
+	/* writable for another writer (the site): the job a writer too even
+	 * without card_rw, so the other one's end leaves it writable under it */
+	if ((f = fopen(count, "w"))) {
+		fputs("1\n", f);
+		fclose(f);
+	}
+	chmod(fcard.dir, 0755);
+	snprintf(p, sizeof(p), "%s/game", fcard.dir);
+	chmod(p, 0755);
+	j = fcard_job(FILES_DELETE, "", NULL, q);
+	if (j) {
+		CHECK(!files_job_on_card(j));	/* the screen does not ask */
+		files_run(j, fcard_progress, NULL, NULL);
+		fcrw_calls(calls, &begins, &ends, &ours);
+		CHECK(fcard_last.state == FILES_DONE && begins == 5 && ends == 4 && ours);
+		CHECK(stat(q, &st) < 0 && !fcrw_ro(fcard.dir));	/* the other writer's still */
+		free(j);
+	}
+	/* only reading the card, or not on it: no writer */
+	snprintf(q, sizeof(q), "%s/game/a.txt", fcard.dir);
+	j = fcard_job(FILES_COPY, data, NULL, q);
+	if (j) {
+		j->card_rw = true;
+		files_run(j, fcard_progress, NULL, NULL);
+		free(j);
+	}
+	j = fcard_job(FILES_SIZE, "", NULL, p);
+	if (j) {
+		files_run(j, fcard_progress, NULL, NULL);
+		free(j);
+	}
+	snprintf(q, sizeof(q), "%s/b.txt", data);
+	j = fcard_job(FILES_DELETE, "", NULL, q);
+	if (j) {
+		j->card_rw = true;
+		files_run(j, fcard_progress, NULL, NULL);
+		free(j);
+	}
+	fcrw_calls(calls, &begins, &ends, &ours);
+	CHECK(begins == 5 && ends == 4 && ours);
+	CHECK(fcard.rw_calls == 0);	/* card-rw's partition never remounted by the job */
+
+	files_card_rw(NULL, NULL);
+	files_card_test(NULL);
+	snprintf(p, sizeof(p), "chmod -R u+w %s; rm -rf %s", root, root);
+	r = system(p);
+	(void)r;
+}
+
 /* ---- the size of directories (FILES_SIZE) ---- */
 
 static void fsize_file(const char *dir, const char *name, size_t bytes)
@@ -5111,6 +5322,7 @@ int main(void)
 #endif
 #ifdef CONFIG_SCREEN_FILES
 	test_files_card();
+	test_files_card_rw();
 	test_files_job();
 	test_files_size();
 #endif
