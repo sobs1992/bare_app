@@ -5,8 +5,8 @@
  * sessions end with it). Opening the screen makes a PIN if there is none (ACT_WEB
  * 0); the addresses are asked for again every few seconds (DHCP may give
  * Wi-Fi another one). Where the platform starts the server (web.service),
- * a row says whether it runs: running, off in the settings, waiting for a
- * connection (automatic), starting.
+ * a row in small letters in place of the note says whether it runs: running,
+ * off in the settings, waiting for a connection (automatic), starting.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,7 +25,7 @@
 
 struct web {
 	lv_obj_t *scr, *list, *footer;
-	lv_obj_t *server, *server_row, *cable, *wifi, *pin, *new_row;
+	lv_obj_t *note, *server, *server_row, *cable, *wifi, *pin, *new_row;
 	lv_group_t *group;
 	lv_timer_t *timer;
 	unsigned made_wait;	/* ctx web.made the new PIN asked for gets, 0 none */
@@ -94,9 +94,14 @@ static void *web_init(lv_obj_t *parent, lv_obj_t **root)
 	lv_obj_set_scroll_dir(w->list, LV_DIR_VER);
 	*root = w->scr;
 
-	label = note(w->list, tr(S_WEB_NOTE));
+	label = w->note = note(w->list, tr(S_WEB_NOTE));
 	lv_obj_set_style_pad_bottom(label, ui_cell() / 4, 0);
 	w->server = row(w, tr(S_WEB_SERVER), &w->server_row);
+	/* lower than the others (small letters): the PIN below still fits on the screen */
+	lv_obj_set_style_min_height(w->server_row, 0, 0);
+	lv_obj_set_style_pad_ver(w->server_row, ui_px(6), 0);
+	for (uint32_t i = 0; i < lv_obj_get_child_count(w->server_row); i++)
+		lv_obj_set_style_text_font(lv_obj_get_child(w->server_row, (int32_t)i), UI_FONT_SMALL, 0);
 	w->cable = row(w, tr(S_WEB_CABLE), NULL);
 	w->wifi = row(w, tr(S_WEB_WIFI), NULL);
 	/* the PIN big at the right of its row; A on it: a new one */
@@ -130,7 +135,9 @@ static void web_update(void *self, const struct gui_ctx *c, uint32_t changed)
 			ui_toast(why);
 		}
 	}
+	/* the server's row in place of the note (the PIN's row fits under them) */
 	lv_obj_set_hidden(w->server_row, !c->web.service);
+	lv_obj_set_hidden(w->note, c->web.service);
 	ui_set_text(w->server, tr(c->web.running ? S_WEB_RUNNING : c->web.mode == WEB_MODE_OFF ? S_WEB_OFF_SET :
 				  c->web.mode == WEB_MODE_ALWAYS ? S_WEB_STARTING : S_WEB_WAITING));
 	if (c->web.cable[0])
