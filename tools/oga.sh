@@ -22,6 +22,10 @@ SERIAL="$SDK/scripts/oga-serial.py"
 OUT=$APP/build-oga
 BINS="bare_app bare_app_doom"
 WAD=/usr/share/games/doom/doom1.wad
+# on the board: the running bare_app's screenshot file ($BARE_APP_SHOT of its
+# environment, else /tmp/bare_app.ppm as view.c), the old one removed, then
+# SIGUSR1; prints the file once it is there
+SHOT_SH='p=$(pidof bare_app | cut -d" " -f1); [ -n "$p" ] || exit 1; s=$(tr "\0" "\n" < /proc/$p/environ | sed -n "s/^BARE_APP_SHOT=//p"); s=${s:-/tmp/bare_app.ppm}; rm -f "$s"; kill -USR1 $p && sleep 0.5 && [ -f "$s" ] && echo "$s"'
 
 build() {
 	[ -f "$HOST/share/buildroot/toolchainfile.cmake" ] ||
@@ -69,8 +73,9 @@ log)  "$SERIAL" sh "cat /tmp/bare_app.log" ;;
 wad)  push_file "${1:?IWAD file}" $WAD ;;
 shot)
 	out=${1:?file.png}
-	if "$SERIAL" sh 'kill -USR1 $(pidof bare_app) 2>/dev/null && sleep 0.5' > /dev/null; then
-		"$SERIAL" pull /tmp/bare_app.ppm "$out.ppm"
+	ppm=$("$SERIAL" sh "$SHOT_SH" | tr -d '\r' | tail -n 1) || ppm=
+	if [ -n "$ppm" ]; then
+		"$SERIAL" pull "$ppm" "$out.ppm"
 		python3 "$APP/tools/ppm2png.py" "$out.ppm" "$out" && rm -f "$out.ppm"
 	else
 		"$SERIAL" shot "$out"
