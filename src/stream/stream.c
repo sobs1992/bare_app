@@ -28,6 +28,7 @@
 #include "audio/route.h"
 #include "h264.h"
 #include "media/mailbox.h"
+#include "mp2.h"
 #include "rtp.h"
 #include "ts.h"
 
@@ -54,6 +55,10 @@
 #define RATE_UP_MS 5000
 #define IDR_MIN_MS 1000		/* between key frames the players ask for */
 #define STATS_MS 10000		/* the players' reports into the log */
+/* A browser (through the web service, which asks for it on 127.0.0.1):
+ * GET /live.ts on the same port, the transport stream alone over HTTP */
+#define HTTP_PATH "/live.ts"
+#define HTTP_STUCK_MS 5000	/* its socket without room that long: it is gone */
 
 /*
  * TRACK_TS: both in an MPEG transport stream, for a player that SETUPs the
@@ -84,6 +89,11 @@ struct client {
 	uint64_t seen_ms;	/* now_ms() of its last request or RTCP */
 	struct sockaddr_in peer;
 	struct track_out out[TRACKS];
+	/* a browser's (GET /live.ts): the TS of st.ts_http, no RTSP; it plays
+	 * once the sound for browsers is settled (http_follow()) */
+	bool http;
+	bool http_key;		/* the picture from the next key frame: it joined or missed one */
+	uint64_t stuck_ms;	/* now_ms() since its socket has had no room, 0: it has */
 };
 
 static struct {
@@ -103,6 +113,13 @@ static struct {
 	struct rtp_track track[TRACKS];
 	struct ts_mux ts;
 	uint64_t ts_audio_pts;	/* 90 kHz, of the next sound PES */
+	/* the browsers': Layer II (mp2.h) or no sound, the same while any watches */
+	struct ts_mux ts_http;
+	struct mp2 *mp2;	/* loaded while browsers watch and the sound comes */
+	bool mp2_failed;	/* it did not load or broke: no sound for browsers until the next start */
+	bool mp2_anchored;
+	int64_t mp2_t0;		/* 90 kHz of the encoder's sample 0 */
+	uint64_t mp2_clock;	/* the PCR of the chunk being fed */
 	uint64_t t0;		/* now_us() of RTP time 0 */
 	bool want_idr;
 	int enc_width, enc_height;	/* of the encoder's frames */
@@ -156,18 +173,26 @@ static void send_to(void *ud, const uint8_t *pkt, size_t len)
 	}
 }
 
-/* Room for bytes in a TCP client's socket (UDP: always) */
-static bool room(struct client *c, int track, size_t bytes)
+/* Room for bytes in a TCP socket. SO_SNDBUF says twice what was set, the
+ * kernel's own share of it too: strict takes the half, the bytes that
+ * surely go in without a short write */
+static bool sock_room(int fd, size_t bytes, bool strict)
 {
 	int queued = 0, sndbuf = SNDBUF;
 	socklen_t len = sizeof(sndbuf);
 
-	if (!c->out[track].tcp)
+	if (ioctl(fd, SIOCOUTQ, &queued) < 0)
 		return true;
-	if (ioctl(c->fd, SIOCOUTQ, &queued) < 0)
-		return true;
-	getsockopt(c->fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, &len);
-	return (size_t)(sndbuf - queued) > bytes + bytes / 8 + 1024;
+	getsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, &len);
+	if (strict)
+		sndbuf /= 2;
+	return sndbuf - queued > 0 && (size_t)(sndbuf - queued) > bytes + bytes / 8 + 1024;
+}
+
+/* Room for bytes in a TCP client's socket (UDP: always) */
+static bool room(struct client *c, int track, size_t bytes)
+{
+	return !c->out[track].tcp || sock_room(c->fd, bytes, false);
 }
 
 static uint64_t unix_us(void)
@@ -241,6 +266,83 @@ static void ts_send(void *ud, const uint8_t *packets, size_t len)
 		if (c->fd >= 0 && c->playing && c->out[TRACK_TS].set && room(c, TRACK_TS, n))
 			send_to(&d, st.frame, n);
 	}
+}
+
+/* ---- browsers (GET /live.ts) ----------------------------------------- */
+
+/* A browser that plays (lock held) */
+static bool http_playing(const struct client *c)
+{
+	return c->fd >= 0 && c->http && c->playing && !c->broken;
+}
+
+static bool http_any(void)
+{
+	for (int i = 0; i < MAX_CLIENTS; i++)
+		if (http_playing(&st.clients[i]))
+			return true;
+	return false;
+}
+
+/* The TS packets of n bytes of a PES and the PSI before it */
+static size_t ts_bytes(size_t n)
+{
+	return (n + 14 + TS_PACKET - 4) / (TS_PACKET - 4) * TS_PACKET + 2 * TS_PACKET;
+}
+
+/* Its socket has room for bytes; else it is stuck from now (closed after
+ * HTTP_STUCK_MS without room) */
+static bool http_room(struct client *c, size_t bytes)
+{
+	if (sock_room(c->fd, bytes, true)) {
+		c->stuck_ms = 0;
+		return true;
+	}
+	if (!c->stuck_ms)
+		c->stuck_ms = now_ms();
+	return false;
+}
+
+/* A group of TS packets to the browsers of the mask, as they are (lock
+ * held): a short write would cut the stream mid-packet, the browser is
+ * dropped */
+static void http_send(void *ud, const uint8_t *packets, size_t len)
+{
+	const unsigned *mask = ud;
+
+	for (int i = 0; i < MAX_CLIENTS; i++) {
+		struct client *c = &st.clients[i];
+
+		if (!(*mask & 1u << i) || !http_playing(c))
+			continue;
+		if (send(c->fd, packets, len, MSG_NOSIGNAL | MSG_DONTWAIT) != (ssize_t)len)
+			c->broken = true;
+	}
+}
+
+/* A Layer II frame of the sound (pts in samples) to the browsers (lock held) */
+static void mp2_out(void *ud, const uint8_t *data, size_t size, int64_t pts)
+{
+	int64_t at, off;
+	unsigned mask = 0;
+
+	(void)ud;
+	if (!st.mp2_anchored) {
+		st.mp2_t0 = (int64_t)st.mp2_clock - pts * 90000 / MP2_RATE;
+		st.mp2_anchored = true;
+	}
+	at = st.mp2_t0 + pts * 90000 / MP2_RATE;
+	/* the sound's own count of time, kept near the clock (as LPCM's) */
+	off = at - (int64_t)st.mp2_clock;
+	if (off < -TS_DELAY || off > TS_DELAY) {
+		st.mp2_t0 -= off;
+		at -= off;
+	}
+	for (int i = 0; i < MAX_CLIENTS; i++)
+		if (http_playing(&st.clients[i]) && http_room(&st.clients[i], ts_bytes(size)))
+			mask |= 1u << i;
+	if (mask)
+		ts_mp2(&st.ts_http, data, size, (uint64_t)at + TS_DELAY, st.mp2_clock, http_send, &mask);
 }
 
 static void make_sprop(void);
@@ -464,6 +566,41 @@ static void encode_and_send(void)
 		ts_video(&st.ts, au, size, idr, params, params_size, clock + TS_DELAY, clock, ts_send,
 			 &rtp_time);
 	}
+	if (http_any()) {
+		uint64_t clock = clock90(now);
+		const uint8_t *params = NULL;
+		size_t params_size = 0;
+		unsigned mask = 0;
+		bool key = false;
+
+		if (idr && h264_params(st.enc, &params, &params_size) < 0)
+			params = NULL;
+		for (i = 0; i < MAX_CLIENTS; i++) {
+			struct client *c = &st.clients[i];
+
+			if (!http_playing(c))
+				continue;
+			if (c->http_key && !idr) {
+				key = true;	/* not yet: its picture starts at a key frame */
+				continue;
+			}
+			if (!http_room(c, ts_bytes(size + params_size))) {
+				/* the frame missed: whole frames only, from a key frame on */
+				c->http_key = key = true;
+				rate_down("a browser falls behind");
+				continue;
+			}
+			c->http_key = false;
+			mask |= 1u << i;
+		}
+		if (key && now / 1000 - st.idr_ms >= IDR_MIN_MS) {
+			st.idr_ms = now / 1000;
+			st.want_idr = true;
+		}
+		if (mask)
+			ts_video(&st.ts_http, au, size, idr, params, params_size, clock + TS_DELAY, clock,
+				 http_send, &mask);
+	}
 	if (st.cut) {
 		/* the players got a broken picture: a key frame, less to send */
 		st.cut = false;
@@ -673,6 +810,45 @@ static void client_close(struct client *c)
 	c->fd = -1;
 }
 
+static void http_reply(struct client *c, const char *status)
+{
+	char out[256];
+	int n = snprintf(out, sizeof(out),
+			 "HTTP/1.1 %s\r\nServer: bare_app\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+			 status);
+
+	if (n > 0 && (size_t)n < sizeof(out))
+		send(c->fd, out, (size_t)n, MSG_NOSIGNAL);
+}
+
+/*
+ * GET of a browser (lock held); false: close the connection. Only from
+ * 127.0.0.1: the device's web service asks for it behind its own gate and
+ * PIN, which a browser on Wi-Fi would pass by otherwise. It plays once
+ * http_follow() has settled the sound.
+ */
+static bool http_get(struct client *c, const char *url)
+{
+	size_t len = strcspn(url, "?");
+
+	if (c->peer.sin_addr.s_addr != htonl(INADDR_LOOPBACK)) {
+		LOGW(TAG, "%s: GET %s refused: for the device's own web service only", inet_ntoa(c->peer.sin_addr),
+		     url);
+		http_reply(c, "403 Forbidden");
+		return false;
+	}
+	if (len != strlen(HTTP_PATH) || strncmp(url, HTTP_PATH, len)) {
+		http_reply(c, "404 Not Found");
+		return false;
+	}
+	if (c->session || c->playing || c->http) {
+		http_reply(c, "400 Bad Request");	/* an RTSP player's connection, or twice */
+		return false;
+	}
+	c->http = true;
+	return true;
+}
+
 /* One request (lock held); false: close the connection */
 static bool request(struct client *c, char *req)
 {
@@ -693,7 +869,9 @@ static bool request(struct client *c, char *req)
 		base[len - 7] = '\0';
 	else if (len > 7 && !strcmp(base + len - 7, "/track2"))
 		base[len - 7] = '\0';
-	if (!strcmp(method, "OPTIONS")) {
+	if (!strcmp(method, "GET")) {
+		return http_get(c, url);
+	} else if (!strcmp(method, "OPTIONS")) {
 		reply(c, 200, "OK", cseq,
 		      "Public: OPTIONS, DESCRIBE, SETUP, PLAY, PAUSE, TEARDOWN, GET_PARAMETER\r\n", NULL);
 	} else if (!strcmp(method, "DESCRIBE")) {
@@ -739,6 +917,10 @@ static void client_input(struct client *c)
 		char *end;
 		size_t used;
 
+		if (c->http) {	/* a browser says nothing more: its close is what counts */
+			c->in_len = 0;
+			break;
+		}
 		if (c->in[0] == '$') {
 			if (c->in_len < 4)
 				break;
@@ -792,6 +974,86 @@ static void accept_client(void)
 	LOGI(TAG, "%s connected", inet_ntoa(peer.sin_addr));
 }
 
+/*
+ * The sound for browsers (net thread, lock not held: loading libavcodec
+ * takes a while, the route's thread is not held up by it): loaded for the
+ * first browser when the sound comes, unloaded after the last; the browsers
+ * that asked play from here, with the program the ones watching have
+ * (Layer II or no sound: it does not change under a player).
+ */
+static void http_follow(void)
+{
+	bool waiting = false, any = false, load;
+	struct mp2 *old = NULL, *e = NULL;
+	int i, joined;
+
+	pthread_mutex_lock(&st.lock);
+	for (i = 0; i < MAX_CLIENTS; i++) {
+		const struct client *c = &st.clients[i];
+
+		if (c->fd < 0 || !c->http || c->broken)
+			continue;
+		any = true;
+		waiting |= !c->playing;
+	}
+	if (!any && st.mp2) {
+		old = st.mp2;
+		st.mp2 = NULL;
+	}
+	load = waiting && !st.mp2 && !old && st.audio_ok && !st.mp2_failed;
+	pthread_mutex_unlock(&st.lock);
+	if (old) {
+		mp2_close(old);
+		LOGI(TAG, "no browser watches: Layer II unloaded");
+	}
+	if (!waiting)
+		return;
+	if (load) {
+		e = mp2_open(NULL);
+		if (!e)
+			LOGW(TAG, "browsers get the picture without sound");
+	}
+	pthread_mutex_lock(&st.lock);
+	if (load) {
+		st.mp2 = e;
+		st.mp2_failed = !e;
+		st.mp2_anchored = false;
+	}
+	if (!http_any())
+		ts_init(&st.ts_http, st.mp2 ? TS_SOUND_MP2 : TS_SOUND_NONE);
+	joined = 0;
+	for (i = 0; i < MAX_CLIENTS; i++) {
+		static const char ok[] = "HTTP/1.1 200 OK\r\nServer: bare_app\r\nContent-Type: video/mp2t\r\n"
+					 "Cache-Control: no-cache\r\nConnection: close\r\n\r\n";
+		struct client *c = &st.clients[i];
+
+		if (c->fd < 0 || !c->http || c->broken || c->playing)
+			continue;
+		if (send(c->fd, ok, sizeof(ok) - 1, MSG_NOSIGNAL | MSG_DONTWAIT) != (ssize_t)sizeof(ok) - 1) {
+			c->broken = true;
+			continue;
+		}
+		c->playing = true;
+		c->http_key = true;
+		atomic_fetch_add(&st.viewers, 1);
+		st.want_idr = true;
+		joined++;
+		LOGI(TAG, "%s plays (a browser, MPEG-TS over HTTP%s)", inet_ntoa(c->peer.sin_addr),
+		     st.ts_http.sound == TS_SOUND_MP2 ? ", Layer II sound" : ", no sound");
+	}
+	/* PAT and PMT first, now: the next frame may not be for it (it waits for
+	 * a key frame), the next sound would be; to all, their counts go on */
+	if (joined) {
+		unsigned mask = 0;
+
+		for (i = 0; i < MAX_CLIENTS; i++)
+			if (http_playing(&st.clients[i]))
+				mask |= 1u << i;
+		ts_psi(&st.ts_http, clock90(now_us()), http_send, &mask);
+	}
+	pthread_mutex_unlock(&st.lock);
+}
+
 static void *net_thread(void *ud)
 {
 	struct pollfd pfd[3 + 2 * TRACKS + MAX_CLIENTS];
@@ -832,7 +1094,12 @@ static void *net_thread(void *ud)
 
 			if (c->fd >= 0 && pfd[3 + 2 * TRACKS + i].revents && pfd[3 + 2 * TRACKS + i].fd == c->fd)
 				client_input(c);
-			if (c->fd >= 0 && now_ms() - c->seen_ms > SILENT_MS) {
+			if (c->fd >= 0 && c->http && c->stuck_ms && now_ms() - c->stuck_ms > HTTP_STUCK_MS) {
+				LOGI(TAG, "%s: a browser takes nothing for %d s", inet_ntoa(c->peer.sin_addr),
+				     HTTP_STUCK_MS / 1000);
+				c->broken = true;
+			}
+			if (c->fd >= 0 && !c->http && now_ms() - c->seen_ms > SILENT_MS) {
 				LOGI(TAG, "%s: not a word for %d s", inet_ntoa(c->peer.sin_addr), SILENT_MS / 1000);
 				c->broken = true;
 			}
@@ -851,6 +1118,7 @@ static void *net_thread(void *ud)
 			}
 		}
 		pthread_mutex_unlock(&st.lock);
+		http_follow();
 		if (pfd[2].revents)
 			encode_and_send();
 	}
@@ -886,6 +1154,17 @@ static void on_audio(const int16_t *buf, int count, void *ud)
 			st.ts_audio_pts = clock;
 		ts_audio(&st.ts, buf, count, st.ts_audio_pts + TS_DELAY, clock, ts_send, &rtp_time);
 		st.ts_audio_pts += (uint64_t)count * 90000 / AUDIO_RATE;
+	}
+	if (st.mp2 && st.ts_http.sound == TS_SOUND_MP2 && http_any()) {
+		st.mp2_clock = clock90(st.audio_at);
+		if (mp2_feed(st.mp2, buf, count, mp2_out, NULL) < 0) {
+			/* their players wait for sound that does not come: they go */
+			LOGW(TAG, "Layer II fails: the browsers are dropped");
+			st.mp2_failed = true;
+			for (i = 0; i < MAX_CLIENTS; i++)
+				if (st.clients[i].http)
+					st.clients[i].broken = true;
+		}
 	}
 	pthread_mutex_unlock(&st.lock);
 }
@@ -957,6 +1236,7 @@ int stream_start(const struct stream_config *cfg)
 		LOGW(TAG, "no sound in the stream: the loopback does not open");
 	ts_init(&st.ts, st.audio_ok ? TS_SOUND_LPCM : TS_SOUND_NONE);
 	st.ts_audio_pts = 0;
+	st.mp2_failed = false;
 	atomic_store(&st.running, true);
 	st.net_on = pthread_create(&st.net, NULL, net_thread, NULL) == 0;
 	if (!st.net_on)
@@ -989,6 +1269,8 @@ void stream_stop(void)
 	for (i = 0; i < MAX_CLIENTS; i++)
 		if (st.clients[i].fd > 0)
 			client_close(&st.clients[i]);
+	mp2_close(st.mp2);	/* nobody feeds it: the listener is gone */
+	st.mp2 = NULL;
 	for (t = 0; t < TRACKS; t++)
 		for (i = 0; i < 2; i++) {
 			if (st.udp[t][i] >= 0)

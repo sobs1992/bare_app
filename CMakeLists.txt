@@ -342,6 +342,18 @@ if(CONFIG_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
 	if(MP2_HEADERS)	# the Layer II encoder is there to test (the machine's libavcodec)
 		target_compile_definitions(test_core PRIVATE HAVE_MP2_TEST=1)
 	endif()
+	# the stream's server through its socket (RTSP and the browsers' GET),
+	# with a fake encoder and route: the build without the stream only
+	if(NOT CONFIG_STREAM)
+		add_executable(test_stream tests/test_stream.c src/stream/stream.c)
+		target_compile_options(test_stream PRIVATE ${WARN})
+		target_link_libraries(test_stream PRIVATE bare_app_core m)
+		if(MP2_HEADERS)
+			target_compile_definitions(test_stream PRIVATE HAVE_MP2_TEST=1)
+		endif()
+		add_test(NAME stream COMMAND test_stream)
+		set_tests_properties(stream PROPERTIES TIMEOUT 60)
+	endif()
 	# Bluetooth: the BlueZ driver's mirror on D-Bus messages, the service
 	# and ctl_bt with a fake driver
 	if(CONFIG_BLUETOOTH_BLUEZ)
