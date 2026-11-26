@@ -24,7 +24,13 @@
  *     touches it;
  *   - while the codec is switched from one to the other its volume is
  *     never above either's: first down to the lower of the two, then the
- *     switch, then the new one's.
+ *     switch, then the new one's;
+ *   - a switch the codec did not take (an error, or it reads back on the
+ *     old one) leaves it at the old one's level, once, and is not tried
+ *     again for the same output until the plug, the setting or a choice of
+ *     the output change it, or SWITCH_RETRY_MS have gone by: every write
+ *     to the mixer comes back as a mixer event, so a retry at each one
+ *     would never end.
  * Another program changing Master changes the level of the sink the codec
  * plays to (shown, not saved: as before).
  */
@@ -43,6 +49,7 @@
 #endif
 
 #define TAG "audio"
+#define SWITCH_RETRY_MS 2000	/* a switch that failed: tried again after this */
 
 #if defined(CONFIG_AUDIO_ROUTE) && defined(CONFIG_BLUETOOTH)
 #define BT_SINK 1	/* Bluetooth headphones can be a sink */
@@ -57,6 +64,9 @@ static struct {
 	enum audio_output output;
 	int level[AUDIO_SINK_COUNT];	/* percent */
 	bool bt;			/* Bluetooth headphones: the sound goes there */
+	bool failed;			/* the switch to failed_route did not take */
+	enum hal_audio_route failed_route;
+	uint64_t failed_ms;		/* when */
 } au;
 
 static enum hal_audio_route wanted_route(const struct hal_mixer_state *m)
@@ -122,25 +132,50 @@ static int mixer_put(int percent, struct hal_mixer_state *m)
 }
 
 /*
+ * The codec should be switched now: it plays elsewhere than it should, and
+ * not to where it failed to go just before. It playing where it should
+ * forgets a failure (the plug out and in again tries again).
+ */
+static bool switch_due(const struct hal_mixer_state *m)
+{
+	enum hal_audio_route r = wanted_route(m);
+
+	if (!m->has_route || m->route == r) {
+		au.failed = false;
+		return false;
+	}
+	return !au.failed || au.failed_route != r || now_ms() - au.failed_ms >= SWITCH_RETRY_MS;
+}
+
+/*
  * The codec in line with the setting, the plug and the levels: switched
  * where it should play (its volume first down to the lower of the two
  * sinks', so neither is ever louder than its own), then at the level of
- * the sink it plays to (the mixer's own step of it from then on).
+ * the sink it plays to (the mixer's own step of it from then on). A switch
+ * that did not take: the old one's level back, remembered (switch_due()).
  */
 static void sync_mixer(struct hal_mixer_state *m)
 {
 	enum hal_audio_route r = wanted_route(m);
 	enum audio_sink s;
 
-	if (m->has_route && m->route != r) {
-		int low = MIN(au.level[sink_of(m->route)], au.level[sink_of(r)]);
+	if (switch_due(m)) {
+		int low = MIN(au.level[sink_of(m->route)], au.level[sink_of(r)]), ret;
 
 		LOGI(TAG, "output: %s", r == HAL_ROUTE_HEADPHONES ? "headphones" : "speaker");
 		if (m->volume > low)
 			mixer_put(low, m);
-		if (audio_set_route(r) < 0)
-			LOGW(TAG, "cannot switch the output");
+		ret = audio_set_route(r);
 		audio_get(m);
+		if (m->route != r) {	/* where it plays, whatever the driver said */
+			LOGW(TAG, "cannot switch the output (%s): not tried again for %d s or till it changes",
+			     ret < 0 ? "error" : "not taken", SWITCH_RETRY_MS / 1000);
+			au.failed = true;
+			au.failed_route = r;
+			au.failed_ms = now_ms();
+		} else {
+			au.failed = false;
+		}
 	}
 	s = mixer_sink(m);
 	if (m->volume != au.level[s] && mixer_put(au.level[s], m) == 0)
@@ -155,7 +190,7 @@ static void on_mixer(const struct ev *e, void *ud)
 	(void)ud;
 	if (audio_get(&m) < 0)		/* the latest state: events may queue up */
 		return;
-	if (m.has_route && m.route != wanted_route(&m)) {
+	if (switch_due(&m)) {
 		sync_mixer(&m);		/* a plug change comes here */
 	} else if (m.volume >= 0 && m.volume != au.level[mixer_sink(&m)]) {
 		/* somebody else set it: the level of the sink it plays to */
@@ -285,6 +320,7 @@ static void audio_action(const struct gui_action *a)
 			break;
 		au.output = a->arg;
 		config_set("audio_out", out_names[au.output]);
+		au.failed = false;	/* chosen: tried at once */
 		sync_mixer(&m);
 		publish(&m);
 		break;
