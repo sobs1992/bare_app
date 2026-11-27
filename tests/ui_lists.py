@@ -14,7 +14,8 @@ D-pad; the test wants no problem logged, the screen measured, and the bar
 seen where the list is longer than its window.
 
 usage: ui_lists.py BARE_APP FAKE_GAME WORKDIR [platform...]
-(UI_LISTS_ONLY=text: only the scenes whose name has it)
+(UI_LISTS_ONLY=text: only the scenes whose name has it; UI_LISTS_KEEP=1: WORKDIR
+and the last log kept)
 Everything in WORKDIR (HOME with files for the file manager, the config,
 the games: game.ini of FAKE_GAME).
 """
@@ -152,7 +153,8 @@ for pf in PLATFORMS:
                                  keys("down", 20), keys("up", 20)], True)
     scene(pf, "options", "options", [("ctl", "options Game 01"), ("sleep", 0.5), keys("down", 10),
                                      keys("up", 10)], False)
-    scene(pf, "controls", "controls", ["x wait:800", keys("down", 45), keys("up", 6)], True)
+    # X on the first tile: home is built again with the games 2 s after the start
+    scene(pf, "controls", "controls", ["wait:2500 x wait:800", keys("down", 45), keys("up", 6)], True)
     # the sticks there (the script declares a stick it moves): their tune
     scene(pf, "input test, its tune", "input", ["lx=0 ly=0 rx=0 ry=0", ("ctl", "open input"),
                                                  "x wait:100 x wait:400",
@@ -166,7 +168,8 @@ for pf in PLATFORMS:
     scene(pf, "motion sensor", "motion", [("ctl", "open settings"), keys("down", 4), "right wait:200",
                                           keys("down", 2), "a wait:600", keys("down", 4), keys("up", 4)], False)
 
-shutil.rmtree(WORK, ignore_errors=True)
+if not os.environ.get("UI_LISTS_KEEP"):
+    shutil.rmtree(WORK, ignore_errors=True)
 if failures:
     print("\n".join("FAIL " + f for f in failures))
     sys.exit(1)
