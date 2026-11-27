@@ -82,7 +82,7 @@ static void show_step(struct motion_screen *m)
 		footer_set(m->footer, "B", tr(S_CANCEL), NULL);
 	else
 		footer_set(m->footer, LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, tr(S_CHANGE), "A", tr(S_CALIBRATE),
-			   "Y", tr(S_RESET), "B", tr(S_BACK), NULL);
+			   "Y", tr(S_DEFAULT), "B", tr(S_BACK), NULL);	/* "Reset", as X/Y everywhere */
 	lv_obj_set_hidden(m->tune, cal);
 	lv_obj_set_hidden(m->status, cal);
 	lv_obj_set_hidden(m->chan, cal || !m->want_chan);
