@@ -41,7 +41,8 @@ gamepad». Раскладка по умолчанию:
 | F3, F4 | misc1, paddle1 |
 | левый стик, правый стик | leftx/lefty, rightx/righty |
 
-F5 сворачивает игру, удержание F6 закрывает её, кнопки громкости меняют громкость.
+F5 сворачивает игру, F6 открывает быстрое меню (там «Закрыть игру»), кнопки громкости
+меняют громкость.
 Эти кнопки остаются у bare_app. Для игр без поддержки контроллера кнопки можно
 превратить в клавиши строкой `keys`. Тогда направления левого стика тоже нажимают
 клавиши крестовины.
@@ -56,7 +57,7 @@ F5 сворачивает игру, удержание F6 закрывает е�
 **Язык.** `BARE_APP_LANG` (`en`, `ru`) и подстановка `{lang}` в аргументах.
 
 **Выход.** Когда игра завершается сама с кодом 0, экран игры закрывается. С другим
-кодом или по сигналу экран показывает причину (см. «Запуск, который не удался» ниже). Когда игру закрывают удержанием F6, она
+кодом или по сигналу экран показывает причину (см. «Запуск, который не удался» ниже). Когда игру закрывает игрок (X на плитке, «Закрыть игру» в быстром меню), она
 получает SIGTERM, который SDL превращает в `SDL_QUIT`. Если через секунду игра ещё
 работает, её убивает SIGKILL. Когда сокет bare_app закрывается, игра тоже получает
 `SDL_QUIT`.
@@ -103,7 +104,7 @@ Windows-игра, которая пишет сохранения в профил
 
 ### Запуск, который не удался
 
-Когда игра закончилась сама (не её закрыл игрок: удержание F6 передаётся в
+Когда игра закончилась сама (не её закрыл игрок: закрытие игроком передаётся в
 `view_video_end_cb` как `quit`, и журнал тогда не читается), экран игры решает, удался ли запуск
 (`src/games/game_errors.h`). Не удался, если игра вышла по сигналу или с кодом не 0,
 или если её журнал подходит под правило с `crash = yes`: Wine-игры и Half-Life после
@@ -159,8 +160,8 @@ exe = /usr/bin/mygame
 args = --fullscreen
 needs = /games/mygame/data.pak
 keys = a=Space, b=Left Ctrl, start=Return, f1=Escape
-hint = A  jump    B  fire    F1  menu\nF5  minimise    F6 (hold)  quit
-hint.ru = A  прыжок    B  огонь    F1  меню\nF5  свернуть    F6 (держать)  выйти
+hint = A  jump    B  fire    F1  menu\nF5  minimise    F6  quick menu
+hint.ru = A  прыжок    B  огонь    F1  меню\nF5  свернуть    F6  быстрое меню
 ```
 
 Все ключи с пояснениями — в [game.ini](game.ini). Самые нужные:
@@ -206,7 +207,7 @@ exe = /usr/bin/chocolate-doom
 args = -iwad /usr/share/games/doom/doom1.wad
 needs = /usr/share/games/doom/doom1.wad
 keys = up=Up, down=Down, left=Left, right=Right, a=Right Ctrl, b=Space, x=Right Shift, y=Return, l1=Comma, r1=Period, select=Tab, start=Escape, f1=Escape, f2=Tab, f3=Y, f4=N
-hint = A  fire    B  use    X  run    Y  enter    L1/R1  strafe\nF1  menu    F2  map    F3/F4  yes/no    F5  minimise    F6 (hold)  quit
+hint = A  fire    B  use    X  run    Y  enter    L1/R1  strafe\nF1  menu    F2  map    F3/F4  yes/no    F5  minimise    F6  quick menu
 ```
 
 Клавиши в `keys` — стандартные клавиши Doom: огонь на правом Ctrl, «использовать» на
@@ -292,8 +293,8 @@ exe = /usr/bin/mygame
 ; относительные пути — от каталога этого файла (/games/mygame)
 needs = data.pak
 args = --data {dir}
-hint = A  jump    B  fire    Start  menu\nF5  minimise    F6 (hold)  quit
-hint.ru = A  прыжок    B  огонь    Start  меню\nF5  свернуть    F6 (держать)  выйти
+hint = A  jump    B  fire    Start  menu\nF5  minimise    F6  quick menu
+hint.ru = A  прыжок    B  огонь    Start  меню\nF5  свернуть    F6  быстрое меню
 ```
 
 Без `data.pak` игры нет в меню. Если игра вся в образе (данные тоже ставит пакет),
