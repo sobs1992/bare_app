@@ -3049,6 +3049,9 @@ static void test_config(void)
 		config_close();
 		unlink(path);
 	}
+	/* the next tests set settings too: in memory, never on this loop (it
+	 * goes now) nor into this file (ASan: a save timer on a freed loop) */
+	config_open(NULL, NULL);
 	mainloop_free(ml);
 }
 

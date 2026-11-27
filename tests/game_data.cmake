@@ -42,9 +42,9 @@ function(run steps)
 	set(out "${log}" PARENT_SCOPE)
 endfunction()
 
-# Y: the options; Down: "Delete saved games and settings"; A, Down (the
-# dialog's Delete), A
-run("wait:500 y wait:900 down wait:300 a wait:500 down wait:200 a wait:1500 b wait:300 f6:2300")
+# Y: the options (the controls first, then the frame limit); Down, Down:
+# "Delete saved games and settings"; A, Down (the dialog's Delete), A
+run("wait:500 y wait:900 down wait:300 down wait:300 a wait:500 down wait:200 a wait:1500 b wait:300 f6:2300")
 if(NOT out MATCHES "files: size: 1 sources -> " OR NOT out MATCHES "files: delete: 1 sources -> ")
 	message("${out}")
 	message(FATAL_ERROR "the options did not count and delete")
@@ -57,9 +57,9 @@ if(NOT EXISTS "${games}/fake/level.dat")
 	message(FATAL_ERROR "deleting the saved games took the game")
 endif()
 
-# Down, Down: "Delete the game"; A, Down, A
+# Down x3: "Delete the game"; A, Down, A
 fill_data()
-run("wait:500 y wait:900 down wait:300 down wait:300 a wait:500 down wait:200 a wait:1500 f6:2300")
+run("wait:500 y wait:900 down wait:300 down wait:300 down wait:300 a wait:500 down wait:200 a wait:1500 f6:2300")
 if(EXISTS "${games}/fake")
 	message("${out}")
 	message(FATAL_ERROR "the game is still there")

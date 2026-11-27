@@ -8,6 +8,12 @@
  * a crash and ends with 0 (as a Wine game does), Start says it and runs
  * on. While bare_app wants the game's own picture
  * (its stream plays) it gives one twice the frame's size.
+ *
+ * As the games closed by the player (tests/game_close.py): SIGTERM ends it
+ * with 0 after writing "saved" into $FAKE_GAME_SAVE (a game saving its
+ * settings as it ends); with FAKE_GAME_HANG=1 it does not answer SIGTERM
+ * (a game that hangs: bare_app kills it); FAKE_GAME_CRASH_FRAMES=N makes it
+ * crash by itself after N frames (only frames it ran: not while stopped).
  */
 #include <poll.h>
 #include <signal.h>
@@ -19,6 +25,28 @@
 
 #include "core/input.h"
 #include "games/game_ipc_client.h"
+
+static volatile sig_atomic_t terminated;
+
+static void on_term(int sig)
+{
+	(void)sig;
+	terminated = 1;
+}
+
+/* SIGTERM: what a game keeps of itself, then the end */
+static int end_saving(void)
+{
+	const char *path = getenv("FAKE_GAME_SAVE");
+	FILE *f = path && *path ? fopen(path, "w") : NULL;
+
+	fprintf(stderr, "fake: SIGTERM, saving\n");
+	if (f) {
+		fputs("saved\n", f);
+		fclose(f);
+	}
+	return 0;
+}
 
 static void fill(struct game_link *app, uint32_t colour)
 {
@@ -57,6 +85,12 @@ int main(void)
 	struct game_msg m;
 	bool a_held = false;
 	int n;
+	long frames = 0, crash = getenv("FAKE_GAME_CRASH_FRAMES") ? atol(getenv("FAKE_GAME_CRASH_FRAMES")) : 0;
+
+	if (getenv("FAKE_GAME_HANG") && !strcmp(getenv("FAKE_GAME_HANG"), "1"))
+		signal(SIGTERM, SIG_IGN);	/* hangs: only SIGKILL ends it */
+	else
+		signal(SIGTERM, on_term);
 
 	if (game_link_open(&app, false) < 0) {
 		fprintf(stderr, "fake: not started by bare_app\n");
@@ -67,6 +101,14 @@ int main(void)
 		struct pollfd p = { .fd = GAME_IPC_SOCK, .events = POLLIN };
 
 		poll(&p, 1, 16);
+		if (terminated)
+			return end_saving();
+		if (crash && ++frames == crash) {
+			fprintf(stderr, "fake: crashing by itself after %ld frames\n", frames);
+			prctl(PR_SET_DUMPABLE, 0);
+			signal(SIGSEGV, SIG_DFL);
+			raise(SIGSEGV);
+		}
 		while ((n = game_link_recv(&m)) > 0) {
 			if (m.type == GAME_MSG_AXIS) {
 				fprintf(stderr, "fake: axis %d %d\n", m.code, m.value);

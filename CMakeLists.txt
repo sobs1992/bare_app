@@ -386,7 +386,7 @@ if(CONFIG_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
 			-P ${CMAKE_CURRENT_SOURCE_DIR}/tests/headless_smoke.cmake)
 	# the external pads' triggers: the file, the settings row, core/input
 	if(CONFIG_VIEW_LVGL AND CONFIG_INPUT_PAD AND CONFIG_GAMES AND CONFIG_INPUT_SCRIPT)
-		set(cats 1)	# above Games on the settings screen: Screen, ...
+		set(cats 1)	# above Devices on the settings screen: Wi-Fi, Bluetooth, Screen, Sound
 		foreach(c CONFIG_AUDIO CONFIG_SCREEN_BLUETOOTH)
 			if(${c})
 				math(EXPR cats "${cats} + 1")
@@ -436,12 +436,25 @@ if(CONFIG_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
 					$<TARGET_FILE:bare_app> $<TARGET_FILE:fake_game>
 					${CMAKE_CURRENT_BINARY_DIR}/ui_nav)
 			set_tests_properties(ui_nav PROPERTIES TIMEOUT 600)
+			# the close of a game (invariant 13): one way for all, the tile at once
+			add_test(NAME game_close
+				COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/game_close.py
+					$<TARGET_FILE:bare_app> $<TARGET_FILE:fake_game>
+					${CMAKE_CURRENT_BINARY_DIR}/game_close)
+			set_tests_properties(game_close PROPERTIES TIMEOUT 600)
+			# every setting reachable (invariant 14), one volume (B1), the
+			# marks of changed values (invariant 10), the editor's encodings
+			add_test(NAME ui_settings
+				COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/ui_settings.py
+					$<TARGET_FILE:bare_app> $<TARGET_FILE:fake_game>
+					${CMAKE_CURRENT_BINARY_DIR}/ui_settings)
+			set_tests_properties(ui_settings PROPERTIES TIMEOUT 600)
 			# whole rows and the bar of every list, at both sizes
 			add_test(NAME ui_lists
 				COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/ui_lists.py
 					$<TARGET_FILE:bare_app> $<TARGET_FILE:fake_game>
 					${CMAKE_CURRENT_BINARY_DIR}/ui_lists)
-			set_tests_properties(ui_lists PROPERTIES TIMEOUT 900)
+			set_tests_properties(ui_lists PROPERTIES TIMEOUT 2400)
 		endif()
 	endif()
 endif()

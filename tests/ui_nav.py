@@ -18,7 +18,11 @@ focus it logs after each key ("focus: 3/7 Wi-Fi", port_input.c):
      the game: its right stick none, its left one its own D-pad (the
      game gets GP_DOWN, fake_game says "button 1"), its axes all;
   4. the right stick held in a game when the quick menu comes makes no
-     move until it has been let go (a menu is not moved by the camera).
+     move until it has been let go (a menu is not moved by the camera);
+  5. by what goes on, not by the screen: the game's screen telling why the
+     game did not start is a menu (both sticks scroll its text); the lock
+     screen takes no stick (three pushes do not unlock it, three presses
+     of A do).
 
 usage: ui_nav.py BARE_APP FAKE_GAME WORKDIR [platform...]
 Everything in WORKDIR (HOME, the config, the games: 12 game.ini of FAKE_GAME).
@@ -49,6 +53,10 @@ def setup():
         os.makedirs(d)
         with open(os.path.join(d, "game.ini"), "w") as f:
             f.write("name = Game %02d\nexe = %s\n" % (i, FAKE))
+    # a game that cannot start: its screen says why
+    os.makedirs(os.path.join(games, "zbad"))
+    with open(os.path.join(games, "zbad", "game.ini"), "w") as f:
+        f.write("name = Bad Game\nexe = /nonexistent/x\n")
 
 
 def run(platform, steps):
@@ -193,6 +201,21 @@ for pf in PLATFORMS:
     if not tail or len(f) != 1:
         failures.append("%s quick menu over a game, right stick held: %d moves, wanted 1 "
                         "(after letting go): %s" % (pf, len(f), f))
+
+    # 5. a game that did not start: its screen is a menu, the right stick scrolls it
+    log = run(pf, [("ctl", "launch Bad Game"), ("sleep", 1.5), "ry=1 wait:400 ry=0 wait:300"])
+    if not ARROW.search(after(log, "launch Bad Game")) or "the launch failed" not in log:
+        failures.append("%s the game's error screen: the right stick made no arrow" % pf)
+    # the lock screen: three pushes of a stick do not unlock, three presses of A do
+    log = run(pf, ["power wait:600 power wait:800",
+                   "ly=1 wait:200 ly=0 wait:200 ly=1 wait:200 ly=0 wait:200 ly=1 wait:200 ly=0 wait:400"])
+    if "] I view: locked" not in log:
+        failures.append("%s the lock screen did not come (power, power)" % pf)
+    elif "unlocked" in log:
+        failures.append("%s the lock screen: three pushes of a stick unlocked it" % pf)
+    log = run(pf, ["power wait:600 power wait:800", "a wait:200 a wait:200 a wait:600"])
+    if "unlocked" not in log:
+        failures.append("%s the lock screen: three presses of A did not unlock it" % pf)
 
 shutil.rmtree(WORK, ignore_errors=True)
 if failures:

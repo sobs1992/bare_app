@@ -4,14 +4,17 @@ Invariants 1 and 2 of the screens (docs/ARCHITECTURE.md, "Сетка экран�
 every row of a list is seen whole or not at all, the focus never on a row
 cut, a thin bar while some rows are out of the window, none otherwise.
 
-Runs bare_app (LVGL, -p pc-mem 480x320 and pc-wide 854x480, Russian: the
-longest texts) with BARE_APP_UI_CHECK=1: after every key widgets/list.c
-measures every list on the screen (ui_list_check(): a row drawn that
-crosses its window's edge, the bar missing or shown for nothing, a
-scrolling container that is not a list) and logs "ui-check: ...". Each
-list screen is opened and its list scrolled to the end and back with the
-D-pad; the test wants no problem logged, the screen measured, and the bar
-seen where the list is longer than its window.
+Runs bare_app (LVGL, -p pc-mem 480x320 and pc-wide 854x480, in Russian
+and in English) with BARE_APP_UI_CHECK=1: after every key widgets/list.c
+measures every list on the screen in its window of rows (ui_list_check():
+a row drawn that crosses the window's edge, a row inside it not drawn, room
+for the next row left empty under the last one, a row the list never shows
+however its focus moves, the bar missing or shown for nothing, a scrolling
+container that is not a list) and widgets/console.c the hint line (a hint
+longer than its line), and logs "ui-check: ...". Each list screen is opened
+and its list scrolled to the end and back with the D-pad; the test wants no
+problem logged, the screen measured, and the bar seen where the list is
+longer than its window.
 
 usage: ui_lists.py BARE_APP FAKE_GAME WORKDIR [platform...]
 (UI_LISTS_ONLY=text: only the scenes whose name has it; UI_LISTS_KEEP=1: WORKDIR
@@ -29,6 +32,7 @@ import time
 
 BARE_APP, FAKE, WORK = sys.argv[1:4]
 PLATFORMS = sys.argv[4:] or ["pc-mem", "pc-wide"]
+LANGS = (os.environ.get("UI_LISTS_LANGS") or "ru en").split()
 SCREEN = {"home": 0, "input": 1, "settings": 2, "game": 4, "wifi": 5, "controls": 8, "options": 9,
           "motion": 10, "files": 12, "tasks": 13, "battery": 15, "bluetooth": 16, "update": 17,
           "install": 18, "memcal": 19, "web": 20}
@@ -55,7 +59,7 @@ def keys(word, n):
     return " ".join("%s wait:120" % word for _ in range(n))
 
 
-def run(platform, steps):
+def run(platform, lang, steps):
     conf = os.path.join(WORK, "bare_app.conf")
     if os.path.exists(conf):
         os.unlink(conf)
@@ -67,7 +71,7 @@ def run(platform, steps):
         "BARE_APP_NATIVE_DIRS": os.path.join(WORK, "games"),
         "BARE_APP_NATIVE_DATA": os.path.join(WORK, "data"),
         "BARE_APP_WINE_GAMES": os.path.join(WORK, "none"),
-        "BARE_APP_LANG": "ru",
+        "BARE_APP_LANG": lang,
         "BARE_APP_UI_CHECK": "1",
     })
     env.pop("BARE_APP_SHOT", None)
@@ -97,7 +101,7 @@ def run(platform, steps):
             p.wait(10)
         except subprocess.TimeoutExpired:
             p.kill()
-    with open(logpath) as f:
+    with open(logpath, errors="replace") as f:	# a name cut in a character: still read
         return f.read()
 
 
@@ -117,19 +121,44 @@ def scene(platform, name, screen, steps, bar):
     """bar: the list is longer than its window here (the bar must show)"""
     if os.environ.get("UI_LISTS_ONLY") and os.environ["UI_LISTS_ONLY"] not in name:
         return
-    log = run(platform, steps)
+    for lang in LANGS:
+        one(platform, lang, name, screen, steps, bar)
+
+
+def rank(button):
+    """B12: the hints' order, Y X (others) (arrows) B A"""
+    if button == "Y":
+        return 0
+    if button == "X":
+        return 1
+    if button[:1] == "B" and (len(button) == 1 or ord(button[1]) >= 0x80):
+        return 4
+    if button[:1] == "A" and (len(button) == 1 or ord(button[1]) >= 0x80):
+        return 5
+    if any(ord(c) >= 0xf000 for c in button):
+        return 3
+    return 2
+
+
+def one(platform, lang, name, screen, steps, bar):
+    platform_lang = "%s %s" % (platform, lang)
+    log = run(platform, lang, steps)
+    for line in set(re.findall(r"\] D footer: (.*)", log)):
+        ranks = [rank(h.split(" ")[0]) for h in line.split(" | ") if h]
+        if ranks != sorted(ranks):
+            failures.append("%s %s: the hints out of order: %s" % (platform_lang, name, line))
     checks = [m for m in CHECK.finditer(log) if int(m.group(1)) == SCREEN[screen]]
     problems = PROBLEM.findall(log)
     bars = max((int(m.group(4)) for m in checks), default=0)
     rows = max((int(m.group(3)) for m in checks), default=0)
     print("%s %-28s %3d checks, up to %3d rows, bar %s, %d problems" %
-          (platform, name, len(checks), rows, "seen" if bars else "never", len(problems)))
+          (platform_lang, name, len(checks), rows, "seen" if bars else "never", len(problems)))
     for p in sorted(set(problems)):
-        failures.append("%s %s: %s" % (platform, name, p))
+        failures.append("%s %s: %s" % (platform_lang, name, p))
     if not checks or not any(int(m.group(2)) for m in checks):
-        failures.append("%s %s: no list measured on screen %d" % (platform, name, SCREEN[screen]))
+        failures.append("%s %s: no list measured on screen %d" % (platform_lang, name, SCREEN[screen]))
     if bar and not bars:
-        failures.append("%s %s: the list is longer than its window, no bar seen" % (platform, name))
+        failures.append("%s %s: the list is longer than its window, no bar seen" % (platform_lang, name))
 
 
 setup()
@@ -153,8 +182,9 @@ for pf in PLATFORMS:
                                  keys("down", 20), keys("up", 20)], True)
     scene(pf, "options", "options", [("ctl", "options Game 01"), ("sleep", 0.5), keys("down", 10),
                                      keys("up", 10)], False)
-    # X on the first tile: home is built again with the games 2 s after the start
-    scene(pf, "controls", "controls", ["wait:2500 x wait:800", keys("down", 45), keys("up", 6)], True)
+    # the controls: the options' first row (Y on the first tile: home is
+    # built again with the games 2 s after the start)
+    scene(pf, "controls", "controls", ["wait:2500 y wait:900 a wait:800", keys("down", 45), keys("up", 6)], True)
     # the sticks there (the script declares a stick it moves): their tune
     scene(pf, "input test, its tune", "input", ["lx=0 ly=0 rx=0 ry=0", ("ctl", "open input"),
                                                  "x wait:100 x wait:400",
@@ -165,8 +195,10 @@ for pf in PLATFORMS:
     scene(pf, "the device in a browser", "web", [("ctl", "open web"), keys("down", 6), keys("up", 6)], False)
     scene(pf, "battery, usage", "battery", [("ctl", "open battery"), "r1 wait:200 r1 wait:200",
                                             keys("down", 10), keys("up", 10)], False)
+    # Settings > Devices (Wi-Fi, Bluetooth, Screen, Sound above it): the
+    # motion sensor, its second row
     scene(pf, "motion sensor", "motion", [("ctl", "open settings"), keys("down", 4), "right wait:200",
-                                          keys("down", 2), "a wait:600", keys("down", 4), keys("up", 4)], False)
+                                          keys("down", 1), "a wait:600", keys("down", 4), keys("up", 4)], False)
 
 if not os.environ.get("UI_LISTS_KEEP"):
     shutil.rmtree(WORK, ignore_errors=True)

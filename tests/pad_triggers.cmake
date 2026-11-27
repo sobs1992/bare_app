@@ -1,13 +1,13 @@
 # The setting pad_triggers through the real path: the settings file, the
 # context, the view giving it to core/input (its log line), the settings
-# screen's row (Settings > Games, the row under the controls hint: A the
-# other value) writing the file again.
+# screen's row (Settings > Devices, its first row: A the other value)
+# writing the file again.
 #   1. the file says swapped: swapped at the start; A: as they are, the
 #      file says normal
 #   2. the file says normal (as 1 left it): nothing at the start; A:
 #      swapped, the file says swapped
 #   3. the file says something else: as they are (nothing at the start)
-# DOWNS: the categories above Games in this build. Everything in a
+# DOWNS: the categories above Devices in this build. Everything in a
 # directory of the test's own (HOME too: the sticks' file).
 set(top "${CMAKE_CURRENT_BINARY_DIR}/pad_triggers")
 file(REMOVE_RECURSE "${top}")
@@ -33,7 +33,7 @@ set(normal "the pads' triggers as they are")
 
 function(run conf keys)
 	file(WRITE "${top}/bare_app.conf" "${conf}")
-	file(WRITE ${script} "wait:2000 ${down}right wait:200 down wait:200 ${keys}wait:500 f6:2300\n")
+	file(WRITE ${script} "wait:2000 ${down}right wait:200 ${keys}wait:500 f6:2300\n")
 	execute_process(
 		COMMAND ${BARE_APP} --platform pc-mem
 		COMMAND sh -c "${shell}" sh "${top}"

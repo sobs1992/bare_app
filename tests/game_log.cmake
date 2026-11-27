@@ -85,8 +85,11 @@ expect("${dir}/1.log" ${head} "how:      signal 11 \\(Segmentation fault\\)")
 expect("${dir}/2.log" "fake: line 1999 ")
 expect("${dir}/3.log" "how:      exit status 3\n")
 
-# 4: the quit combo held over the game: bare_app ends it
-launch("wait:500 a wait:700 f6:2300 wait:700 f6:2300")
+# 4: the player closes the game (the quick menu's "Close the game": F6, the
+# rows round to Power then Close, A; home asks, Down to Close, A): bare_app
+# ends it (holding F6 over it does nothing: invariant 13)
+set(close "f6:100 wait:600 up wait:250 up wait:250 a wait:1500 down wait:300 a wait:1500 ")
+launch("wait:500 a wait:700 f6:2300 wait:300 ${close}f6:2300")
 expect("${dir}/1.log" ${head} "how:      stopped by bare_app \\(the player quit\\)")
 expect("${dir}/2.log" "how:      signal 11")
 expect("${dir}/3.log" "fake: line 1999 ")
@@ -118,9 +121,9 @@ endif()
 expect("${dir}/2.log" "how:      signal 11")
 expect("${dir}/1.log" "how:      exit status 0\n")
 
-# 6b: the game says a crash and runs on, the player holds the quit combo:
-# nothing failed (the player ended it), whatever its log says
-launch("wait:500 a wait:700 start wait:500 f6:2300 wait:700 f6:2300")
+# 6b: the game says a crash and runs on, the player closes it: nothing
+# failed (the player ended it), whatever its log says
+launch("wait:500 a wait:700 start wait:500 ${close}f6:2300")
 if(out MATCHES "the launch failed")
 	message("${out}")
 	message(FATAL_ERROR "the player's quit of a game whose log says a crash counted as a failure")
