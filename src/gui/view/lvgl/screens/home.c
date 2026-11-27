@@ -27,7 +27,8 @@
  * minimises it and asks the same here (home_close_game_ask()), Cancel
  * going back to the game. Picking another entry that needs the video
  * layer (another game) or the games partition (the USB disk) first asks
- * whether to close the minimised one. Whenever the game in the layer ends
+ * whether to close the minimised one. Home built right after a game was
+ * minimised has the focus on its tile. Whenever the game in the layer ends
  * (closed in any way, or by itself while minimised) home is built again:
  * its tile as any other at once (home_game_ended()). A game whose files
  * are missing is not shown (the running one stays; game_available()):
@@ -804,6 +805,17 @@ static void *screen_init(lv_obj_t **root, bool library)
 	if (close_pending && minimized_tile) {
 		focus = minimized_tile;	/* the question is about it */
 		lv_async_call(ask_pending, NULL);
+	}
+	{
+		/* a game minimised since home looked last: its tile, as a
+		 * console's home after its Home button (also for a game started
+		 * by the FIFO, not from its tile) */
+		static unsigned seen;
+
+		if (minimized_tile && seen != view_video_minimize_count())
+			focus = minimized_tile;
+		if (minimized_tile)
+			seen = view_video_minimize_count();
 	}
 	if (!focus)
 		focus = minimized_tile;

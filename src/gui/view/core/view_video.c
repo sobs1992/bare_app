@@ -482,11 +482,19 @@ void view_video_input(const struct gp_event *ev)
 #endif
 }
 
+static unsigned minimize_count;
+
+unsigned view_video_minimize_count(void)
+{
+	return minimize_count;
+}
+
 void view_video_minimize(void)
 {
 #ifdef HAVE_GAMES
 	if (!view_game_in_front())
 		return;
+	minimize_count++;
 	game_proc_pause(vcore.video_game);
 	vcore.video_minimized = true;
 	minimized_runs = false;

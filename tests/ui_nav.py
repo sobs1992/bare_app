@@ -204,7 +204,10 @@ for pf in PLATFORMS:
 
     # 5. a game that did not start: its screen is a menu, the right stick scrolls it
     log = run(pf, [("ctl", "launch Bad Game"), ("sleep", 1.5), "ry=1 wait:400 ry=0 wait:300"])
-    if not ARROW.search(after(log, "launch Bad Game")) or "the launch failed" not in log:
+    tail = after(log, "launch Bad Game")
+    if "screen 4" not in tail or "D-pad sticks: left\n" in tail:
+        failures.append("%s the game's error screen: not shown, or a game took the sticks" % pf)
+    elif not ARROW.search(tail):
         failures.append("%s the game's error screen: the right stick made no arrow" % pf)
     # the lock screen: three pushes of a stick do not unlock, three presses of A do
     log = run(pf, ["power wait:600 power wait:800",

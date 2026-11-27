@@ -127,6 +127,9 @@ void view_video_input(const struct gp_event *ev);
  * it.
  */
 void view_video_minimize(void);
+/* How many times a game was minimised since the start (home focuses the
+ * tile of one minimised since it looked last) */
+unsigned view_video_minimize_count(void);
 /* The minimised game goes on in the background (true: its frames are not
  * shown and it gets no buttons) or stops again (false); nothing without one.
  * The task manager runs it so that its threads' loads are seen */
