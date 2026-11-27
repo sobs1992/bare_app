@@ -112,10 +112,9 @@ static void hints(struct controls *c, bool reset_row)
 static void on_focused(lv_event_t *e)
 {
 	struct controls *c = lv_event_get_user_data(e);
-	lv_obj_t *obj = lv_event_get_target_obj(e);
 
-	lv_obj_scroll_to_view(obj, LV_ANIM_ON);
-	hints(c, obj == c->reset);
+	/* the list brings the row in whole: the first with the game's hint above it */
+	hints(c, lv_event_get_target_obj(e) == c->reset);
 }
 
 static void set(struct controls *c, int b, int to)
@@ -302,7 +301,7 @@ static void *controls_init(lv_obj_t *parent, lv_obj_t **root)
 	c->footer = footer_create(scr);
 	c->list = screen_body(scr);
 	lv_obj_set_style_pad_row(c->list, 0, 0);
-	lv_obj_set_scroll_dir(c->list, LV_DIR_VER);
+	ui_list(c->list);
 	*root = scr;
 	if (!c->game.def)
 		return c;
@@ -416,8 +415,7 @@ static void controls_update(void *self, const struct gui_ctx *ctx, uint32_t chan
 		c->shown[b] = (int8_t)to;
 		lv_label_set_text(c->values[b], ui_button_name(to));
 		lv_label_set_text(c->labels[b], what(c, to));
-		/* changed: in the accent colour */
-		lv_obj_set_style_text_color(c->values[b], to == b ? lv_color_white() : UI_COLOR_ACCENT, 0);
+		lv_obj_set_style_text_color(c->values[b], ui_value_color(UI_ROW_CHOICE), 0);
 	}
 	for (b = 0; b < GP_AXIS_COUNT; b++) {
 		int on = inverted(c, b);
@@ -426,7 +424,7 @@ static void controls_update(void *self, const struct gui_ctx *ctx, uint32_t chan
 			continue;
 		c->axis_shown[b] = (int8_t)on;
 		lv_label_set_text(c->axis_values[b], tr(on ? S_ON : S_OFF));
-		lv_obj_set_style_text_color(c->axis_values[b], on ? UI_COLOR_ACCENT : lv_color_white(), 0);
+		lv_obj_set_style_text_color(c->axis_values[b], ui_value_color(UI_ROW_CHOICE), 0);
 	}
 	for (b = 0; b < INPUT_STICKS; b++) {
 		int p = c->map.stick_sens[b];
@@ -435,21 +433,17 @@ static void controls_update(void *self, const struct gui_ctx *ctx, uint32_t chan
 			continue;
 		c->stick_shown[b] = p;
 		lv_label_set_text_fmt(c->stick_values[b], "%d%%", p);
-		lv_obj_set_style_text_color(c->stick_values[b], p == GP_STICK_SENS_DEFAULT
-							       ? lv_color_white() : UI_COLOR_ACCENT, 0);
+		lv_obj_set_style_text_color(c->stick_values[b], ui_value_color(UI_ROW_CHOICE), 0);
 	}
 	if (c->gyro_value && c->gyro_shown != gyro_on(c)) {
 		c->gyro_shown = gyro_on(c);
 		lv_label_set_text(c->gyro_value, tr(c->gyro_shown ? S_ON : S_OFF));
-		/* not the game's default: in the accent colour */
-		lv_obj_set_style_text_color(c->gyro_value,
-					    c->map.gyro == GP_GYRO_GAME ? lv_color_white() : UI_COLOR_ACCENT, 0);
+		lv_obj_set_style_text_color(c->gyro_value, ui_value_color(UI_ROW_CHOICE), 0);
 	}
 	if (c->sens_value && c->sens_shown != c->map.gyro_sens) {
 		c->sens_shown = c->map.gyro_sens;
 		lv_label_set_text_fmt(c->sens_value, "%d.%d\xc3\x97", c->sens_shown / 10, c->sens_shown % 10);
-		lv_obj_set_style_text_color(c->sens_value, c->sens_shown == GP_GYRO_SENS_DEFAULT
-								   ? lv_color_white() : UI_COLOR_ACCENT, 0);
+		lv_obj_set_style_text_color(c->sens_value, ui_value_color(UI_ROW_CHOICE), 0);
 	}
 }
 

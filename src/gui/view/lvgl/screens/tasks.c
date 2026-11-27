@@ -385,25 +385,28 @@ static void show(struct tasks_view *v, const struct gui_ctx *c)
 
 /* ---- buttons ---------------------------------------------------------------- */
 
-static void scroll(struct tasks_view *v, int32_t dy)
+/* rows: up (-), down (+); whole rows (a list) */
+static void scroll(struct tasks_view *v, int rows)
 {
-	lv_obj_scroll_by_bounded(v->list, 0, -dy, LV_ANIM_OFF);
+	for (int i = 0; i < (rows < 0 ? -rows : rows); i++)
+		if (!ui_list_step(v->list, rows < 0 ? -1 : 1))
+			break;
 }
 
 static void on_input(const struct gp_event *ev, void *ud)
 {
 	struct tasks_view *v = ud;
-	int32_t page;
+	int page;
 
 	if (ev->type != GP_EV_BUTTON || !ev->pressed)
 		return;
-	page = lv_obj_get_height(v->list) - v->row_h;
+	page = (int)LV_MAX(lv_obj_get_height(v->list) / v->row_h - 1, 1);
 	switch (ev->code) {
 	case GP_UP:
-		scroll(v, -v->row_h);
+		scroll(v, -1);
 		break;
 	case GP_DOWN:
-		scroll(v, v->row_h);
+		scroll(v, 1);
 		break;
 	case GP_L1:
 		scroll(v, -page);
@@ -467,8 +470,9 @@ static void *tasks_init(lv_obj_t *parent, lv_obj_t **root)
 	lv_obj_set_width(v->list, LV_PCT(100));
 	lv_obj_set_flex_grow(v->list, 1);
 	lv_obj_set_flex_flow(v->list, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_scrollbar_mode(v->list, LV_SCROLLBAR_MODE_AUTO);
-	lv_obj_set_scroll_dir(v->list, LV_DIR_VER);
+	/* whole rows, the bar in its right padding */
+	lv_obj_set_style_pad_right(v->list, ui_px(8), 0);
+	ui_list(v->list);
 	v->footer = footer_create(scr);
 	build_table(v);
 	set_footer(v);

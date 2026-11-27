@@ -74,8 +74,43 @@ lv_obj_t *footer_create(lv_obj_t *screen);
 void console_focus_box(lv_obj_t *o);
 /* A row of a list: two cells high at least, a line under it, focus box */
 lv_obj_t *console_row(lv_obj_t *parent);
+/* What a row is (ARCHITECTURE.md "Сетка экранов", invariants 4, 5, 7): the
+ * colour of its value, information as a caption, a row that cannot act now
+ * grey all over (the focus still comes to it) */
+enum ui_row_kind {
+	UI_ROW_INFO,	/* information, not an item: grey, no line, no frame */
+	UI_ROW_ACTION,	/* A does it here: a value of its own is information (grey) */
+	UI_ROW_CHOICE,	/* A, Left or Right change its value: blue */
+	UI_ROW_LINK,	/* A opens a screen: its value blue with UI_ARROW after it */
+};
+#define UI_ARROW "  " LV_SYMBOL_RIGHT
+lv_color_t ui_value_color(enum ui_row_kind kind);
+void console_row_info(lv_obj_t *row);
+void console_row_disabled(lv_obj_t *row, bool off);
 /* A button as printed on the device: arrows, "A", "L1", "Select", "F1"; GP_NONE a dash */
 const char *ui_button_name(enum gp_button b);
+/* widgets/list.c: lists (ARCHITECTURE.md "Сетка экранов", invariants 1, 2).
+ * ui_list(): obj's children are rows; it scrolls by whole rows (a row not
+ * seen whole is not drawn), the focus brings its row in whole (the first
+ * one to focus the rows above it too, the last one those below), a thin
+ * bar at its right while rows are out of it (in its right padding if there
+ * is room, else just right of it: keep that free). ui_list_section(): a
+ * child whose children are rows. ui_list_text(): a text that scrolls, only
+ * the bar. ui_list_show(): obj (in a row) in whole now; ui_list_step(): a
+ * row up (-1) or down (+1), for a list without focus (false: at its end).
+ * ui_list_bar(): a list the screen draws itself, rows first.. of total,
+ * shown of them, the bar beside track (screen coordinates). ui_list_exempt():
+ * not a list (the library's tiles: the check leaves it alone).
+ * ui_list_check(): BARE_APP_UI_CHECK=1, after a key: measures the lists */
+void ui_list(lv_obj_t *obj);
+void ui_list_section(lv_obj_t *obj);
+void ui_list_text(lv_obj_t *obj);
+void ui_list_show(lv_obj_t *list, lv_obj_t *obj);
+bool ui_list_step(lv_obj_t *list, int dir);
+void ui_list_bar(lv_obj_t *host, const lv_area_t *track, int first, int shown, int total);
+void ui_list_exempt(lv_obj_t *obj);
+void ui_list_init(lv_display_t *disp);
+void ui_list_check(void);
 /* Button, text pairs up to a NULL: a letter ("A") or symbols (arrows). Too
  * many for the screen's width: closer together, the longest texts cut */
 void footer_set(lv_obj_t *footer, ...);

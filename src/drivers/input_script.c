@@ -57,7 +57,10 @@ static void step(void *ud)
 	}
 	if (w[0] && w[1] && w[2] == '=' && (w[0] == 'l' || w[0] == 'r') &&
 	    (w[1] == 'x' || w[1] == 'y')) {	/* lx=0.6: a stick's axis stays there */
-		input_report_axis((enum gp_axis)((w[0] == 'r') * 2 + (w[1] == 'y')), strtof(w + 3, NULL));
+		enum gp_axis a = (enum gp_axis)((w[0] == 'r') * 2 + (w[1] == 'y'));
+
+		input_declare(0, GP_BIT(a));	/* a stick the script moves is there */
+		input_report_axis(a, strtof(w + 3, NULL));
 		schedule(s, s->interval);
 		return;
 	}

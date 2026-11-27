@@ -100,11 +100,11 @@ static void show_tune(struct motion_screen *m)
 	input_motion_tune(&t);
 	tenths = (int)lrintf(t.sensitivity * 10);
 	lv_label_set_text_fmt(m->values[TUNE_SENS], "%d.%d\xc3\x97", tenths / 10, tenths % 10);
-	lv_obj_set_style_text_color(m->values[TUNE_SENS], tenths == 10 ? lv_color_white() : UI_COLOR_ACCENT, 0);
+	lv_obj_set_style_text_color(m->values[TUNE_SENS], ui_value_color(UI_ROW_CHOICE), 0);
 	for (int r = TUNE_INVERT_X; r <= TUNE_INVERT_Y; r++) {
 		inv = r == TUNE_INVERT_X ? t.invert_x : t.invert_y;
 		lv_label_set_text(m->values[r], tr(inv ? S_ON : S_OFF));
-		lv_obj_set_style_text_color(m->values[r], inv ? UI_COLOR_ACCENT : lv_color_white(), 0);
+		lv_obj_set_style_text_color(m->values[r], ui_value_color(UI_ROW_CHOICE), 0);
 	}
 }
 
@@ -116,21 +116,18 @@ static void show_tune(struct motion_screen *m)
 static void scroll_column(struct motion_screen *m)
 {
 	lv_obj_t *col = lv_obj_get_parent(m->tune);
-	int32_t down;
+	uint32_t n = lv_obj_get_child_count(col);
 
 	lv_obj_update_layout(col);
 	if (m->step != CAL_OFF) {
 		lv_obj_scroll_to_y(col, 0, LV_ANIM_OFF);
+		ui_list_show(col, lv_obj_get_child(col, 0));
 		return;
 	}
-	lv_obj_scroll_to_view(m->rows[m->sel], LV_ANIM_OFF);
-	if (m->sel != TUNE_ROWS - 1)
-		return;
-	/* the row's top may go up to the column's */
-	down = LV_MIN(lv_obj_get_scroll_bottom(col),
-		      lv_obj_get_y(m->tune) + lv_obj_get_y(m->rows[m->sel]) - lv_obj_get_scroll_y(col));
-	if (down > 0)
-		lv_obj_scroll_by(col, 0, -down, LV_ANIM_OFF);
+	/* a list: whole rows; the last row with the state under it if it fits */
+	if (m->sel == TUNE_ROWS - 1 && n)
+		ui_list_show(col, lv_obj_get_child(col, (int32_t)n - 1));
+	ui_list_show(col, m->rows[m->sel]);
 }
 
 static void select_row(struct motion_screen *m, int sel)
@@ -509,8 +506,8 @@ static void *motion_screen_init(lv_obj_t *parent, lv_obj_t **root)
 	lv_obj_set_flex_grow(col, 1);
 	lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_style_pad_row(col, ui_px(ROW_GAP), 0);
-	lv_obj_set_scroll_dir(col, LV_DIR_VER);
-	lv_obj_set_scrollbar_mode(col, LV_SCROLLBAR_MODE_OFF);
+	lv_obj_set_style_pad_right(col, ui_px(8), 0);	/* the bar */
+	ui_list(col);
 	{
 		static const enum str_id names[TUNE_ROWS] = { S_SENSITIVITY, S_GYRO_INVERT_X,
 							       S_GYRO_INVERT_Y };
@@ -520,6 +517,7 @@ static void *motion_screen_init(lv_obj_t *parent, lv_obj_t **root)
 		lv_obj_set_size(rows, LV_PCT(100), LV_SIZE_CONTENT);
 		lv_obj_set_flex_flow(rows, LV_FLEX_FLOW_COLUMN);
 		lv_obj_set_scrollable(rows, false);
+		ui_list_section(rows);
 		m->tune = rows;
 		for (int r = 0; r < TUNE_ROWS; r++) {
 			lv_obj_t *o = lv_obj_create(rows);

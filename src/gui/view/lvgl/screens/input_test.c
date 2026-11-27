@@ -208,6 +208,9 @@ static void show_hint(struct input_test *t)
 		lv_label_set_text(t->hint, "");
 	else
 		lv_label_set_text(t->hint, t->note == S_COUNT ? "" : tr(t->note));
+	/* no hint: no empty line under the values (it pushed them out of the
+	 * room the tuning panel leaves) */
+	lv_obj_set_hidden(t->hint, !*lv_label_get_text(t->hint));
 	if (t->mode == MODE_TUNE)
 		footer_set(t->footer, LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, tr(S_CHANGE), "Y", tr(S_DEFAULT),
 			   "A", tr(S_SAVE), "B", tr(S_CANCEL), NULL);
@@ -261,13 +264,18 @@ static void show_tune(struct input_test *t)
 				lv_snprintf(text, sizeof(text), "%d%%", (int)lrintf(v * 100));
 			lv_label_set_text(t->row_value[s][f], text);
 			lv_obj_set_state(t->row[s][f], LV_STATE_CHECKED, t->sel == s * TUNE_FIELDS + f);
+			/* blue, as a value that can be changed; white on the
+			 * picked row's blue */
+			lv_obj_set_style_text_color(t->row_value[s][f], t->sel == s * TUNE_FIELDS + f ?
+						    lv_color_white() : ui_value_color(UI_ROW_CHOICE), 0);
 			if (t->sel != s * TUNE_FIELDS + f)
 				continue;
-			/* two sticks' rows may not fit: the one picked in view,
-			 * with the stick's name when it is the first */
+			/* two sticks' rows may not fit: the one picked in view
+			 * (a list: whole rows), with the stick's name when it
+			 * is the first */
 			if (f == 0)
-				lv_obj_scroll_to_view(t->head[s], LV_ANIM_OFF);
-			lv_obj_scroll_to_view(t->row[s][f], LV_ANIM_OFF);
+				ui_list_show(t->tune, t->head[s]);
+			ui_list_show(t->tune, t->row[s][f]);
 		}
 	}
 }
@@ -612,9 +620,8 @@ static void tune_panel(struct input_test *t, lv_obj_t *pad, int32_t q)
 	lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(panel, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
 	lv_obj_set_style_pad_row(panel, ui_px(1), 0);
-	/* scrolls only to show the row picked (show_tune()) */
-	lv_obj_set_scrollbar_mode(panel, LV_SCROLLBAR_MODE_OFF);
-	lv_obj_set_scroll_dir(panel, LV_DIR_VER);
+	/* scrolls only to show the row picked (show_tune()), by whole rows */
+	ui_list(panel);
 	for (s = 0; s < INPUT_STICKS; s++) {
 		lv_obj_t *head;
 

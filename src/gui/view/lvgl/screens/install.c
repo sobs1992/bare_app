@@ -47,12 +47,6 @@ static lv_obj_t *note(lv_obj_t *parent, const char *text, lv_color_t color)
 	return label;
 }
 
-static void on_focused(lv_event_t *e)
-{
-	/* the rows' parent does not scroll, the screen's body does: up the tree */
-	lv_obj_scroll_to_view_recursive(lv_event_get_target_obj(e), LV_ANIM_ON);
-}
-
 /* A row: its name, its value at the right (returned); A calls cb with its
  * user data i */
 static lv_obj_t *row(struct install *u, const char *name, lv_event_cb_t cb, int i)
@@ -71,7 +65,6 @@ static lv_obj_t *row(struct install *u, const char *name, lv_event_cb_t cb, int 
 	if (cb) {
 		lv_obj_set_user_data(r, (void *)(intptr_t)i);
 		lv_group_add_obj(u->group, r);
-		lv_obj_add_event_cb(r, on_focused, LV_EVENT_FOCUSED, u);
 		lv_obj_add_event_cb(r, cb, LV_EVENT_CLICKED, u);
 		lv_obj_add_event_cb(r, on_key, LV_EVENT_KEY, u);	/* keys go to the focus */
 	}
@@ -84,8 +77,7 @@ static void show_focused(struct install *u)
 
 	if (!f)
 		return;
-	lv_obj_update_layout(u->scr);
-	lv_obj_scroll_to_view_recursive(f, LV_ANIM_OFF);
+	ui_list_show(u->list, f);
 }
 
 /* ---- what A does ------------------------------------------------------------ */
@@ -359,7 +351,7 @@ static void *install_init(lv_obj_t *parent, lv_obj_t **root)
 	u->footer = footer_create(u->scr);
 	u->list = screen_body(u->scr);
 	lv_obj_set_style_pad_row(u->list, 0, 0);
-	lv_obj_set_scroll_dir(u->list, LV_DIR_VER);
+	ui_list(u->list);	/* the rows of dyn too: whole, the focused one in view */
 	*root = u->scr;
 	note(u->list, tr(S_INST_HOW), UI_COLOR_DIM);
 	u->dyn = lv_obj_create(u->list);
@@ -367,6 +359,7 @@ static void *install_init(lv_obj_t *parent, lv_obj_t **root)
 	lv_obj_set_size(u->dyn, LV_PCT(100), LV_SIZE_CONTENT);
 	lv_obj_set_flex_flow(u->dyn, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_scrollable(u->dyn, false);
+	ui_list_section(u->dyn);
 	/* the keys go to the focused object: each row has on_key, the body
 	 * too (in focus while there is no row) */
 	lv_obj_set_style_outline_width(u->list, 0, LV_STATE_FOCUS_KEY);

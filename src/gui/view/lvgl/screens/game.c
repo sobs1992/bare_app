@@ -339,7 +339,7 @@ static void on_error_key(lv_event_t *e)
 		gui_action_post_str(ACT_REPORT, game_log_name(g->game, name, sizeof(name)));
 		ui_toast(tr(S_REPORT_SAVING));
 	} else if (key == LV_KEY_UP || key == LV_KEY_DOWN) {
-		lv_obj_scroll_by_bounded(g->err_body, 0, key == LV_KEY_UP ? step : -step, LV_ANIM_ON);
+		lv_obj_scroll_by_bounded(g->err_body, 0, key == LV_KEY_UP ? step : -step, LV_ANIM_OFF);
 	} else if (key == LV_KEY_ESC && g->log_shown) {
 		show_log(g, false);
 		port_input_take_back();
@@ -423,6 +423,7 @@ static void show_error(struct game_screen *g, const char *title, const char *tex
 	g->err_footer = footer_create(g->scr);
 	g->err_body = screen_body(g->scr);
 	lv_obj_set_scroll_dir(g->err_body, LV_DIR_VER);
+	ui_list_text(g->err_body);	/* a text: the bar while some of it is out */
 	lv_obj_set_style_outline_width(g->err_body, 0, LV_STATE_FOCUS_KEY);
 	lv_obj_set_style_outline_width(g->err_body, 0, LV_STATE_FOCUSED);
 

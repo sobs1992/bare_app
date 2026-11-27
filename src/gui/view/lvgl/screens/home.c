@@ -610,6 +610,7 @@ static lv_obj_t *tiles_area(lv_obj_t *scr, int32_t w, int32_t frame)
 		lv_obj_set_scroll_dir(area, LV_DIR_VER);
 	}
 	lv_obj_set_scrollbar_mode(area, LV_SCROLLBAR_MODE_OFF);
+	ui_list_exempt(area);	/* tiles, not rows: no whole rows (ARCHITECTURE.md) */
 	return area;
 }
 

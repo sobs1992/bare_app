@@ -6,7 +6,8 @@
  * has one of its own by default (game_fps_limit(): what suits it on the
  * device, from its game_def or its wine.ini / game.ini "fps_limit"); Left
  * and Right go through the limits, A to the next one, X back to the
- * game's. A limit other than the game's is in the accent colour and kept
+ * game's (the value blue as every value that can be changed; the note
+ * under the row says the game's). A limit other than the game's is kept
  * in the config (ACT_SET_FPS_LIMIT, ctx settings.options); the game's
  * screen gives it to the game at once (screens/game.c), a minimised one
  * when it comes back.
@@ -171,10 +172,8 @@ static void hints(struct options *o, lv_obj_t *focused)
 static void on_focused(lv_event_t *e)
 {
 	struct options *o = lv_event_get_user_data(e);
-	lv_obj_t *row = lv_event_get_target_obj(e);
 
-	lv_obj_scroll_to_view(row, LV_ANIM_ON);
-	hints(o, row);
+	hints(o, lv_event_get_target_obj(e));	/* the list brings the row in whole */
 }
 
 static lv_obj_t *note(lv_obj_t *list, const char *text)
@@ -206,6 +205,8 @@ static lv_obj_t *row(struct options *o, const char *name, bool focusable, lv_obj
 	if (focusable) {
 		lv_group_add_obj(o->group, r);
 		lv_obj_add_event_cb(r, on_focused, LV_EVENT_FOCUSED, o);
+	} else {
+		console_row_info(r);	/* the sizes: information, captions */
 	}
 	if (row_out)
 		*row_out = r;
@@ -588,7 +589,7 @@ static void saves_done(struct options *o, const struct gui_ctx *c)
 		lv_obj_set_hidden(o->restore_note, false);
 		/* the note above the copy chosen: that one in view again */
 		if (lv_group_get_focused(o->group))
-			lv_obj_scroll_to_view(lv_group_get_focused(o->group), LV_ANIM_OFF);
+			ui_list_show(o->list, lv_group_get_focused(o->group));
 	}
 }
 
@@ -605,7 +606,7 @@ static void saves_other(struct options *o, const struct gui_ctx *c)
 			ui_set_text(o->restore_value, "");
 			lv_obj_set_hidden(o->restore_note, true);
 			if (lv_group_get_focused(o->group))
-				lv_obj_scroll_to_view(lv_group_get_focused(o->group), LV_ANIM_OFF);
+				ui_list_show(o->list, lv_group_get_focused(o->group));
 		}
 		o->other_shown = false;
 		return;
@@ -615,8 +616,7 @@ static void saves_other(struct options *o, const struct gui_ctx *c)
 	ui_set_text(o->restore_value, tr(S_OPT_WAIT));
 	ui_set_text(o->restore_note, text);
 	lv_obj_set_hidden(o->restore_note, false);
-	lv_obj_update_layout(o->list);
-	lv_obj_scroll_to_view(o->restore_note, LV_ANIM_OFF);	/* under the row */
+	ui_list_show(o->list, o->restore_note);	/* under the row */
 	o->other_shown = true;
 }
 
@@ -709,7 +709,7 @@ static void *options_init(lv_obj_t *parent, lv_obj_t **root)
 	o->footer = footer_create(o->scr);
 	o->list = screen_body(o->scr);
 	lv_obj_set_style_pad_row(o->list, 0, 0);
-	lv_obj_set_scroll_dir(o->list, LV_DIR_VER);
+	ui_list(o->list);
 	*root = o->scr;
 	if (!o->game.def)
 		return o;
@@ -718,7 +718,7 @@ static void *options_init(lv_obj_t *parent, lv_obj_t **root)
 
 	note(o->list, tr(S_FPS_LIMIT_NOTE));
 	o->fps_value = row(o, tr(S_FPS_LIMIT), true, &o->fps_row);
-	lv_obj_set_style_text_color(o->fps_value, lv_color_white(), 0);
+	lv_obj_set_style_text_color(o->fps_value, ui_value_color(UI_ROW_CHOICE), 0);
 	lv_obj_add_event_cb(o->fps_row, on_click, LV_EVENT_CLICKED, o);
 	lv_obj_add_event_cb(o->fps_row, on_key, LV_EVENT_KEY, o);
 	if (o->fps_default)
@@ -771,8 +771,6 @@ static void options_update(void *self, const struct gui_ctx *ctx, uint32_t chang
 		lv_label_set_text_fmt(o->fps_value, tr(S_FPS_FMT), o->fps);
 	else
 		lv_label_set_text(o->fps_value, tr(S_OFF));
-	/* not the game's own: in the accent colour */
-	lv_obj_set_style_text_color(o->fps_value, own ? UI_COLOR_ACCENT : lv_color_white(), 0);
 }
 
 static void options_deinit(void *self)

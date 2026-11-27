@@ -76,6 +76,7 @@ int screens_init(void);
 void screens_deinit(void);
 /* The screen shown built again (what it shows changed under it) */
 void screens_rebuild(void);
+int screens_shown(void);	/* enum screen_id, -1 none */
 
 /* backend.c */
 void ui_toast(const char *text);

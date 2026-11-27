@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include "lvgl_view.h"
+#include "widget.h"
 
 #include "core/log.h"
 #include "core/util.h"
@@ -128,6 +129,7 @@ bool port_input_key(enum ui_key key, bool pressed, bool repeat)
 	while (pi.count)
 		lv_indev_read(pi.indev);
 	log_focus(was);
+	ui_list_check();
 	/* BACK is left to the view core (it closes the screen) unless taken */
 	return key != UI_KEY_BACK || pi.back_taken;
 }

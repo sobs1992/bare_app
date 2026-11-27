@@ -132,6 +132,11 @@ void screens_rebuild(void)
 		show(sm.shown, false);
 }
 
+int screens_shown(void)
+{
+	return sm.shown;
+}
+
 int screens_init(void)
 {
 	sm.shown = -1;

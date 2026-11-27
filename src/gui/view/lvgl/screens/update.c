@@ -44,12 +44,6 @@ static lv_obj_t *note(lv_obj_t *parent, const char *text, lv_color_t color)
 	return label;
 }
 
-static void on_focused(lv_event_t *e)
-{
-	/* the rows' parent does not scroll, the screen's body does: up the tree */
-	lv_obj_scroll_to_view_recursive(lv_event_get_target_obj(e), LV_ANIM_ON);
-}
-
 /* A row: its name and its value at the right (returned); in the group if
  * cb (A on it) */
 static lv_obj_t *row(struct update *u, lv_obj_t *parent, const char *name, lv_event_cb_t cb, void *ud)
@@ -67,8 +61,9 @@ static lv_obj_t *row(struct update *u, lv_obj_t *parent, const char *name, lv_ev
 	lv_label_set_text(value, "");
 	if (cb) {
 		lv_group_add_obj(u->group, r);
-		lv_obj_add_event_cb(r, on_focused, LV_EVENT_FOCUSED, u);
 		lv_obj_add_event_cb(r, cb, LV_EVENT_CLICKED, ud);
+	} else {
+		console_row_info(r);	/* the versions: information, captions */
 	}
 	return value;
 }
@@ -153,8 +148,7 @@ static void show_focused(struct update *u)
 
 	if (!f)
 		return;
-	lv_obj_update_layout(u->scr);
-	lv_obj_scroll_to_view_recursive(f, LV_ANIM_OFF);
+	ui_list_show(u->list, f);
 }
 
 /* The files, the rollback, the install's state: made again */
@@ -242,7 +236,7 @@ static void *update_init(lv_obj_t *parent, lv_obj_t **root)
 	u->footer = footer_create(u->scr);
 	u->list = screen_body(u->scr);
 	lv_obj_set_style_pad_row(u->list, 0, 0);
-	lv_obj_set_scroll_dir(u->list, LV_DIR_VER);
+	ui_list(u->list);	/* the rows of dyn too: whole, the focused one in view */
 	*root = u->scr;
 	u->failed = note(u->list, tr(S_UPD_LAST_FAILED), UI_COLOR_WARN);
 	lv_obj_set_hidden(u->failed, true);
@@ -253,6 +247,7 @@ static void *update_init(lv_obj_t *parent, lv_obj_t **root)
 	lv_obj_set_size(u->dyn, LV_PCT(100), LV_SIZE_CONTENT);
 	lv_obj_set_flex_flow(u->dyn, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_scrollable(u->dyn, false);
+	ui_list_section(u->dyn);
 	footer_set(u->footer, "B", tr(S_BACK), NULL);
 	gui_action_post(ACT_UPDATE_SCAN, 0);
 	return u;

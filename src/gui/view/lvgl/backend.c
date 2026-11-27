@@ -448,6 +448,7 @@ static int backend_init(struct hal_display *display, struct mainloop *ml)
 	 * video through wherever a screen is transparent. */
 	if (lv_color_format_has_alpha(lv_display_get_color_format(disp)))
 		lv_obj_set_style_bg_opa(lv_display_get_layer_bottom(disp), LV_OPA_TRANSP, 0);
+	ui_list_init(disp);
 	lv_style_init(&focus_style);
 	lv_style_set_outline_color(&focus_style, lv_color_white());
 	lv_style_set_outline_width(&focus_style, FOCUS_WIDTH);

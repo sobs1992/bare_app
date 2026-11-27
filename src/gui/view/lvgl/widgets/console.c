@@ -140,6 +140,40 @@ lv_obj_t *console_row(lv_obj_t *parent)
 	return o;
 }
 
+/*
+ * What a row is shows the same on every screen (invariants 4, 5, 7 of
+ * ARCHITECTURE.md "Сетка экранов"): a value in blue can be changed or
+ * opened (one that opens a screen has "›" after it), a grey one is only
+ * information; a row of information is not an item: no line under it, no
+ * frame, its name and value grey, as a caption; a row that cannot do its
+ * thing now is grey all over (its name, value, icon, slider), the focus
+ * still comes to it as before.
+ */
+lv_color_t ui_value_color(enum ui_row_kind kind)
+{
+	return kind == UI_ROW_CHOICE || kind == UI_ROW_LINK ? UI_COLOR_ACCENT : UI_COLOR_DIM;
+}
+
+void console_row_info(lv_obj_t *row)
+{
+	lv_obj_set_style_border_width(row, 0, 0);
+	lv_obj_set_style_recolor(row, UI_COLOR_DIM, 0);
+	lv_obj_set_style_recolor_opa(row, LV_OPA_COVER, 0);
+}
+
+void console_row_disabled(lv_obj_t *row, bool off)
+{
+	uint32_t n = lv_obj_get_child_count(row);
+
+	/* the children, not the row: its focus frame stays the frame */
+	for (uint32_t i = 0; i < n; i++) {
+		lv_obj_t *c = lv_obj_get_child(row, (int32_t)i);
+
+		lv_obj_set_style_recolor(c, UI_COLOR_DIM, 0);
+		lv_obj_set_style_recolor_opa(c, off ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+	}
+}
+
 const char *ui_button_name(enum gp_button b)
 {
 	switch (b) {

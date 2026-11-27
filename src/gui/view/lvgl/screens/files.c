@@ -342,6 +342,16 @@ static void draw_panel(struct files *f, int which)
 		lv_obj_set_style_text_color(p->icons[r], ink, 0);
 		lv_obj_set_style_text_color(p->sizes[r], here && active ? COLOR_ROW_INK : UI_COLOR_DIM, 0);
 	}
+	/* the rows are the panel's own (a row per line it keeps): the bar
+	 * says where they are in the directory */
+	if (!lv_obj_is_hidden(p->rows[0])) {
+		lv_area_t track;
+
+		lv_obj_update_layout(p->box);
+		lv_obj_get_coords(p->rows[0], &track);
+		track.y2 = track.y1 + f->nrows * f->row_h - 1;
+		ui_list_bar(p->box, &track, p->top, f->nrows, n);
+	}
 	draw_info(f, p);
 }
 
@@ -468,6 +478,7 @@ static void panel_create(struct files *f, int which, lv_area_t *a)
 	lv_obj_set_style_border_color(p->box, UI_COLOR_LINE, 0);
 	lv_obj_set_style_radius(p->box, ui_px(4), 0);
 	lv_obj_set_style_pad_all(p->box, ui_px(4), 0);
+	lv_obj_set_style_pad_right(p->box, ui_px(9), 0);	/* the bar of its rows */
 	lv_obj_set_scrollable(p->box, false);
 	lv_obj_set_flex_flow(p->box, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_style_pad_row(p->box, 0, 0);
@@ -1073,7 +1084,7 @@ static void menu_draw(struct files *f)
 		lv_obj_set_style_bg_opa(f->menu_rows[i], here ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
 		lv_obj_set_style_text_color(f->menu_rows[i], here ? COLOR_ROW_INK : lv_color_white(), 0);
 		if (here)
-			lv_obj_scroll_to_view(f->menu_rows[i], LV_ANIM_OFF);
+			ui_list_show(f->menu, f->menu_rows[i]);	/* whole rows */
 	}
 }
 
@@ -1115,7 +1126,7 @@ static void menu_show(struct files *f)
 		ui_body_area(&body);
 		lv_obj_set_style_max_height(f->menu, lv_area_get_height(&body), 0);
 		lv_obj_set_scrollable(f->menu, true);
-		lv_obj_set_scrollbar_mode(f->menu, LV_SCROLLBAR_MODE_OFF);
+		ui_list(f->menu);	/* whole rows, the bar in its right padding */
 	}
 	f->menu_n = 0;
 	f->menu_cur = 0;
@@ -1377,6 +1388,7 @@ static void editor_open(struct files *f, const char *path)
 	f->ed_modified = f->ed_kb = f->ed_close_after = false;
 	f->ed = lv_textarea_create(f->scr);
 	f->ed_ta = f->ed;
+	ui_list_text(f->ed_ta);	/* the bar while some of the text is out */
 	lv_group_remove_obj(f->ed_ta);
 	lv_obj_set_style_text_font(f->ed_ta, UI_FONT_SMALL, 0);
 	lv_obj_set_style_bg_color(f->ed_ta, UI_COLOR_BG2, 0);

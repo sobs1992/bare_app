@@ -55,12 +55,6 @@ static lv_obj_t *note(lv_obj_t *parent, const char *text, lv_color_t color)
 	return label;
 }
 
-static void on_focused(lv_event_t *e)
-{
-	/* the rows' parent does not scroll, the screen's body does: up the tree */
-	lv_obj_scroll_to_view_recursive(lv_event_get_target_obj(e), LV_ANIM_ON);
-}
-
 /* A row: its name and its value at the right (returned); in the group if cb */
 static lv_obj_t *row(struct memcal *m, lv_obj_t *parent, const char *name, lv_event_cb_t cb)
 {
@@ -77,8 +71,9 @@ static lv_obj_t *row(struct memcal *m, lv_obj_t *parent, const char *name, lv_ev
 	lv_label_set_text(value, "");
 	if (cb) {
 		lv_group_add_obj(m->group, r);
-		lv_obj_add_event_cb(r, on_focused, LV_EVENT_FOCUSED, m);
 		lv_obj_add_event_cb(r, cb, LV_EVENT_CLICKED, m);
+	} else {
+		console_row_info(r);	/* information ("Corrections"): a caption, not an item */
 	}
 	return value;
 }
@@ -223,7 +218,7 @@ static void show_focused(struct memcal *m)
 	lv_obj_update_layout(m->scr);
 	lv_obj_scroll_to_y(m->list, 0, LV_ANIM_OFF);
 	if (f)
-		lv_obj_scroll_to_view_recursive(f, LV_ANIM_OFF);
+		ui_list_show(m->list, f);
 }
 
 static void build_running(struct memcal *m, const struct gui_ctx *c)
@@ -357,13 +352,14 @@ static void *memcal_init(lv_obj_t *parent, lv_obj_t **root)
 	m->footer = footer_create(m->scr);
 	m->list = screen_body(m->scr);
 	lv_obj_set_style_pad_row(m->list, 0, 0);
-	lv_obj_set_scroll_dir(m->list, LV_DIR_VER);
+	ui_list(m->list);	/* the rows of info and dyn: whole, the focused one in view */
 	*root = m->scr;
 	m->info = lv_obj_create(m->list);
 	lv_obj_remove_style_all(m->info);
 	lv_obj_set_size(m->info, LV_PCT(100), LV_SIZE_CONTENT);
 	lv_obj_set_flex_flow(m->info, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_scrollable(m->info, false);
+	ui_list_section(m->info);
 	m->about = note(m->info, tr(S_MC_ABOUT), UI_COLOR_DIM);
 	m->kept = row(m, m->info, tr(S_MC_CORRECTIONS), NULL);
 	m->not_used = note(m->info, tr(S_MC_NOT_USED), UI_COLOR_WARN);
@@ -373,6 +369,7 @@ static void *memcal_init(lv_obj_t *parent, lv_obj_t **root)
 	lv_obj_set_size(m->dyn, LV_PCT(100), LV_SIZE_CONTENT);
 	lv_obj_set_flex_flow(m->dyn, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_scrollable(m->dyn, false);
+	ui_list_section(m->dyn);
 	footer_set(m->footer, "B", tr(S_BACK), NULL);
 	gui_action_post(ACT_MEMCAL_STATUS, 0);
 	return m;
