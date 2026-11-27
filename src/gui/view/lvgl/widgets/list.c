@@ -2,16 +2,20 @@
  * Lists: rows one under the other in a window (ARCHITECTURE.md, "Сетка
  * экранов", invariants 1 and 2).
  *
- * A list (ui_list()) scrolls by whole rows only: its scroll offset is the
- * top of a row, and a row that would not be seen whole (the one at the
- * window's bottom edge) is not drawn at all (opa 0: the layout stays). The
- * focus brings its row in whole, moving as little as it can; the first
- * row to focus brings the rows before it too (a note at the top), the last
- * one those after it (the information at the end), when they fit. A list
- * that some rows are out of has a thin bar at its right: where the window
- * is in the rows and how much of them it shows. The bar goes into the
- * list's right padding when there is room (a menu's box), else just right
- * of it (into the screen's margin).
+ * A list (ui_list()) scrolls by whole rows only. Its window of rows is
+ * inside its border: it starts at the top of a row (the content's top),
+ * and a row may reach into the list's padding above and under the content
+ * when it would be lost whole otherwise (struct win, whole_at()); rows of
+ * any height count as they are. A row not seen whole is not drawn (opa 0:
+ * the layout stays), a row seen whole always is: under the last row there
+ * is never the room the next one needs. The focus brings its row in whole,
+ * moving as little as it can (choose()); the first row to focus brings the
+ * rows before it too (a note at the top), the last one as many of those
+ * after it as fit with it (the information at the end). A list that some
+ * rows are out of has a thin bar at its right: where the window is in the
+ * rows and how much of them it shows. The bar goes into the list's right
+ * padding when there is room (a menu's box), else just right of it (into
+ * the screen's margin), or where ui_list_bar_at() puts it.
  *
  * The rows are the list's children; a child marked ui_list_section() (a
  * part of the screen built again by itself: memcal's, update's) gives its
@@ -26,10 +30,12 @@
  * ui_list_bar()), the bar for what it says.
  *
  * BARE_APP_UI_CHECK=1 (tests/ui_lists.py): after every key each list on
- * the screen is measured (ui_list_check()): a row drawn that is not inside
- * its window whole, a bar missing or shown for nothing, a scrolling
- * container that is not a list (ui_list_exempt(): the library's tiles) is
- * logged as "ui-check: ...".
+ * the screen is measured in its window of rows (ui_list_check()): a row
+ * drawn that is not inside it whole, a row inside it whole not drawn, room
+ * under the last row drawn that the next one would fit in, a row the list
+ * never shows whatever has the focus (reachable()), a bar missing or shown
+ * for nothing, a scrolling container that is not a list (ui_list_exempt():
+ * the library's tiles) is logged as "ui-check: ...".
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -56,6 +62,7 @@ struct list {
 	bool bar;
 	int32_t first, shown, total;	/* the thumb as parts of the whole */
 	int32_t pad;			/* added under the rows: the last start reachable */
+	int32_t bar_at;			/* >0: the bar's middle this far right of the list (ui_list_bar_at()) */
 	lv_area_t track;		/* M_VIRTUAL: relative to obj's coords */
 };
 
@@ -114,6 +121,44 @@ struct row {
 	bool focusable;
 };
 
+/*
+ * The window of rows. The rows are laid out in the list's content (inside
+ * its border and padding); the window starts at the top of a row (k: 0 is
+ * the content's top) and is as high as the content, but a row may reach
+ * into the padding above and under it, inside the border: a row that would
+ * be lost for a few pixels of padding is shown. h: the content's height
+ * without what pad_under() put under the rows; pt, pb: the paddings (pb
+ * without it either).
+ */
+struct win {
+	int32_t h, pt, pb;
+	int n;
+	struct row *rows;
+};
+
+static int32_t start_of(const struct win *w, int k)
+{
+	return k > 0 ? w->rows[k].t : 0;
+}
+
+/* Row i seen whole from start k */
+static bool whole_at(const struct win *w, int i, int k)
+{
+	int32_t s = start_of(w, k);
+
+	return w->rows[i].t >= s - w->pt && w->rows[i].b <= s + w->h + w->pb;
+}
+
+/* The last start from which the rest is seen: never scrolled further */
+static int kmax_of(const struct win *w)
+{
+	int k = 0;
+
+	while (k < w->n - 1 && !whole_at(w, w->n - 1, k))
+		k++;
+	return k;
+}
+
 static bool focusable(lv_obj_t *obj, int depth)
 {
 	uint32_t n;
@@ -153,18 +198,21 @@ static int collect(lv_obj_t *parent, int32_t y0, struct row *rows, int n)
 	return n;
 }
 
-/* The rows of a list in the order shown, in its content (scrolled to 0);
- * the window: the content's height (without what fit_rows() put under the
- * rows) */
-static int rows_of(const struct list *l, struct row *rows, int32_t *window)
+/* The rows of a list in the order shown, in its content (scrolled to 0),
+ * and its window */
+static int rows_of(const struct list *l, struct row *rows, struct win *w)
 {
 	lv_obj_t *obj = l->obj;
 	lv_area_t a;
-	int32_t top = lv_obj_get_style_pad_top(obj, 0), bottom = lv_obj_get_style_pad_bottom(obj, 0) - l->pad;
+	int32_t bw = lv_obj_get_style_border_width(obj, 0);
 
 	lv_obj_get_coords(obj, &a);
-	*window = lv_area_get_height(&a) - top - bottom;
-	return collect(obj, a.y1 + top - lv_obj_get_scroll_y(obj), rows, 0);
+	w->pt = lv_obj_get_style_pad_top(obj, 0);
+	w->pb = lv_obj_get_style_pad_bottom(obj, 0) - l->pad;
+	w->h = lv_area_get_height(&a) - 2 * bw - w->pt - w->pb;
+	w->rows = rows;
+	w->n = collect(obj, a.y1 + bw + w->pt - lv_obj_get_scroll_y(obj), rows, 0);
+	return w->n;
 }
 
 /* The row the object is in (-1: none of this list's) */
@@ -197,10 +245,50 @@ static void set_drawn(lv_obj_t *row, bool drawn)
 }
 
 /*
- * Where the window starts: the top of row k. As it was (a row's top at or
- * above it), then the focused row in whole moving as little as it can,
- * never past the last start that fills the window.
+ * Where the window starts (a row's index) with row f to show (-1: none),
+ * the window at row k before. As it was, then row f in whole moving as
+ * little as it can; the first row to focus with as much as there is above
+ * it, the last one with as much as there is under it (the information at a
+ * list's ends is seen with them); never past kmax. A row taller than the
+ * window: its top.
  */
+static int choose(const struct win *w, int k, int f)
+{
+	int kmax = kmax_of(w), first = -1, last = -1, i;
+
+	k = LV_CLAMP(0, k, kmax);
+	if (f < 0 || f >= w->n)
+		return k;
+	if (w->rows[f].b - w->rows[f].t > w->h + w->pt + w->pb)
+		return LV_MIN(f, kmax);
+	for (i = 0; i < w->n; i++)
+		if (w->rows[i].focusable) {
+			if (first < 0)
+				first = i;
+			last = i;
+		}
+	if (f == last) {
+		/* as much as there is under it: the latest start showing it */
+		for (k = kmax; k > 0 && !whole_at(w, f, k); k--)
+			;
+		return k;
+	}
+	if (f == first && whole_at(w, f, 0))
+		return 0;
+	if (whole_at(w, f, k))
+		return k;
+	if (w->rows[f].t < start_of(w, k) - w->pt) {
+		/* above the window: up to the first start that shows it */
+		while (k > 0 && !whole_at(w, f, k))
+			k--;
+	} else {
+		/* under it: down to the first start that shows it */
+		while (k < kmax && !whole_at(w, f, k))
+			k++;
+	}
+	return k;
+}
+
 static void pad_under(struct list *l, int32_t pad)
 {
 	if (pad == l->pad)
@@ -209,65 +297,64 @@ static void pad_under(struct list *l, int32_t pad)
 	l->pad = pad;
 }
 
-static void fit_rows(struct list *l, lv_obj_t *show)
+/* LVGL scrolls no further than the content's end at the window's: room
+ * under the rows so that kmax can be the window's top (only when they do
+ * not all fit: a list as high as its content would grow by it) */
+static void pad_for(struct list *l, const struct win *w)
 {
-	static struct row rows[ROWS_MAX];
-	int32_t h, s, at;
-	int n = rows_of(l, rows, &h), k = 0, kmax, f, a, z, first = -1, last = -1, i;
-	bool bar = false;
+	int kmax = kmax_of(w);
 
-	if (!n) {
-		l->bar = false;
-		return;
-	}
-	at = lv_obj_get_scroll_y(l->obj);
-	/* the last start from which the rest fits; LVGL scrolls no further
-	 * than the content's end at the window's: room under the rows so
-	 * that this start can be the window's top */
-	for (kmax = 0; kmax < n - 1 && rows[n - 1].b - rows[kmax].t > h; kmax++)
-		;
-	/* (only when they do not all fit: a list as high as its content
-	 * would grow by it) */
-	pad_under(l, kmax ? LV_MAX(rows[kmax].t + h - rows[n - 1].b, 0) : 0);
-	/* as it was: the last row starting at or above it */
-	for (i = 0; i < n; i++)
-		if (rows[i].t <= at + 1)
+	pad_under(l, kmax ? LV_MAX(start_of(w, kmax) + w->h - w->rows[w->n - 1].b, 0) : 0);
+}
+
+/* The start now: the last row starting at or above the scroll */
+static int start_now(const struct win *w, int32_t at)
+{
+	int k = 0;
+
+	for (int i = 0; i < w->n; i++)
+		if (w->rows[i].t <= at + 1)
 			k = i;
-	f = show ? row_with(rows, n, show) : -1;
-	if (f >= 0) {
-		for (i = 0; i < n; i++)
-			if (rows[i].focusable) {
-				if (first < 0)
-					first = i;
-				last = i;
-			}
-		a = f == first ? 0 : f;
-		z = f == last ? n - 1 : f;
-		if (rows[z].b - rows[a].t > h)
-			a = z = f;
-		if (a < k)
-			k = a;
-		while (k < a && rows[z].b - rows[k].t > h)
-			k++;
-	}
-	if (k > kmax)
-		k = kmax;
-	s = k ? rows[k].t : 0;
-	if (s != at)
+	return k;
+}
+
+static void scroll_to(struct list *l, const struct win *w, int k)
+{
+	int32_t s = start_of(w, k);
+	bool bar = false;
+	int i;
+
+	pad_for(l, w);
+	if (s != lv_obj_get_scroll_y(l->obj))
 		lv_obj_scroll_to_y(l->obj, s, LV_ANIM_OFF);
-	for (i = 0; i < n; i++) {
-		bool whole = rows[i].t >= s && rows[i].b <= s + h;
+	for (i = 0; i < w->n; i++) {
+		bool whole = whole_at(w, i, k);
 
 		/* a row taller than the window: its top at least */
-		set_drawn(rows[i].obj, whole || (i == k && rows[i].b - rows[i].t > h));
+		set_drawn(w->rows[i].obj, whole || (i == k && w->rows[i].b - w->rows[i].t > w->h + w->pt + w->pb));
 		bar |= !whole;
 	}
-	if (bar != l->bar || l->first != s || l->shown != h || l->total != rows[n - 1].b)
+	if (bar != l->bar || l->first != s || l->shown != w->h || l->total != w->rows[w->n - 1].b)
 		lv_obj_invalidate(l->obj);
 	l->bar = bar;
 	l->first = s;
-	l->shown = h;
-	l->total = LV_MAX(rows[n - 1].b, s + h);
+	l->shown = w->h;
+	l->total = LV_MAX(w->rows[w->n - 1].b, s + w->h);
+}
+
+static void fit_rows(struct list *l, lv_obj_t *show)
+{
+	static struct row rows[ROWS_MAX];
+	struct win w;
+	int k, f;
+
+	if (!rows_of(l, rows, &w)) {
+		l->bar = false;
+		return;
+	}
+	k = start_now(&w, lv_obj_get_scroll_y(l->obj));
+	f = show ? row_with(rows, w.n, show) : -1;
+	scroll_to(l, &w, choose(&w, k, f));
 }
 
 static void fit_text(struct list *l)
@@ -332,8 +419,11 @@ static void on_layout(lv_event_t *e)
 static void bar_x(lv_obj_t *obj, const lv_area_t *a, int32_t *x1)
 {
 	int32_t w = ui_px(BAR_W_PX), pad = lv_obj_get_style_pad_right(obj, 0);
+	struct list *l = find(obj);
 
-	if (pad >= w + 2)
+	if (l && l->bar_at > 0)
+		*x1 = a->x2 + l->bar_at - (w - 1) / 2;
+	else if (pad >= w + 2)
 		*x1 = a->x2 - pad + (pad - w + 1) / 2;
 	else
 		*x1 = a->x2 + 1 + ui_px(BAR_GAP_PX);
@@ -348,7 +438,7 @@ static void on_draw(lv_event_t *e)
 	lv_area_t a, track, thumb;
 
 	if (lv_event_get_code(e) == LV_EVENT_REFR_EXT_DRAW_SIZE) {
-		lv_event_set_ext_draw_size(e, ui_px(BAR_GAP_PX) + w + 1);
+		lv_event_set_ext_draw_size(e, LV_MAX(ui_px(BAR_GAP_PX), l ? l->bar_at : 0) + w + 1);
 		return;
 	}
 	if (!l || !l->bar || l->total <= 0)
@@ -360,7 +450,7 @@ static void on_draw(lv_event_t *e)
 		bar_x(obj, &a, &x1);
 		x1 = LV_MIN(x1, a.x2 - w - 1);	/* inside its frame */
 	} else {
-		track.y1 = a.y1 + lv_obj_get_style_pad_top(obj, 0);
+		track.y1 = a.y1 + lv_obj_get_style_border_width(obj, 0) + lv_obj_get_style_pad_top(obj, 0);
 		track.y2 = track.y1 + l->shown - 1;
 		bar_x(obj, &a, &x1);
 	}
@@ -422,6 +512,16 @@ void ui_list(lv_obj_t *obj)
 	}
 }
 
+void ui_list_bar_at(lv_obj_t *obj, int32_t x)
+{
+	struct list *l = find(obj);
+
+	if (!l)
+		return;
+	l->bar_at = x;
+	lv_obj_refresh_ext_draw_size(obj);
+}
+
 void ui_list_section(lv_obj_t *obj)
 {
 	mark(obj, MARK_SECTION);
@@ -451,27 +551,19 @@ bool ui_list_step(lv_obj_t *list, int dir)
 {
 	static struct row rows[ROWS_MAX];
 	struct list *l = find(list);
-	int32_t h, at;
-	int n, k = 0, kmax, i;
+	struct win w;
+	int k, i;
 
 	if (!l || l->mode != M_ROWS)
 		return false;
 	lv_obj_update_layout(list);
-	n = rows_of(l, rows, &h);
-	if (!n)
+	if (!rows_of(l, rows, &w))
 		return false;
-	at = lv_obj_get_scroll_y(list);
-	for (kmax = 0; kmax < n - 1 && rows[n - 1].b - rows[kmax].t > h; kmax++)
-		;
-	for (i = 0; i < n; i++)
-		if (rows[i].t <= at + 1)
-			k = i;
-	i = LV_CLAMP(0, k + dir, kmax);
+	k = start_now(&w, lv_obj_get_scroll_y(list));
+	i = LV_CLAMP(0, k + dir, kmax_of(&w));
 	if (i == k)
 		return false;
-	pad_under(l, kmax ? LV_MAX(rows[kmax].t + h - rows[n - 1].b, 0) : 0);
-	lv_obj_scroll_to_y(list, i ? rows[i].t : 0, LV_ANIM_OFF);
-	fit_rows(l, NULL);
+	scroll_to(l, &w, i);
 	return true;
 }
 
@@ -506,13 +598,38 @@ void ui_list_init(lv_display_t *disp)
 	lv_display_add_event_cb(disp, on_layout, LV_EVENT_UPDATE_LAYOUT_COMPLETED, NULL);
 }
 
+void ui_list_deinit(void)
+{
+	/* a check asked for and not done yet: its call goes with it */
+	lv_async_call_cancel(check_later, NULL);
+	check_asked = false;
+}
+
 /* ---- the check (tests) ----------------------------------------------------------- */
 
 static int checked_lists, checked_rows, problems, bars;
 
+/* At most max bytes of t, not cutting a character of UTF-8 */
+static void utf8_cut(char *buf, size_t size, const char *t, size_t max)
+{
+	size_t n = strlen(t);
+
+	if (n > max) {
+		n = max;
+		while (n > 0 && ((unsigned char)t[n] & 0xc0) == 0x80)
+			n--;	/* t[n] continues a character: cut before its start */
+	}
+	if (n >= size)
+		n = size - 1;
+	memcpy(buf, t, n);
+	buf[n] = '\0';
+}
+
 static const char *name_of(lv_obj_t *obj)
 {
-	static char buf[64];
+	static char bufs[2][64];	/* two in one line */
+	static int next;
+	char *buf = bufs[next++ & 1];
 	const char *t = NULL;
 	uint32_t n = lv_obj_get_child_count(obj);
 
@@ -524,42 +641,108 @@ static const char *name_of(lv_obj_t *obj)
 		if (lv_obj_check_type(c, &lv_label_class) && *lv_label_get_text(c))
 			t = lv_label_get_text(c);
 	}
-	snprintf(buf, sizeof(buf), "%.40s", t ? t : "?");
+	utf8_cut(buf, sizeof(bufs[0]), t ? t : "?", 40);
 	for (char *p = buf; *p; p++)
 		if (*p == '\n')
 			*p = ' ';
 	return buf;
 }
 
+/*
+ * What can be seen of the list at all: the windows the focus brings,
+ * going down the focusable rows from the top and up again from the end (as
+ * the arrows do), or every start if no row takes the focus (the screen
+ * scrolls it: ui_list_step(), ui_list_show()). seen[i]: row i whole in one
+ * of them.
+ */
+static void reachable(const struct win *w, bool *seen)
+{
+	int k = 0, i, j, dir;
+
+	memset(seen, 0, sizeof(*seen) * (size_t)w->n);
+	for (i = 0; i < w->n && !w->rows[i].focusable; i++)
+		;
+	if (i == w->n) {
+		for (k = 0; k <= kmax_of(w); k++)
+			for (j = 0; j < w->n; j++)
+				seen[j] |= whole_at(w, j, k) || (j == k && w->rows[j].b - w->rows[j].t >
+									 w->h + w->pt + w->pb);
+		return;
+	}
+	for (dir = 1; dir >= -1; dir -= 2)
+		for (i = dir > 0 ? 0 : w->n - 1; i >= 0 && i < w->n; i += dir) {
+			if (!w->rows[i].focusable)
+				continue;
+			k = choose(w, k, i);
+			for (j = 0; j < w->n; j++)
+				seen[j] |= whole_at(w, j, k) || (j == k && w->rows[j].b - w->rows[j].t >
+								     w->h + w->pt + w->pb);
+		}
+}
+
+/*
+ * The list measured as it is drawn: its window is inside its border (the
+ * rows may reach into its padding). A problem: a row drawn that is not
+ * inside it whole; a row inside it whole that is not drawn; room under the
+ * last row drawn for the next one, left empty; the focus on a row not seen
+ * whole; the bar missing or there for nothing; a row the list never shows.
+ */
 static void check_list(struct list *l)
 {
 	static struct row rows[ROWS_MAX];
+	static bool seen[ROWS_MAX];
+	struct win w;
 	lv_area_t a;
-	int32_t h;
-	int n = rows_of(l, rows, &h), out = 0, f;
+	int32_t bw = lv_obj_get_style_border_width(l->obj, 0), top, bottom, tall;
+	int n = rows_of(l, rows, &w), out = 0, f, last = -1;
 
 	lv_obj_get_coords(l->obj, &a);
+	top = a.y1 + bw;
+	bottom = a.y2 - bw;	/* inclusive */
+	tall = bottom - top + 1;
 	checked_lists++;
 	bars += l->bar;
 	f = row_with(rows, n, focus_now());
 	for (int i = 0; i < n; i++) {
 		lv_area_t r;
 		bool drawn = lv_obj_get_style_opa(rows[i].obj, 0) > LV_OPA_TRANSP;
+		bool whole;
 
 		lv_obj_get_coords(rows[i].obj, &r);
+		whole = r.y1 >= top && r.y2 <= bottom;
 		checked_rows++;
-		if (r.y1 >= a.y1 && r.y2 <= a.y2)
+		if (whole && drawn)
+			last = i;
+		if (whole && !drawn && lv_area_get_height(&r) <= tall) {
+			LOGW(TAG, "screen %d: a row in the window, not drawn: \"%s\" %d..%d, the window %d..%d",
+			     screens_shown(), name_of(rows[i].obj), (int)r.y1, (int)r.y2, (int)top, (int)bottom);
+			problems++;
+		}
+		if (whole)
 			continue;
 		out++;
-		if (i == f) {
+		if (i == f && lv_area_get_height(&r) <= tall) {
 			LOGW(TAG, "screen %d: the focus on a row not seen whole: \"%s\"", screens_shown(),
 			     name_of(rows[i].obj));
 			problems++;
 		}
-		/* out of the window, but drawn and in sight */
-		if (drawn && r.y2 >= a.y1 && r.y1 <= a.y2) {
+		/* out of the window, but drawn and in sight (a row taller than
+		 * the window: its top, cut) */
+		if (drawn && r.y2 >= top && r.y1 <= bottom && lv_area_get_height(&r) <= tall) {
 			LOGW(TAG, "screen %d: a row cut: \"%s\" %d..%d, the window %d..%d", screens_shown(),
-			     name_of(rows[i].obj), (int)r.y1, (int)r.y2, (int)a.y1, (int)a.y2);
+			     name_of(rows[i].obj), (int)r.y1, (int)r.y2, (int)top, (int)bottom);
+			problems++;
+		}
+	}
+	/* the next row would fit under the last one drawn: an empty band */
+	if (last >= 0 && last + 1 < n) {
+		lv_area_t r, next;
+
+		lv_obj_get_coords(rows[last].obj, &r);
+		lv_obj_get_coords(rows[last + 1].obj, &next);
+		if (bottom - r.y2 >= next.y2 - r.y2) {
+			LOGW(TAG, "screen %d: room for \"%s\" under the last row, left empty (%d px, it needs %d)",
+			     screens_shown(), name_of(rows[last + 1].obj), (int)(bottom - r.y2), (int)(next.y2 - r.y2));
 			problems++;
 		}
 	}
@@ -567,6 +750,15 @@ static void check_list(struct list *l)
 		LOGW(TAG, "screen %d: list \"%s\": %d rows out of it, the bar %s", screens_shown(),
 		     n ? name_of(rows[0].obj) : "?", out, l->bar ? "shown" : "missing");
 		problems++;
+	}
+	if (n) {
+		reachable(&w, seen);
+		for (int i = 0; i < n; i++)
+			if (!seen[i]) {
+				LOGW(TAG, "screen %d: list \"%s\": a row it never shows: \"%s\"", screens_shown(),
+				     name_of(rows[0].obj), name_of(rows[i].obj));
+				problems++;
+			}
 	}
 }
 
