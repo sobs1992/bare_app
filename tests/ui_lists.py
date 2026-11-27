@@ -48,6 +48,9 @@ def setup():
     for i in range(30):
         with open(os.path.join(home, "file%02d.txt" % i), "w") as f:
             f.write("x\n")
+    os.makedirs(os.path.join(home, "sub"))
+    with open(os.path.join(home, "sub", "pic.png"), "wb") as f:
+        f.write(b"\x89PNG")
     for i in range(3):
         d = os.path.join(WORK, "games", "g%02d" % i)
         os.makedirs(d)
@@ -178,6 +181,11 @@ for pf in PLATFORMS:
     scene(pf, "files, the panel", "files", [("ctl", "open files"), keys("down", 34), keys("up", 34)], True)
     scene(pf, "files, the menu", "files", [("ctl", "open files"), "down wait:200 x wait:400",
                                            keys("down", 14), keys("up", 14), "b wait:300"], not big)
+    # the review's: a file in a folder, the other panel elsewhere (Copy and
+    # Move too: 10 items, 9 seen on 854x480 thanks to the menu's padding)
+    scene(pf, "files, the menu in a folder", "files", [("ctl", "open files"), "down wait:200 a wait:500",
+                                                       "down wait:200 x wait:400", keys("down", 12),
+                                                       keys("up", 12), "b wait:300"], True)
     scene(pf, "tasks", "tasks", [("ctl", "open tasks"), ("sleep", 1.5), keys("down", 40), "x wait:600",
                                  keys("down", 20), keys("up", 20)], True)
     scene(pf, "options", "options", [("ctl", "options Game 01"), ("sleep", 0.5), keys("down", 10),

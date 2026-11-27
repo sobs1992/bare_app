@@ -210,8 +210,10 @@ expect("B12: the hints in one order (%d footers)" % len(set(ALL_FOOTERS)), not b
 log, _ = run(["wait:2500 f6:100 wait:700", ("ctl", "reload"), "down wait:400 down wait:400"], games=True)
 tail = log.split("reload", 1)[-1]
 expect("B12: home built again under the quick menu", "D screens: screen 0" in tail, "home not built again")
-expect("B12: the quick menu stays, its rows take the keys", re.search(r"\] D focus: [0-9]+/9 ", tail) is not None,
-       "no focus moved in the menu after the rebuild")
+rebuilt = tail.split("D screens: screen 0", 1)[-1]
+expect("B12: the quick menu stays, its rows take the keys",
+       re.search(r"\] D footer: .*B Close", rebuilt) is not None and "focus:" in rebuilt,
+       "after the rebuild the keys went to home: %s" % re.findall(r"\] D footer: (.*)", rebuilt)[-2:])
 
 shutil.rmtree(WORK, ignore_errors=True)
 if failures:

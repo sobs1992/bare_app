@@ -98,9 +98,22 @@ def run(games, steps):
                 time.sleep(0.8)
             elif isinstance(st, tuple) and st[0] == "sleep":
                 time.sleep(st[1])
+            elif isinstance(st, tuple) and st[0] == "kill-game":
+                # the game's process killed from outside (the OOM killer, a
+                # shell): it ends by itself, minimised
+                try:
+                    with open(os.path.join(WORK, "run", "state.json")) as f:
+                        os.kill(json.load(f)["pid"], signal.SIGKILL)
+                except (OSError, ValueError, KeyError):
+                    failures.append("no game to kill")
+                time.sleep(1.0)
             else:
-                p.stdin.write((st + "\n").encode())
-                p.stdin.flush()
+                try:
+                    p.stdin.write((st + "\n").encode())
+                    p.stdin.flush()
+                except BrokenPipeError:
+                    failures.append("bare_app ended before the steps were done")
+                    break
                 time.sleep(script_ms(st) / 1000 + 0.05)
         time.sleep(1.2)		# state.json: once a second
         state = None
@@ -227,6 +240,13 @@ closed_well("FIFO quit-game, minimised", log, state, saved=save())
 # 10. the FIFO's quit-game of the game in front
 log, state = run(G, [START, ("ctl", "quit-game"), ("sleep", 1.5)])
 closed_well("FIFO quit-game, in front", log, state, how="in front", saved=save())
+
+# 12. a minimised game killed from outside while home is shown: the tile at once
+log, state = run(G, [START, MINIMISE, ("kill-game",), ("sleep", 1.0)])
+f = footers(log)
+expect("killed minimised: no game left", state is not None and state.get("running") is None, "state %s" % state)
+expect("killed minimised: home's tile ordinary at once", f and "X Close" not in f[-1] and "Resume" not in f[-1],
+       "last footer %s" % (f[-1] if f else None))
 
 # 11. another game over the minimised one: "close it and start?"
 G2 = G + [("g01", "Game 01", {}, "")]

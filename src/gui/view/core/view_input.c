@@ -345,8 +345,6 @@ static bool lock_input(const struct gp_event *ev)
 	}
 	if (!vcore.locked)
 		return false;
-	if (ev->type == GP_EV_BUTTON && ev->stick)
-		return true;	/* a stick's direction (made before it was locked): no press */
 	if (ev->type == GP_EV_BUTTON) {
 		if (ev->code == GP_VOL_UP || ev->code == GP_VOL_DOWN) {
 			if (ev->pressed)
@@ -362,7 +360,9 @@ static bool lock_input(const struct gp_event *ev)
 	}
 	if (ev->type == GP_EV_KEY && ev->pressed && !ev->repeat)
 		lock_count(GP_NONE);	/* a keyboard's key: a press too, of "a key" */
-	return true;	/* the sticks, a mouse, the motion sensor: nothing */
+	/* the sticks, a mouse, the motion sensor: nothing (no stick is the
+	 * D-pad while it is locked: sticks_now()) */
+	return true;
 }
 
 static void lock_count(enum gp_button b)
