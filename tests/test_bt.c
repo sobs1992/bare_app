@@ -1677,6 +1677,58 @@ static void test_pads(void)
 	mainloop_free(ml);
 }
 
+/* The adapter's name from a sysfs of the test's own: maker and product,
+ * the product that names its maker alone, the USB ids, nothing */
+static void put_file(const char *dir, const char *name, const char *text)
+{
+	char p[512];
+	FILE *f;
+
+	snprintf(p, sizeof(p), "%s/%s", dir, name);
+	f = fopen(p, "w");
+	if (f) {
+		fputs(text, f);
+		fclose(f);
+	}
+}
+
+static void test_adapter_model(void)
+{
+	char root[] = "/tmp/test_bt_sysfs.XXXXXX", usb[600], hci[600], cmd[700], out[48];
+
+	if (!mkdtemp(root)) {
+		CHECK(!"mkdtemp");
+		return;
+	}
+	/* .../usb1/1-1 (the device), its interface 1-1:1.0 under it: hci0/device */
+	snprintf(usb, sizeof(usb), "%s/devices/usb1/1-1", root);
+	snprintf(cmd, sizeof(cmd), "mkdir -p %s/1-1:1.0 %s/class/bluetooth/hci0", usb, root);
+	CHECK(system(cmd) == 0);
+	snprintf(hci, sizeof(hci), "%s/class/bluetooth/hci0/device", root);
+	snprintf(cmd, sizeof(cmd), "%s/1-1:1.0", usb);
+	CHECK(symlink(cmd, hci) == 0);
+
+	bluez_adapter_model(root, "/org/bluez/hci0", out, sizeof(out));
+	CHECK(!strcmp(out, ""));
+	put_file(usb, "idVendor", "3625\n");
+	put_file(usb, "idProduct", "010b\n");
+	bluez_adapter_model(root, "/org/bluez/hci0", out, sizeof(out));
+	CHECK(!strcmp(out, "USB 3625:010b"));
+	put_file(usb, "manufacturer", "Realtek\n");
+	put_file(usb, "product", "802.11ax WLAN Adapter\n");
+	bluez_adapter_model(root, "/org/bluez/hci0", out, sizeof(out));
+	CHECK(!strcmp(out, "Realtek 802.11ax WLAN Adapter"));
+	put_file(usb, "product", "Realtek Bluetooth Radio\n");
+	bluez_adapter_model(root, "/org/bluez/hci0", out, sizeof(out));
+	CHECK(!strcmp(out, "Realtek Bluetooth Radio"));
+	bluez_adapter_model(root, "/org/bluez/hci1", out, sizeof(out));	/* not there */
+	CHECK(!strcmp(out, ""));
+	bluez_adapter_model(root, "/org/bluez", out, sizeof(out));	/* not an adapter */
+	CHECK(!strcmp(out, ""));
+	snprintf(cmd, sizeof(cmd), "rm -r '%s'", root);
+	CHECK(system(cmd) == 0);
+}
+
 int main(void)
 {
 	test_resample();
@@ -1688,6 +1740,7 @@ int main(void)
 	test_pads();
 	test_kind_error();
 	test_model();
+	test_adapter_model();
 	test_service();
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);

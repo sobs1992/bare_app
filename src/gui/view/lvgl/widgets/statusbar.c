@@ -59,12 +59,15 @@ static void fit(struct statusbar *s)
 	limit = right;
 	if (clock_w >= 0) {
 		x1 = box.x1 + (lv_area_get_width(&box) - clock_w) / 2;
-		x1 = LV_MAX(x1, box.x1 + title_w + gap);	/* right of the title */
+		/* right of the title, a cell off it: a long title never runs
+		 * into the time */
+		x1 = LV_MAX(x1, box.x1 + title_w + ui_cell());
 		x1 = LV_MIN(x1, right - gap - clock_w);		/* left of the icons */
 		lv_obj_align(s->clock, LV_ALIGN_LEFT_MID, x1 - box.x1, 0);
 		limit = x1;
 	}
-	lv_obj_set_style_max_width(s->title, LV_MAX(limit - gap - box.x1 - s->title_x, 0), 0);
+	lv_obj_set_style_max_width(s->title, LV_MAX(limit - (clock_w >= 0 ? ui_cell() : gap) - box.x1 - s->title_x,
+						    0), 0);
 }
 
 /* The icon (widgets/battery.c); with the level unknown, a bolt on the charger */

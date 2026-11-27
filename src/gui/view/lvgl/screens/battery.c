@@ -1,8 +1,9 @@
 /*
  * The battery (CTX_BATTERY): its history kept by ctl_battery
- * (services/battlog.h), as Android shows it. At the top the level and,
- * big, the current (which way it flows in words under it: charge,
- * discharge), the voltage, the power and the capacity; under them what it
+ * (services/battlog.h), as Android shows it. At the top, big, the current
+ * (which way it flows in words under it: charge, discharge), the voltage,
+ * the power and the capacity, spread over the line (the level is in the
+ * status bar above them, not here again); under them what it
  * does (discharging and the time left at the recent rate, charging) and
  * the tabs:
  *
@@ -45,7 +46,6 @@
 #define COLOR_CHARGE lv_color_hex(0x4cd964)
 #define COLOR_GAME  lv_color_hex(0xb07cff)
 #define COLOR_FAINT lv_color_hex(0x3a3f48)
-#define LOW 20			/* percent: the level in the warning colour */
 #define ROWS (BATTLOG_USES + BATTLOG_PROCS + 4)	/* two titles, "nothing", idle */
 
 enum tab { TAB_LEVEL, TAB_CURRENT, TAB_USE, TAB_COUNT };
@@ -64,7 +64,7 @@ struct row {
 struct battery_view {
 	enum tab tab;
 	lv_obj_t *footer, *body;
-	lv_obj_t *icon, *level, *status, *tabs[TAB_COUNT];
+	lv_obj_t *status, *tabs[TAB_COUNT];
 	lv_obj_t *stats[ST_COUNT], *values[ST_COUNT], *captions[ST_COUNT];
 	lv_obj_t *pages[TAB_COUNT];
 	lv_obj_t *graph, *summary, *zoom_name, *zoom_range;	/* TAB_LEVEL */
@@ -196,11 +196,6 @@ static void show_top(struct battery_view *v, const struct battlog_info *in)
 	char buf[160], a[64], b[96];	/* Cyrillic: two bytes a letter */
 	int full_min = to_full_min(in);
 
-	snprintf(buf, sizeof(buf), "%d %%", in->capacity);
-	ui_set_text(v->level, in->capacity >= 0 ? buf : "");
-	set_color(v->level, !in->online && in->capacity >= 0 && in->capacity <= LOW ? UI_COLOR_WARN
-										       : lv_color_white());
-	battery_icon_set(v->icon, in->capacity, in->online && !in->full && in->ma > 0);
 	if (!in->online) {
 		snprintf(buf, sizeof(buf), "%s", tr(S_BATT_DISCHARGING));
 		if (in->remain_min >= 0) {
@@ -962,8 +957,7 @@ static void on_input(const struct gp_event *ev, void *ud)
 	case GP_UP:
 	case GP_DOWN:
 		if (v->tab == TAB_USE)
-			lv_obj_scroll_by_bounded(v->list, 0, ev->code == GP_UP ? v->row_h : -v->row_h,
-						 LV_ANIM_OFF);
+			ui_list_step(v->list, ev->code == GP_UP ? -1 : 1);
 		else if (v->tab == TAB_LEVEL && v->have && !ev->repeat &&
 			 battgraph_zoom(&v->zoom, &v->info, ev->code == GP_UP ? 1 : -1))
 			graph_moved(v);	/* up: closer */
@@ -1045,14 +1039,12 @@ static void fit_stats(struct battery_view *v, lv_obj_t *line)
 		lv_obj_set_hidden(v->captions[i], !ui_big());
 		lv_label_set_text(v->values[i], widest[i]);
 	}
-	lv_label_set_text(v->level, "100 %");
 	lv_obj_update_layout(line);
 	lv_obj_get_content_coords(line, &box);
 	lv_obj_get_coords(v->stats[ST_CAPACITY], &cap);
 	v->no_capacity = cap.x2 > box.x2;
 	for (i = 0; i < ST_COUNT; i++)
 		lv_label_set_text(v->values[i], "");
-	lv_label_set_text(v->level, "");
 	lv_obj_set_hidden(v->stats[ST_CAPACITY], true);
 }
 
@@ -1070,20 +1062,15 @@ static void *battery_init(lv_obj_t *parent, lv_obj_t **root)
 	v->body = screen_body(scr);
 	lv_obj_set_style_pad_row(v->body, 3, 0);
 
-	/* the level, then the numbers big with what they are under them */
+	/* the numbers big with what they are under them, over the whole line */
 	top = line_new(v->body, ui_px(8));
-	v->icon = battery_icon_create(top);
-	v->level = text_new(top, UI_FONT_MID, 0, false);
-	lv_obj_set_flex_grow(v->level, 0);
-	lv_obj_set_width(v->level, LV_SIZE_CONTENT);
-	lv_obj_set_style_margin_right(v->level, ui_px(10), 0);
+	lv_obj_set_flex_align(top, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	for (i = 0; i < ST_COUNT; i++) {
 		lv_obj_t *st = v->stats[i] = lv_obj_create(top);
 
 		lv_obj_remove_style_all(st);
 		lv_obj_set_size(st, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
 		lv_obj_set_flex_flow(st, LV_FLEX_FLOW_COLUMN);
-		lv_obj_set_style_margin_left(st, ui_px(8), 0);
 		lv_obj_set_scrollable(st, false);
 		v->values[i] = text_new(st, UI_FONT_MID, 0, false);
 		lv_obj_set_flex_grow(v->values[i], 0);
@@ -1138,8 +1125,9 @@ static void *battery_init(lv_obj_t *parent, lv_obj_t **root)
 	lv_obj_set_width(v->list, LV_PCT(100));
 	lv_obj_set_flex_grow(v->list, 1);
 	lv_obj_set_flex_flow(v->list, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_scrollbar_mode(v->list, LV_SCROLLBAR_MODE_AUTO);
-	lv_obj_set_scroll_dir(v->list, LV_DIR_VER);
+	/* whole rows, the bar in its right padding */
+	lv_obj_set_style_pad_right(v->list, ui_px(8), 0);
+	ui_list(v->list);
 	build_rows(v);
 
 	v->footer = footer_create(scr);

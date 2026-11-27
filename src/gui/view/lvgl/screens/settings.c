@@ -11,33 +11,40 @@
  *
  *   Screen    brightness (CTX_DISPLAY)
  *   Sound     volume, output (CTX_AUDIO)
- *   Internet  the Wi-Fi network: opens the Wi-Fi screen; the address (CTX_WIFI);
+ *   Wi-Fi     the network: opens the Wi-Fi screen; the address (CTX_WIFI);
  *             the stream on or off, its address and viewers (CONFIG_STREAM)
  *   Bluetooth on, off, what is connected: opens the Bluetooth screen; the
- *             adapter (CTX_BT)
+ *             adapter itself (its USB maker and product), the device's
+ *             name as others see it (CTX_BT)
  *   Games     the controls hint when a game starts (CTX_SETTINGS); the
- *             external pads' triggers as they are or L1/L2, R1/R2 swapped
- *             (CTX_SETTINGS, CONFIG_INPUT_PAD: shown with no pad too, set
- *             beforehand); the motion sensor, plugged in or not (CTX_INPUT): opens its
+ *             pads' triggers normal or swapped (L1/L2, R1/R2; CTX_SETTINGS,
+ *             CONFIG_INPUT_PAD: shown with no pad too, set beforehand);
+ *             the motion sensor, plugged in or not (CTX_INPUT): opens its
  *             screen (CONFIG_INPUT_IMU)
  *   Battery   its level (CTX_POWER), the charge limit (CTX_SYSTEM, if there
  *             is a choice)
- *   System    language (CTX_SETTINGS), date and time (set if the platform
- *             can: CTX_SYSTEM), hibernation (CTX_SETTINGS, if the platform
- *             has it), the GPU's top clock (CTX_SYSTEM, if there is a
- *             choice), device, platform (CTX_SYSTEM); "System update" if
- *             the platform has A/B slots (CTX_UPDATE: opens its screen);
- *             "Memory calibration" if it can calibrate its memory
- *             (CTX_MEMCAL: opens its screen);
- *             "Save a report" if the platform writes them (ACT_REPORT
- *             without a game); "Automatic copies of saves" if it makes
- *             them (CTX_SAVES, ACT_SET_AUTOBACKUP); "The device's site"
- *             (always, automatic, off: CTX_WEB, ACT_SET_WEB_MODE) if the
- *             platform starts its server; "The device in a browser" if it
- *             has a PIN file (CTX_WEB: opens its screen)
+ *   System    what is changed first: language (CTX_SETTINGS), date and
+ *             time (set if the platform can: CTX_SYSTEM), hibernation
+ *             (CTX_SETTINGS, if the platform has it), the lock screen; the
+ *             GPU's top clock (CTX_SYSTEM, if there is a choice) and right
+ *             under it "Memory calibration" if it can calibrate its memory
+ *             (CTX_MEMCAL: opens its screen); "The device in a browser" if
+ *             it has a PIN file (CTX_WEB: opens its screen, where the
+ *             site's mode is); "Automatic copies of saves" if it makes them
+ *             (CTX_SAVES, ACT_SET_AUTOBACKUP); "Save a report" if the
+ *             platform writes them (ACT_REPORT without a game); at the end
+ *             what the device is: "System update" if the platform has A/B
+ *             slots (CTX_UPDATE: opens its screen), device, platform
+ *             (CTX_SYSTEM)
  *   Tests     the input test (opens its screen), the stress test (a game:
  *             starts it; a game minimised is closed first if the player
  *             says so)
+ *
+ * The rows say what they are (widget.h, ui_row_kind): a value that A, Left
+ * or Right change, or a screen A opens ("›" after it), in blue; information
+ * grey and without a line, as a caption; a row that cannot do its thing now
+ * (no backlight, no mixer, the sensor unplugged, no Wi-Fi or Bluetooth
+ * adapter) grey all over, the focus still comes to it.
  *
  * Only the chosen category's rows exist; it is kept while the application
  * runs, so the screen rebuilt in another language shows the same one. The
@@ -59,8 +66,8 @@
 
 enum row_id {
 	R_BRIGHTNESS, R_AUTO_SLEEP, R_VOLUME, R_VOLUME_HP, R_VOLUME_BT, R_OUTPUT, R_WIFI, R_IP, R_STREAM, R_BT, R_BT_ADAPTER,
-	R_GAME_HINT, R_PAD_TRIGGERS, R_MOTION, R_LANG, R_CLOCK,
-	R_HIBERNATE, R_LOCK, R_GPU, R_DEVICE, R_PLATFORM, R_UPDATE, R_MEMCAL, R_REPORT, R_AUTOBACKUP, R_WEB_MODE, R_WEB, R_BATTERY, R_CHARGE, R_INPUT_TEST, R_BENCH,
+	R_BT_NAME, R_GAME_HINT, R_PAD_TRIGGERS, R_MOTION, R_LANG, R_CLOCK,
+	R_HIBERNATE, R_LOCK, R_GPU, R_DEVICE, R_PLATFORM, R_UPDATE, R_MEMCAL, R_REPORT, R_AUTOBACKUP, R_WEB, R_BATTERY, R_CHARGE, R_INPUT_TEST, R_BENCH,
 	R_COUNT
 };
 
@@ -69,6 +76,7 @@ enum row_kind {
 	ROW_CHOICE,	/* A: the next value */
 	ROW_LINK,	/* A: another screen */
 	ROW_CLOCK,	/* A: edited in place */
+	ROW_ACTION,	/* A: done here (a report) */
 	ROW_INFO,	/* not focusable */
 };
 
@@ -108,7 +116,6 @@ struct settings {
 	bool hibernate;
 	bool lock_screen;
 	bool autobackup;
-	enum web_mode web_mode;	/* shown */
 	int auto_sleep;		/* minutes, shown */
 	int gpu_next;		/* the GPU top clock A chooses, MHz */
 	int charge_next;	/* the charge limit A chooses, % */
@@ -185,7 +192,6 @@ static void show_level(struct row *r, int percent, bool now)
 	else
 		snprintf(text, sizeof(text), "%d%%", percent);
 	ui_set_text(r->value, text);
-	lv_obj_set_style_text_color(r->value, now ? UI_COLOR_ACCENT : UI_COLOR_DIM, 0);
 }
 
 /* ---- the date and time ---------------------------------------------------- */
@@ -254,7 +260,8 @@ static void clock_edit(struct settings *s, bool on)
 		s->edit[CLOCK_MINUTE] = tm.tm_min;
 		s->field = CLOCK_DAY;
 	}
-	lv_obj_set_style_text_color(s->rows[R_CLOCK].value, on ? lv_color_white() : UI_COLOR_DIM, 0);
+	/* edited: the field in blue in white; else blue, as any value A changes */
+	lv_obj_set_style_text_color(s->rows[R_CLOCK].value, on ? lv_color_white() : UI_COLOR_ACCENT, 0);
 	show_clock(s);
 	row_hints(&s->rows[R_CLOCK]);
 }
@@ -384,11 +391,6 @@ static void row_change(struct row *r, int dir)
 	case R_AUTOBACKUP:
 		gui_action_post(ACT_SET_AUTOBACKUP, !s->autobackup);
 		break;
-	case R_WEB_MODE:
-		/* the order shown: always, automatic, off */
-		gui_action_post(ACT_SET_WEB_MODE, s->web_mode == WEB_MODE_ALWAYS ? WEB_MODE_AUTO :
-				s->web_mode == WEB_MODE_AUTO ? WEB_MODE_OFF : WEB_MODE_ALWAYS);
-		break;
 	case R_WEB:
 		kept_row = R_WEB;
 		gui_action_post(ACT_OPEN_SCREEN, SCREEN_WEB);
@@ -457,27 +459,18 @@ static void row_hints(struct row *r)
 			   LV_SYMBOL_UP LV_SYMBOL_DOWN, tr(S_CHANGE), "B", tr(S_CANCEL), "A", tr(S_SAVE), NULL);
 	else if (r->kind == ROW_CHOICE || r->kind == ROW_CLOCK)
 		footer_set(r->s->footer, "B", back, "A", tr(S_CHANGE), NULL);
-	else if (r->kind == ROW_LINK)
+	else if (r->kind == ROW_LINK || r->kind == ROW_ACTION)
 		footer_set(r->s->footer, "B", back, "A", tr(S_OK), NULL);
 	else
 		footer_set(r->s->footer, "B", back, NULL);
 }
 
+/* The panel is a list (ui_list()): it brings the row in whole itself, the
+ * first and the last one to focus with the information rows before and
+ * after them (device, platform) */
 static void on_row_focused(lv_event_t *e)
 {
-	struct row *r = lv_event_get_user_data(e);
-	struct settings *s = r->s;
-	uint32_t n = lv_obj_get_child_count(s->panel);
-
-	/* the first and the last one to focus: also the rows shown only
-	 * (device, platform) before and after them */
-	if (!row_next(s, r->obj, 1) && n)
-		lv_obj_scroll_to_view(lv_obj_get_child(s->panel, (int32_t)n - 1), LV_ANIM_ON);
-	else if (!row_next(s, r->obj, -1))
-		lv_obj_scroll_to_y(s->panel, 0, LV_ANIM_ON);
-	else
-		lv_obj_scroll_to_view(r->obj, LV_ANIM_ON);	/* one: a second one stops the first */
-	row_hints(r);
+	row_hints(lv_event_get_user_data(e));
 }
 
 static void on_row_key(lv_event_t *e)
@@ -587,7 +580,8 @@ static struct row *row_new(struct settings *s, enum row_id id, enum row_kind kin
 
 	label = label_new(o, lv_color_white());
 	lv_label_set_text(label, tr(name));
-	r->value = label_new(o, kind == ROW_CHOICE ? UI_COLOR_ACCENT : UI_COLOR_DIM);
+	r->value = label_new(o, ui_value_color(kind == ROW_INFO ? UI_ROW_INFO : kind == ROW_ACTION ? UI_ROW_ACTION :
+					       kind == ROW_LINK ? UI_ROW_LINK : UI_ROW_CHOICE));
 	if (kind == ROW_CLOCK)
 		lv_label_set_recolor(r->value, true);	/* the field edited */
 	lv_obj_set_style_max_width(r->value, LV_PCT(100), 0);
@@ -612,7 +606,9 @@ static struct row *row_new(struct settings *s, enum row_id id, enum row_kind kin
 		lv_slider_set_range(sl, 0, 100 / STEP);
 		r->slider = sl;
 	}
-	if (kind != ROW_INFO) {
+	if (kind == ROW_INFO)
+		console_row_info(o);	/* a caption, not an item */
+	else {
 		console_focus_box(o);
 		lv_group_add_obj(s->group, o);
 		lv_obj_add_event_cb(o, on_row_focused, LV_EVENT_FOCUSED, r);
@@ -665,9 +661,7 @@ static void build_sound(struct settings *s)
 #if defined(CONFIG_WIFI) && defined(CONFIG_SCREEN_WIFI)
 static void build_internet(struct settings *s)
 {
-	struct row *r = row_new(s, R_WIFI, ROW_LINK, S_WIFI);
-
-	lv_obj_set_style_text_color(r->value, lv_color_white(), 0);
+	row_new(s, R_WIFI, ROW_LINK, S_WIFI);
 	row_new(s, R_IP, ROW_INFO, S_IP_ADDRESS);
 #ifdef CONFIG_STREAM
 	row_new(s, R_STREAM, ROW_CHOICE, S_STREAM);
@@ -678,10 +672,10 @@ static void build_internet(struct settings *s)
 #ifdef CONFIG_SCREEN_BLUETOOTH
 static void build_bluetooth(struct settings *s)
 {
-	struct row *r = row_new(s, R_BT, ROW_LINK, S_BT);
-
-	lv_obj_set_style_text_color(r->value, lv_color_white(), 0);
+	/* as Wi-Fi's: one line, its screen; the adapter, the name others see */
+	row_new(s, R_BT, ROW_LINK, S_BT);
 	row_new(s, R_BT_ADAPTER, ROW_INFO, S_BT_ADAPTER);
+	row_new(s, R_BT_NAME, ROW_INFO, S_BT_DEVICE_NAME);
 }
 #endif
 
@@ -698,6 +692,12 @@ static void build_games(struct settings *s)
 }
 #endif
 
+/*
+ * What is changed first (the language, the date and time, the switches),
+ * then the GPU's clock with the memory calibration under it, the device in
+ * a browser, the saves and the reports, and at the end what the device is:
+ * the system's update, the device, the platform.
+ */
 static void build_system(struct settings *s)
 {
 	const struct gui_ctx *c = view_ctx();
@@ -712,28 +712,26 @@ static void build_system(struct settings *s)
 		row_new(s, R_LOCK, ROW_CHOICE, S_LOCK_SCREEN);
 	if (c && c->system.gpu.n > 1)
 		row_new(s, R_GPU, ROW_CHOICE, S_GPU_TOP);
-	row_new(s, R_DEVICE, ROW_INFO, S_DEVICE);
-	row_new(s, R_PLATFORM, ROW_INFO, S_PLATFORM);
-	if (c && c->update.available) {
-		row_new(s, R_UPDATE, ROW_LINK, S_UPDATE);
-		ui_set_text(s->rows[R_UPDATE].value, LV_SYMBOL_RIGHT);
-	}
 	if (c && c->memcal.available) {
 		row_new(s, R_MEMCAL, ROW_LINK, S_MEMCAL);
 		ui_set_text(s->rows[R_MEMCAL].value, LV_SYMBOL_RIGHT);
 	}
 #ifdef CONFIG_GAMES
-	if (view_platform() && game_setting("BARE_APP_REPORT", view_platform()->report))
-		row_new(s, R_REPORT, ROW_LINK, S_REPORT_SAVE);
-	if (c && c->saves.available)
-		row_new(s, R_AUTOBACKUP, ROW_CHOICE, S_AUTOBACKUP);
-	if (c && c->web.service)
-		row_new(s, R_WEB_MODE, ROW_CHOICE, S_WEB_MODE);
 	if (c && c->web.available) {
 		row_new(s, R_WEB, ROW_LINK, S_WEB);
 		ui_set_text(s->rows[R_WEB].value, LV_SYMBOL_RIGHT);
 	}
+	if (c && c->saves.available)
+		row_new(s, R_AUTOBACKUP, ROW_CHOICE, S_AUTOBACKUP);
+	if (view_platform() && game_setting("BARE_APP_REPORT", view_platform()->report))
+		row_new(s, R_REPORT, ROW_ACTION, S_REPORT_SAVE);
 #endif
+	if (c && c->update.available) {
+		row_new(s, R_UPDATE, ROW_LINK, S_UPDATE);
+		ui_set_text(s->rows[R_UPDATE].value, LV_SYMBOL_RIGHT);
+	}
+	row_new(s, R_DEVICE, ROW_INFO, S_DEVICE);
+	row_new(s, R_PLATFORM, ROW_INFO, S_PLATFORM);
 }
 
 #ifdef CONFIG_POWER
@@ -812,7 +810,6 @@ static void show_cat(struct settings *s, int i)
 
 static void cat_focused(struct settings *s, int i)
 {
-	lv_obj_scroll_to_view(s->cats[i], LV_ANIM_ON);
 	if (i != s->cat)
 		show_cat(s, i);
 	if (row_next(s, NULL, 1))
@@ -953,13 +950,15 @@ static void *settings_init(lv_obj_t *parent, lv_obj_t **root)
 	s->footer = footer_create(scr);
 
 	ui_body_area(&body);
+	/* both lists: whole rows, a bar at their right while some are out
+	 * (the categories' in the cell of the line between them) */
 	side = column(scr, body.x1, body.y1, side_w, lv_area_get_height(&body));
-	lv_obj_set_scroll_dir(side, LV_DIR_VER);	/* more categories than it holds */
+	ui_list(side);	/* more categories than it holds */
 	s->side = side;
 	line(scr, body.x1 + side_w + u / 2, body.y1, 1, lv_area_get_height(&body));
 	s->panel = column(scr, body.x1 + side_w + u, body.y1, lv_area_get_width(&body) - side_w - u,
 			  lv_area_get_height(&body));
-	lv_obj_set_scroll_dir(s->panel, LV_DIR_VER);
+	ui_list(s->panel);
 
 	for (i = 0; i < N_CATS; i++)
 		s->cats[i] = cat_new(s, side, i);
@@ -984,6 +983,7 @@ static void *settings_init(lv_obj_t *parent, lv_obj_t **root)
 static void update_slider(struct row *r, bool has, int percent, int *shown)
 {
 	lv_obj_set_hidden(r->slider, !has);
+	console_row_disabled(r->obj, !has);
 	if (!has) {
 		ui_set_text(r->value, tr(S_NOT_AVAILABLE));
 		*shown = -2;
@@ -1016,6 +1016,7 @@ static void update_audio(struct settings *s, const struct gui_ctx *c)
 		if (!r->obj)
 			continue;
 		lv_obj_set_hidden(r->obj, !shown);
+		console_row_disabled(r->obj, !has || c->audio.levels[k] < 0);
 		if (!has || c->audio.levels[k] < 0) {
 			lv_obj_set_hidden(r->slider, true);
 			ui_set_text(r->value, tr(S_NOT_AVAILABLE));
@@ -1058,24 +1059,28 @@ static void update_wifi(struct settings *s, const struct gui_ctx *c)
 	} else {
 		text = tr(S_WIFI_DISCONNECTED);
 	}
-	snprintf(buf, sizeof(buf), "%s  " LV_SYMBOL_RIGHT, text);
+	snprintf(buf, sizeof(buf), "%s" UI_ARROW, text);
 	ui_set_text(s->rows[R_WIFI].value, buf);
+	console_row_disabled(s->rows[R_WIFI].obj, !c->wifi.available);	/* no adapter: its screen says so */
 	lv_obj_set_hidden(s->rows[R_IP].obj, !ip);
 	if (ip)
 		ui_set_text(s->rows[R_IP].value, c->wifi.ip);
 }
 
 #ifdef CONFIG_SCREEN_BLUETOOTH
+/* As Wi-Fi's row: off, on, the device connected (how many); no adapter:
+ * the row grey (its screen says so) and no adapter's rows */
 static void update_bluetooth(struct settings *s, const struct gui_ctx *c)
 {
+	bool there = c->bt.available && c->bt.adapter;
 	char what[64], buf[80];
-	const char *text = tr(S_BT_ON);
+	const char *text = tr(S_ON);
 	int i;
 
-	if (!c->bt.available || !c->bt.adapter) {
+	if (!there) {
 		text = tr(S_BT_NO_ADAPTER);
 	} else if (!c->bt.enabled || !c->bt.powered) {
-		text = tr(S_BT_OFF);
+		text = tr(S_OFF);
 	} else if (c->bt.connected > 1) {
 		snprintf(what, sizeof(what), tr(S_BT_CONNECTED_N_FMT), c->bt.connected);
 		text = what;
@@ -1084,9 +1089,13 @@ static void update_bluetooth(struct settings *s, const struct gui_ctx *c)
 			if (c->bt.devs[i].connected)
 				text = c->bt.devs[i].name;
 	}
-	snprintf(buf, sizeof(buf), "%s  " LV_SYMBOL_RIGHT, text);
+	snprintf(buf, sizeof(buf), "%s" UI_ARROW, text);
 	ui_set_text(s->rows[R_BT].value, buf);
-	ui_set_text(s->rows[R_BT_ADAPTER].value, c->bt.available && c->bt.adapter ? c->bt.name : "-");
+	console_row_disabled(s->rows[R_BT].obj, !there);
+	lv_obj_set_hidden(s->rows[R_BT_ADAPTER].obj, !there || !c->bt.model[0]);
+	ui_set_text(s->rows[R_BT_ADAPTER].value, c->bt.model);
+	lv_obj_set_hidden(s->rows[R_BT_NAME].obj, !there || !c->bt.name[0]);
+	ui_set_text(s->rows[R_BT_NAME].value, c->bt.name);
 }
 #endif
 
@@ -1217,10 +1226,12 @@ static void update_games(struct settings *s, const struct gui_ctx *c)
 static void update_motion(struct settings *s, const struct gui_ctx *c)
 {
 	bool plugged = c->input.devices & INPUT_DEV_MOTION;
-	lv_obj_t *v = s->rows[R_MOTION].value;
+	char text[48];
 
-	lv_obj_set_style_text_color(v, plugged ? UI_COLOR_ON : UI_COLOR_DIM, 0);
-	ui_set_text(v, tr(plugged ? S_PLUGGED : S_UNPLUGGED));
+	/* unplugged: the row grey all over; A still opens its screen */
+	snprintf(text, sizeof(text), "%s" UI_ARROW, tr(plugged ? S_PLUGGED : S_UNPLUGGED));
+	ui_set_text(s->rows[R_MOTION].value, text);
+	console_row_disabled(s->rows[R_MOTION].obj, !plugged);
 }
 #endif
 
@@ -1250,15 +1261,6 @@ static void settings_update(void *self, const struct gui_ctx *c, uint32_t change
 		update_games(s, c);
 	if ((changed & CTX_SETTINGS) && s->rows[R_AUTO_SLEEP].obj)
 		update_auto_sleep(s, c);
-	if ((changed & CTX_WEB) && s->rows[R_WEB_MODE].obj) {
-		static const enum str_id names[WEB_MODE_COUNT] = {
-			[WEB_MODE_AUTO] = S_WEB_MODE_AUTO, [WEB_MODE_ALWAYS] = S_WEB_MODE_ALWAYS,
-			[WEB_MODE_OFF] = S_WEB_MODE_OFF,
-		};
-
-		s->web_mode = c->web.mode < WEB_MODE_COUNT ? c->web.mode : WEB_MODE_AUTO;
-		ui_set_text(s->rows[R_WEB_MODE].value, tr(names[s->web_mode]));
-	}
 #ifdef CONFIG_INPUT_IMU
 	if ((changed & CTX_INPUT) && s->rows[R_MOTION].obj)
 		update_motion(s, c);
@@ -1296,7 +1298,7 @@ static void settings_deinit(void *self)
 const struct widget_ops settings_screen = {
 	.name = "settings",
 	.deps = CTX_DISPLAY | CTX_AUDIO | CTX_WIFI | CTX_SYSTEM | CTX_POWER | CTX_SETTINGS | CTX_INPUT |
-		CTX_BT | CTX_WEB,
+		CTX_BT,
 	.init = settings_init,
 	.update = settings_update,
 	.deinit = settings_deinit,

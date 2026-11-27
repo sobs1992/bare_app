@@ -7,6 +7,8 @@
  *   volume      a slider (CTX_AUDIO)
  *   output      auto, speaker, headphones: A or Left, Right (CTX_AUDIO)
  *   Wi-Fi       on or off, the network: A (CTX_WIFI)
+ *   Bluetooth   off, on, what is connected; A opens its screen (a game in
+ *               front is minimised first); only with an adapter (CTX_BT)
  *   monitor     the system monitor: off, everything, over a game only its
  *               frames (CTX_SYSMON; as F5 held)
  *   battery     its level; A opens its screen (a game in front is
@@ -18,8 +20,9 @@
  * is on USB) or daemon, no battery. The icons stand on one grid
  * (ui_icon_slot_create): the names start at one x. More settings are more rows
  * (enum row_id, rows[]). Up and Down go along the rows (its own focus
- * group, round), Left and Right change, A changes a choice; B or F6 again
- * close it. It goes by itself when the screen changes (screens.c): what
+ * group, round; a list: whole rows, a bar while some are out of it, no
+ * title over them), Left and Right change, A changes a choice; B or F6
+ * again close it. It goes by itself when the screen changes (screens.c): what
  * had the keys before gets them back.
  */
 #include <stdio.h>
@@ -32,7 +35,7 @@
 #define STEP 5		/* percent per slider step */
 #define BRIGHT_MIN 5	/* the backlight never quite off */
 
-enum row_id { Q_BRIGHTNESS, Q_VOLUME, Q_OUTPUT, Q_WIFI, Q_SYSMON, Q_BATTERY, Q_POWER, Q_COUNT };
+enum row_id { Q_BRIGHTNESS, Q_VOLUME, Q_OUTPUT, Q_WIFI, Q_BT, Q_SYSMON, Q_BATTERY, Q_POWER, Q_COUNT };
 
 struct qrow {
 	lv_obj_t *obj, *value, *slider;
@@ -59,6 +62,7 @@ static const struct {
 	[Q_VOLUME]     = { LV_SYMBOL_VOLUME_MAX, S_VOLUME, true },
 	[Q_OUTPUT]     = { LV_SYMBOL_AUDIO, S_OUTPUT, false },
 	[Q_WIFI]       = { LV_SYMBOL_WIFI, S_WIFI, false },
+	[Q_BT]         = { LV_SYMBOL_BLUETOOTH, S_BT, false },
 	[Q_SYSMON]     = { LV_SYMBOL_BARS, S_SYSMON, false },
 	[Q_BATTERY]    = { LV_SYMBOL_CHARGE, S_BATT, false },
 	[Q_POWER]      = { LV_SYMBOL_POWER, S_POWER, false },
@@ -86,7 +90,7 @@ static void hints(struct quick *q, int id)
 	if (id >= 0 && rows[id].slider)
 		footer_set(q->footer, LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, tr(S_CHANGE), "B", tr(S_CLOSE),
 			   NULL);
-	else if (id == Q_BATTERY || id == Q_POWER)
+	else if (id == Q_BATTERY || id == Q_POWER || id == Q_BT)
 		footer_set(q->footer, "B", tr(S_CLOSE), "A", tr(S_HOME_OPEN), NULL);
 	else
 		footer_set(q->footer, "B", tr(S_CLOSE), "A", tr(S_CHANGE), NULL);
@@ -138,6 +142,9 @@ static void change(struct quick *q, int id, int dir)
 		break;
 	}
 	case Q_BATTERY:
+	case Q_BT: {
+		enum screen_id to = id == Q_BT ? SCREEN_BLUETOOTH : SCREEN_BATTERY;
+
 		if (dir)
 			return;
 		quick_show(false);
@@ -146,9 +153,10 @@ static void change(struct quick *q, int id, int dir)
 			view_video_minimize();
 			gui_action_post(ACT_BACK, 0);
 		}
-		if (view_ctx() && ctx_screen(view_ctx()) != SCREEN_BATTERY)
-			gui_action_post(ACT_OPEN_SCREEN, SCREEN_BATTERY);
+		if (view_ctx() && ctx_screen(view_ctx()) != to)
+			gui_action_post(ACT_OPEN_SCREEN, to);
 		break;
+	}
 	case Q_POWER:
 		if (!dir)
 			view_power_menu();	/* it takes this menu's place */
@@ -183,10 +191,8 @@ static void on_focused(lv_event_t *e)
 	lv_obj_t *obj = lv_event_get_target_obj(e);
 	int id = row_of(q, obj);
 
-	if (id >= 0) {
-		hints(q, id);
-		lv_obj_scroll_to_view(obj, LV_ANIM_ON);	/* more rows than the panel's height */
-	}
+	if (id >= 0)
+		hints(q, id);	/* the list brings the row in whole */
 }
 
 static lv_obj_t *label_new(lv_obj_t *parent, lv_color_t color)
@@ -223,7 +229,7 @@ static void row_new(struct quick *q, lv_obj_t *parent, int id)
 
 	/* the icon in its slot and the name: one item, a long value goes under it */
 	ui_icon_line_create(o, UI_FONT_MID, rows[id].symbol, tr(rows[id].name), NULL);
-	r->value = label_new(o, rows[id].slider ? UI_COLOR_DIM : UI_COLOR_ACCENT);
+	r->value = label_new(o, UI_COLOR_ACCENT);	/* every row's value can be changed */
 	lv_obj_set_style_max_width(r->value, LV_PCT(100), 0);
 	lv_label_set_long_mode(r->value, LV_LABEL_LONG_MODE_DOTS);
 	lv_obj_set_height(r->value, lv_font_get_line_height(UI_FONT_MID));	/* one line */
@@ -253,8 +259,9 @@ static void row_new(struct quick *q, lv_obj_t *parent, int id)
 
 /*
  * On lv_layer_top: the screen dimmed, the panel PANEL_CELLS and the icons'
- * column wide at the right edge, the screen's height: the title in the header's rows, the
- * rows, the hints at the bottom in the footer's.
+ * column wide at the right edge, the screen's height: the rows from the
+ * top (no title: the panel says what it is), the hints at the bottom in
+ * the footer's rows.
  */
 static void *quick_init(lv_obj_t *parent, lv_obj_t **root)
 {
@@ -262,7 +269,7 @@ static void *quick_init(lv_obj_t *parent, lv_obj_t **root)
 	int32_t w = lv_display_get_horizontal_resolution(lv_display_get_default());
 	int32_t pw = LV_MIN(PANEL_CELLS * ui_cell() + ui_icon_slot_w(UI_FONT_MID) + ui_icon_gap(),
 			    w - 2 * ui_margin());
-	lv_obj_t *back, *panel, *title, *list;
+	lv_obj_t *back, *panel, *list;
 
 	if (!q)
 		return NULL;
@@ -293,20 +300,16 @@ static void *quick_init(lv_obj_t *parent, lv_obj_t **root)
 	lv_obj_set_style_text_color(panel, lv_color_white(), 0);
 	lv_obj_set_scrollable(panel, false);
 
-	/* its icon over the rows' icons */
-	title = ui_icon_line_create(panel, UI_FONT_MID, LV_SYMBOL_SETTINGS, tr(S_QUICK), NULL);
-	lv_obj_align(title, LV_ALIGN_TOP_LEFT, ui_cell() / 2 + ui_px(8),
-		     (ui_header_h() - lv_font_get_line_height(UI_FONT_MID)) / 2);
-
+	/* half a cell under the top, as the screens' bodies under their
+	 * header; the bar in the panel's right margin */
 	list = lv_obj_create(panel);
 	lv_obj_remove_style_all(list);
-	lv_obj_set_pos(list, ui_px(8), ui_header_h());
-	lv_obj_set_size(list, pw - 2 * ui_px(8),
-			lv_display_get_vertical_resolution(lv_display_get_default()) - ui_header_h() -
+	lv_obj_set_pos(list, ui_px(8), ui_cell() / 2);
+	lv_obj_set_size(list, pw - 2 * ui_px(8) - ui_px(4),
+			lv_display_get_vertical_resolution(lv_display_get_default()) - ui_cell() / 2 -
 			footer_height());
 	lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_OFF);
-	lv_obj_set_scroll_dir(list, LV_DIR_VER);
+	ui_list(list);
 	for (int i = 0; i < Q_COUNT; i++)
 		row_new(q, list, i);
 
@@ -377,6 +380,35 @@ static void update_wifi(struct quick *q, const struct gui_ctx *c)
 	ui_set_text(r->value, text);
 }
 
+/* Off, on, the device connected (how many, more than one); with an adapter
+ * only (the GO Ultra's is on USB): A opens the Bluetooth screen */
+static void update_bt(struct quick *q, const struct gui_ctx *c)
+{
+	struct qrow *r = &q->rows[Q_BT];
+	bool there = c->bt.available && c->bt.adapter;
+	char what[64], text[80];
+	const char *t = tr(S_ON);
+
+#ifndef CONFIG_SCREEN_BLUETOOTH
+	there = false;
+#endif
+	lv_obj_set_hidden(r->obj, !there);
+	if (!there)
+		return;
+	if (!c->bt.enabled || !c->bt.powered) {
+		t = tr(S_OFF);
+	} else if (c->bt.connected > 1) {
+		snprintf(what, sizeof(what), tr(S_BT_CONNECTED_N_FMT), c->bt.connected);
+		t = what;
+	} else {
+		for (int i = 0; i < c->bt.count; i++)
+			if (c->bt.devs[i].connected)
+				t = c->bt.devs[i].name;
+	}
+	snprintf(text, sizeof(text), "%s  " LV_SYMBOL_RIGHT, t);
+	ui_set_text(r->value, text);
+}
+
 /* Off, everything, the frames: as F5 held leaves it */
 static void update_sysmon(struct quick *q, const struct gui_ctx *c)
 {
@@ -429,6 +461,8 @@ static void quick_update(void *self, const struct gui_ctx *c, uint32_t changed)
 		update_audio(q, c);
 	if (changed & CTX_WIFI)
 		update_wifi(q, c);
+	if (changed & CTX_BT)
+		update_bt(q, c);
 	if (changed & CTX_SYSMON)
 		update_sysmon(q, c);
 	if (changed & (CTX_POWER | CTX_BATTERY))
@@ -462,7 +496,7 @@ static void quick_deinit(void *self)
 
 static const struct widget_ops quick_widget = {
 	.name = "quick",
-	.deps = CTX_DISPLAY | CTX_AUDIO | CTX_WIFI | CTX_SYSMON | CTX_POWER | CTX_BATTERY,
+	.deps = CTX_DISPLAY | CTX_AUDIO | CTX_WIFI | CTX_BT | CTX_SYSMON | CTX_POWER | CTX_BATTERY,
 	.init = quick_init,
 	.update = quick_update,
 	.deinit = quick_deinit,

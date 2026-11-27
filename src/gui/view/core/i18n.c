@@ -459,7 +459,7 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_HOME_NOT_INSTALLED] = { "not installed" RU("не установлена") },
 	[S_SET_SCREEN]      = { "Screen" RU("Экран") },
 	[S_SET_SOUND]       = { "Sound" RU("Звук") },
-	[S_SET_INTERNET]    = { "Internet" RU("Интернет") },
+	[S_SET_INTERNET]    = { "Wi-Fi" },
 	[S_SET_SYSTEM]      = { "System" RU("Система") },
 	[S_IP_ADDRESS]      = { "IP address" RU("IP-адрес") },
 	[S_DEVICE]          = { "Device" RU("Устройство") },
@@ -471,10 +471,10 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_CHANGE]          = { "Change" RU("Изменить") },
 	[S_SET_GAMES]       = { "Games" RU("Игры") },
 	[S_GAME_HINT]       = { "Controls at the start" RU("Подсказка при запуске") },
-	[S_PAD_TRIGGERS]    = { "Triggers of external pads" RU("Курки внешних геймпадов") },
-	[S_PAD_TRIGGERS_NORMAL] = { "As they are" RU("Как есть") },
-	/* the fonts have no arrow (Noto Sans: none of U+2190..2199) */
-	[S_PAD_TRIGGERS_SWAPPED] = { "L1/L2, R1/R2 swapped" RU("L1/L2, R1/R2 наоборот") },
+	/* the pads' L1/L2, R1/R2 as they are or the other way round */
+	[S_PAD_TRIGGERS]    = { "Pad triggers" RU("Курки геймпада") },
+	[S_PAD_TRIGGERS_NORMAL] = { "Normal" RU("Обычные") },
+	[S_PAD_TRIGGERS_SWAPPED] = { "Swapped" RU("Наоборот") },
 	[S_ON]              = { "On" RU("Вкл.") },
 	[S_OFF]             = { "Off" RU("Выкл.") },
 	[S_CALIBRATE]       = { "Calibrate" RU("Калибровка") },
@@ -482,8 +482,8 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_FORGET]          = { "Forget" RU("Забыть") },
 	[S_CONTROLS]        = { "Controls" RU("Управление") },
 	[S_RESET]           = { "Reset" RU("Сбросить") },
-	[S_DEFAULT]         = { "Default" RU("Как было") },
-	[S_CONTROLS_RESET_ALL] = { "All controls as they were" RU("Всё управление как было") },
+	[S_DEFAULT]         = { "Reset" RU("Сброс") },
+	[S_CONTROLS_RESET_ALL] = { "Defaults" RU("По умолчанию") },
 	[S_STREAM]          = { "Stream (RTSP)" RU("Трансляция (RTSP)") },
 	[S_STREAM_FAILED]   = { "did not start" RU("не запустилась") },
 	[S_LEFT_STICK]      = { "Left stick" RU("Левый стик") },
@@ -506,7 +506,6 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_CHARGE_LIMIT]    = { "Charge limit" RU("Предел заряда") },
 	[S_BATT_LEVEL]      = { "Level" RU("Заряд") },
 	[S_SET_TESTS]       = { "Tests" RU("Тесты") },
-	[S_QUICK]           = { "Quick settings" RU("Быстрые настройки") },
 	[S_CLOSE]           = { "Close" RU("Закрыть") },
 	[S_GYRO]            = { "Gyro aiming" RU("Прицел гироскопом") },
 	[S_GYRO_SENS]       = { "Gyro sensitivity" RU("Чувствительность гироскопа") },
@@ -708,8 +707,8 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				RU("Игра с меньшим числом кадров в секунду идёт ровнее, меньше "
 				   "греется и медленнее тратит батарею. Действует сразу, и в "
 				   "свёрнутой игре.") },
-	[S_FPS_DEFAULT_FMT] = { "For this game: %s (X sets it back)."
-				RU("Для этой игры рекомендуется: %s (X — вернуть).") },
+	[S_FPS_DEFAULT_FMT] = { "For this game: %s (X: reset)."
+				RU("Для этой игры рекомендуется: %s (X — сброс).") },
 	[S_FPS_NONE]        = { "no limit" RU("без предела") },
 	[S_FILES_CARD_ASK]  = { "The games card is read only. Allow writing to it? (while this screen is open)"
 				RU("Карта с играми открыта только для чтения. Разрешить запись на неё? (пока открыт этот экран)") },
@@ -827,6 +826,7 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				RU("Для Bluetooth нужен адаптер: вставьте его в порт USB") },
 	[S_BT_CONNECTED_N_FMT] = { "connected: %d" RU("подключено: %d") },
 	[S_BT_ADAPTER]      = { "Adapter" RU("Адаптер") },
+	[S_BT_DEVICE_NAME]  = { "Name of the device" RU("Имя приставки") },
 	[S_BT_PAIRED]       = { "Paired devices" RU("Сопряжённые устройства") },
 	[S_BT_NEARBY]       = { "Devices nearby" RU("Устройства рядом") },
 	[S_BT_NONE_PAIRED]  = { "None yet" RU("Пока нет") },

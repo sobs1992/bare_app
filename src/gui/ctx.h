@@ -308,6 +308,7 @@ struct gui_ctx {
 		bool enabled;		/* the setting */
 		bool powered, discovering;
 		char name[BT_NAME_MAX + 1];	/* the adapter's, as others see it */
+		char model[BT_NAME_MAX + 1];	/* the adapter itself (USB maker, product), "" unknown */
 		int count;		/* devices: paired first, then the ones nearby */
 		struct bt_dev devs[BT_MAX_DEVS];
 		int connected;		/* of them connected */

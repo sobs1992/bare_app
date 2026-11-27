@@ -24,7 +24,7 @@
 enum section { PAIRED, NEARBY, SECTIONS };
 
 struct bt_screen {
-	lv_obj_t *scr, *sw, *status, *footer;
+	lv_obj_t *scr, *head, *sw, *status, *footer;
 	lv_obj_t *header[SECTIONS], *empty[SECTIONS];
 	lv_obj_t *rows[SECTIONS][BT_MAX_DEVS], *icons[SECTIONS][BT_MAX_DEVS];
 	lv_obj_t *names[SECTIONS][BT_MAX_DEVS], *infos[SECTIONS][BT_MAX_DEVS];
@@ -69,13 +69,16 @@ static bool find_row(struct bt_screen *b, lv_obj_t *obj, int *sec, int *row)
 
 static void update_footer(struct bt_screen *b)
 {
-	lv_group_t *g = lv_obj_get_group(b->sw);
+	lv_group_t *g = lv_obj_get_group(b->head);
 	lv_obj_t *f = g ? lv_group_get_focused(g) : NULL;
 	const struct bt_dev *d;
 	int s, i;
 
 	if (!find_row(b, f, &s, &i)) {
-		footer_set(b->footer, "B", tr(S_BACK), NULL);
+		if (f == b->head && !lv_obj_has_state(b->sw, LV_STATE_DISABLED))
+			footer_set(b->footer, "B", tr(S_BACK), "A", tr(S_CHANGE), NULL);
+		else
+			footer_set(b->footer, "B", tr(S_BACK), NULL);
 		return;
 	}
 	d = &b->devs[s][i];
@@ -88,9 +91,13 @@ static void update_footer(struct bt_screen *b)
 			   tr(d->connected ? S_BT_DISCONNECT : S_BT_CONNECT), NULL);
 }
 
-static void on_switch(lv_event_t *e)
+/* A on the switch's row: on or off (the switch is the row's picture of it) */
+static void on_head_click(lv_event_t *e)
 {
-	gui_action_post(ACT_BT_ENABLE, lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+	struct bt_screen *b = lv_event_get_user_data(e);
+
+	if (!lv_obj_has_state(b->sw, LV_STATE_DISABLED))
+		gui_action_post(ACT_BT_ENABLE, !lv_obj_has_state(b->sw, LV_STATE_CHECKED));
 }
 
 static void on_click(lv_event_t *e)
@@ -131,14 +138,10 @@ static void on_key(lv_event_t *e)
 	ui_toast(text);
 }
 
-/* LVGL does not scroll to what gets the focus by itself */
+/* The body is a list: it brings the row in whole itself */
 static void on_focused(lv_event_t *e)
 {
-	struct bt_screen *b = lv_event_get_user_data(e);
-	lv_obj_t *obj = lv_event_get_current_target(e);
-
-	lv_obj_scroll_to_view(obj == b->sw ? lv_obj_get_parent(obj) : obj, LV_ANIM_ON);
-	update_footer(b);
+	update_footer(lv_event_get_user_data(e));
 }
 
 static lv_obj_t *dim_label(lv_obj_t *parent, bool wrap)
@@ -297,17 +300,19 @@ static void *bt_init(lv_obj_t *parent, lv_obj_t **root)
 	body = screen_body(b->scr);
 	lv_obj_set_style_pad_row(body, 0, 0);
 
-	r = lv_obj_create(body);
-	lv_obj_remove_style_all(r);
-	lv_obj_set_size(r, LV_PCT(100), LV_SIZE_CONTENT);
-	lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	ui_list(body);	/* whole rows, a bar while some are out */
+
+	/* the switch in a row of the list: the row takes the focus (the
+	 * frame of every row, inside the screen), A turns it over */
+	r = b->head = console_row(body);
 	lv_obj_set_style_pad_column(r, ui_px(16), 0);
+	lv_group_add_obj(lv_group_get_default(), r);
+	lv_obj_add_event_cb(r, on_head_click, LV_EVENT_CLICKED, b);
+	lv_obj_add_event_cb(r, on_focused, LV_EVENT_FOCUSED, b);
 	b->sw = lv_switch_create(r);
+	lv_group_remove_obj(b->sw);
+	lv_obj_set_clickable(b->sw, false);
 	lv_obj_set_size(b->sw, ui_px(50), ui_px(26));
-	ui_focus_style(b->sw);
-	lv_obj_add_event_cb(b->sw, on_focused, LV_EVENT_FOCUSED, b);
-	lv_obj_add_event_cb(b->sw, on_switch, LV_EVENT_VALUE_CHANGED, NULL);
 	b->status = lv_label_create(r);
 	lv_obj_set_flex_grow(b->status, 1);
 	lv_obj_set_style_text_font(b->status, UI_FONT_MID, 0);
@@ -349,7 +354,7 @@ static void show_row(struct bt_screen *b, enum section s, int i, const struct bt
 
 static void update_list(struct bt_screen *b, const struct gui_ctx *c)
 {
-	lv_group_t *g = lv_obj_get_group(b->sw);
+	lv_group_t *g = lv_obj_get_group(b->head);
 	lv_obj_t *focused = g ? lv_group_get_focused(g) : NULL, *want = NULL;
 	char focus_addr[BT_ADDR_MAX + 1] = "";
 	int was_sec = -1, was_row = -1, s, i, n[SECTIONS] = { 0 };
@@ -382,7 +387,7 @@ static void update_list(struct bt_screen *b, const struct gui_ctx *c)
 		if (!want && n[!was_sec])
 			want = b->rows[!was_sec][0];
 		if (!want)
-			want = b->sw;
+			want = b->head;
 		if (want != focused) {
 			lv_group_focus_obj(want);
 			lv_obj_add_state(want, LV_STATE_FOCUS_KEY);
@@ -414,6 +419,7 @@ static void bt_update(void *self, const struct gui_ctx *c, uint32_t changed)
 	b->on = ready && c->bt.enabled && c->bt.powered;
 	lv_obj_set_state(b->sw, LV_STATE_CHECKED, c->bt.enabled);
 	lv_obj_set_state(b->sw, LV_STATE_DISABLED, !ready);
+	console_row_disabled(b->head, !ready);	/* no adapter: grey all over */
 	if (!c->bt.available)
 		ui_set_text(b->status, tr(S_BT_UNAVAILABLE));
 	else if (!c->bt.adapter)
@@ -442,8 +448,8 @@ static void bt_deinit(void *self)
 		lv_group_delete(b->ask_group);
 	/* LVGL deletes the rows after this: none of them may take the focus
 	 * (and call us) as the one focused goes */
-	if (lv_obj_get_group(b->sw))
-		lv_group_remove_all_objs(lv_obj_get_group(b->sw));
+	if (lv_obj_get_group(b->head))
+		lv_group_remove_all_objs(lv_obj_get_group(b->head));
 	free(b);
 }
 

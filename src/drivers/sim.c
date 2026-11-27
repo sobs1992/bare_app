@@ -454,6 +454,7 @@ static int bsim_status(void *h, struct hal_bt_status *st)
 	st->powered = s->adapter && s->powered;
 	st->discovering = st->powered && s->discovering;
 	snprintf(st->name, sizeof(st->name), "bare_app");
+	snprintf(st->model, sizeof(st->model), "Simulated Bluetooth Adapter");
 	snprintf(st->addr, sizeof(st->addr), "00:1A:7D:DA:71:13");
 	return 0;
 }

@@ -6,6 +6,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "hal/hal.h"
@@ -30,5 +31,10 @@ void bluez_model_free(struct bluez *b);
 uint32_t bluez_model_feed(struct bluez *b, struct DBusMessage *m);
 /* What a device is from what it says of itself */
 enum hal_bt_kind bluez_kind(const char *icon, uint32_t cls, uint16_t appearance, bool audio);
+/* The adapter itself as the kernel knows it, for an adapter object path
+ * (".../hci0"): its USB maker and product (sysfs <sysfs>/class/bluetooth/
+ * hciN/device/../manufacturer, product; without them "USB vvvv:pppp"), the
+ * product alone when it names the maker already; "" when nothing says */
+void bluez_adapter_model(const char *sysfs, const char *path, char *out, size_t size);
 /* A D-Bus error of Pair() or Connect() */
 enum hal_bt_error bluez_error(const char *name, const char *message);

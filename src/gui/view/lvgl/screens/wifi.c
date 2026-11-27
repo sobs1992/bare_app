@@ -17,7 +17,7 @@
 #define FORGET_MS 3000		/* X twice within this time */
 
 struct wifi_screen {
-	lv_obj_t *sw, *status, *header, *empty, *footer;
+	lv_obj_t *head, *sw, *status, *header, *empty, *footer;
 	lv_obj_t *rows[WIFI_MAX_NETS], *marks[WIFI_MAX_NETS], *names[WIFI_MAX_NETS], *infos[WIFI_MAX_NETS];
 	struct wifi_net nets[WIFI_MAX_NETS];	/* what the rows show */
 	bool current[WIFI_MAX_NETS];		/* ...and which one is joined */
@@ -30,9 +30,13 @@ struct wifi_screen {
 	uint32_t forget_at;
 };
 
-static void on_switch(lv_event_t *e)
+/* A on the switch's row: on or off (the switch is the row's picture of it) */
+static void on_head_click(lv_event_t *e)
 {
-	gui_action_post(ACT_WIFI_ENABLE, lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+	struct wifi_screen *w = lv_event_get_user_data(e);
+
+	if (!lv_obj_has_state(w->sw, LV_STATE_DISABLED))
+		gui_action_post(ACT_WIFI_ENABLE, !lv_obj_has_state(w->sw, LV_STATE_CHECKED));
 }
 
 static void on_rescan(lv_timer_t *t)
@@ -75,15 +79,26 @@ static void on_click(lv_event_t *e)
 	}
 }
 
-/* LVGL does not scroll to what gets the focus by itself: a long list would
- * leave the focused network under the footer */
+/* What the buttons do on the row focused (the body is a list: it brings
+ * the row in whole itself) */
+static void hints(struct wifi_screen *w)
+{
+	lv_group_t *g = lv_obj_get_group(w->head);
+	lv_obj_t *f = g ? lv_group_get_focused(g) : NULL;
+
+	if (f == w->head)
+		footer_set(w->footer, "B", tr(S_BACK), "A", tr(S_CHANGE), NULL);
+	else if (row_index(w, f) >= 0 && w->nets[row_index(w, f)].saved)
+		footer_set(w->footer, "X", tr(S_FORGET), "B", tr(S_BACK), "A", tr(S_CONNECT), NULL);
+	else if (row_index(w, f) >= 0)
+		footer_set(w->footer, "B", tr(S_BACK), "A", tr(S_CONNECT), NULL);
+	else
+		footer_set(w->footer, "B", tr(S_BACK), NULL);
+}
+
 static void on_focused(lv_event_t *e)
 {
-	lv_obj_t *obj = lv_event_get_current_target(e);
-
-	/* the switch: its whole line, from the top */
-	lv_obj_scroll_to_view(obj == ((struct wifi_screen *)lv_event_get_user_data(e))->sw ?
-				      lv_obj_get_parent(obj) : obj, LV_ANIM_ON);
+	hints(lv_event_get_user_data(e));
 }
 
 static void on_key(lv_event_t *e)
@@ -120,17 +135,19 @@ static void *wifi_init(lv_obj_t *parent, lv_obj_t **root)
 	body = screen_body(scr);
 	lv_obj_set_style_pad_row(body, 0, 0);
 
-	r = lv_obj_create(body);
-	lv_obj_remove_style_all(r);
-	lv_obj_set_size(r, LV_PCT(100), LV_SIZE_CONTENT);
-	lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	ui_list(body);	/* whole rows, a bar while some are out */
+
+	/* the switch in a row of the list: the row takes the focus (the
+	 * frame of every row, inside the screen), A turns it over */
+	r = w->head = console_row(body);
 	lv_obj_set_style_pad_column(r, ui_px(16), 0);
+	lv_group_add_obj(lv_group_get_default(), r);
+	lv_obj_add_event_cb(r, on_head_click, LV_EVENT_CLICKED, w);
+	lv_obj_add_event_cb(r, on_focused, LV_EVENT_FOCUSED, w);
 	w->sw = lv_switch_create(r);
+	lv_group_remove_obj(w->sw);
+	lv_obj_set_clickable(w->sw, false);
 	lv_obj_set_size(w->sw, ui_px(50), ui_px(26));
-	ui_focus_style(w->sw);
-	lv_obj_add_event_cb(w->sw, on_focused, LV_EVENT_FOCUSED, w);
-	lv_obj_add_event_cb(w->sw, on_switch, LV_EVENT_VALUE_CHANGED, NULL);
 	w->status = lv_label_create(r);
 	lv_obj_set_flex_grow(w->status, 1);
 	lv_obj_set_style_text_font(w->status, UI_FONT_MID, 0);
@@ -197,7 +214,7 @@ static void show_row(struct wifi_screen *w, int i, const struct wifi_net *n)
 
 static void update_list(struct wifi_screen *w, const struct gui_ctx *c)
 {
-	lv_group_t *g = lv_obj_get_group(w->sw);
+	lv_group_t *g = lv_obj_get_group(w->head);
 	lv_obj_t *focused = g ? lv_group_get_focused(g) : NULL, *want;
 	int was = row_index(w, focused), i;
 	char focus_ssid[WIFI_SSID_MAX + 1] = "";
@@ -219,7 +236,7 @@ static void update_list(struct wifi_screen *w, const struct gui_ctx *c)
 			;
 		if (i == w->count)
 			i = MIN(was, w->count - 1);
-		want = i >= 0 ? w->rows[i] : w->sw;
+		want = i >= 0 ? w->rows[i] : w->head;
 		if (want != focused) {
 			lv_group_focus_obj(want);
 			lv_obj_add_state(want, LV_STATE_FOCUS_KEY);
@@ -234,10 +251,7 @@ static void update_list(struct wifi_screen *w, const struct gui_ctx *c)
 	lv_label_set_text(w->empty, tr(c->wifi.available ? S_NO_NETWORKS : S_WIFI_NO_DAEMON));
 	lv_obj_set_hidden(w->empty, w->count > 0 || (on && c->wifi.scanning) ||
 				    (c->wifi.available && !c->wifi.enabled));
-	if (w->count)
-		footer_set(w->footer, "X", tr(S_FORGET), "B", tr(S_BACK), "A", tr(S_CONNECT), NULL);
-	else
-		footer_set(w->footer, "B", tr(S_BACK), NULL);
+	hints(w);
 }
 
 static void wifi_update(void *self, const struct gui_ctx *c, uint32_t changed)
@@ -250,6 +264,7 @@ static void wifi_update(void *self, const struct gui_ctx *c, uint32_t changed)
 
 	lv_obj_set_state(w->sw, LV_STATE_CHECKED, c->wifi.enabled);
 	lv_obj_set_state(w->sw, LV_STATE_DISABLED, !c->wifi.available);
+	console_row_disabled(w->head, !c->wifi.available);	/* no adapter: grey all over */
 	if (!c->wifi.available || !c->wifi.enabled || c->wifi.link == WIFI_OFF)
 		lv_label_set_text(w->status, tr(c->wifi.available ? S_WIFI_OFF : S_WIFI_UNAVAILABLE));
 	else if (c->wifi.link == WIFI_CONNECTING)
@@ -268,6 +283,10 @@ static void wifi_deinit(void *self)
 	struct wifi_screen *w = self;
 
 	lv_timer_delete(w->rescan);
+	/* LVGL deletes the rows after this: none of them may take the focus
+	 * (and call us, hints()) as the one focused goes */
+	if (lv_obj_get_group(w->head))
+		lv_group_remove_all_objs(lv_obj_get_group(w->head));
 	free(w);
 }
 

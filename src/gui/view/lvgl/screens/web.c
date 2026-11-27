@@ -1,12 +1,16 @@
 /*
- * The device in a browser (SCREEN_WEB, Settings, System; ctl_web): the
- * addresses to open on a computer, by the USB cable (no PIN) and over
- * Wi-Fi (the PIN, big, in the last row; A there: a new one, the old one's
- * sessions end with it). Opening the screen makes a PIN if there is none (ACT_WEB
- * 0); the addresses are asked for again every few seconds (DHCP may give
- * Wi-Fi another one). Where the platform starts the server (web.service),
- * a row in small letters in place of the note says whether it runs: running,
- * off in the settings, waiting for a connection (automatic), starting.
+ * The device in a browser (SCREEN_WEB, Settings, System; ctl_web). Where
+ * the platform starts the server (web.service) the first row is its mode,
+ * "The device's site": always, automatic, off (A the next one in that
+ * order: ACT_SET_WEB_MODE, the setting "web" that S43web follows), and under
+ * it whether it runs (running, off in the settings, waiting for a
+ * connection: automatic, starting); without it a note in place of both.
+ * Then the addresses to open on a computer, by the USB cable (no PIN) and
+ * over Wi-Fi, and the PIN for Wi-Fi in the last row, as big as a title (A
+ * there: a new one, the old one's sessions end with it). Opening the
+ * screen makes a PIN if there is none (ACT_WEB 0); the addresses are asked
+ * for again every few seconds (DHCP may give Wi-Fi another one). The state
+ * and the addresses are information (captions), the mode and the PIN blue.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,15 +21,10 @@
 
 #define REFRESH_MS 3000
 
-#ifdef CONFIG_UI_FONT_CYRILLIC
-#define PIN_FONT (&ui_font_clock)
-#else
-#define PIN_FONT UI_FONT_MID
-#endif
-
 struct web {
 	lv_obj_t *scr, *list, *footer;
-	lv_obj_t *note, *server, *server_row, *cable, *wifi, *pin, *new_row;
+	lv_obj_t *note, *mode, *mode_row, *server, *server_row, *cable, *wifi, *pin, *new_row;
+	enum web_mode mode_shown;
 	lv_group_t *group;
 	lv_timer_t *timer;
 	unsigned made_wait;	/* ctx web.made the new PIN asked for gets, 0 none */
@@ -43,8 +42,8 @@ static lv_obj_t *note(lv_obj_t *list, const char *text)
 	return label;
 }
 
-/* A row: its name, its value at the right (returned) */
-static lv_obj_t *row(struct web *w, const char *name, lv_obj_t **row_out)
+/* A row: its name, its value at the right (returned), as kind says */
+static lv_obj_t *row(struct web *w, const char *name, enum ui_row_kind kind, lv_obj_t **row_out)
 {
 	lv_obj_t *r = console_row(w->list), *label, *value;
 
@@ -54,11 +53,36 @@ static lv_obj_t *row(struct web *w, const char *name, lv_obj_t **row_out)
 	lv_label_set_text(label, name);
 	value = lv_label_create(r);
 	lv_obj_set_style_text_font(value, UI_FONT_MID, 0);
-	lv_obj_set_style_text_color(value, lv_color_white(), 0);
+	lv_obj_set_style_text_color(value, ui_value_color(kind), 0);
 	lv_label_set_text(value, "");
+	if (kind == UI_ROW_INFO)
+		console_row_info(r);
+	else
+		lv_group_add_obj(w->group, r);
 	if (row_out)
 		*row_out = r;
 	return value;
+}
+
+static void hints(struct web *w, lv_obj_t *f)
+{
+	footer_set(w->footer, "B", tr(S_BACK), "A", tr(f == w->mode_row ? S_CHANGE : S_WEB_NEW_PIN), NULL);
+}
+
+static void on_focused(lv_event_t *e)
+{
+	struct web *w = lv_event_get_user_data(e);
+
+	hints(w, lv_event_get_target_obj(e));
+}
+
+/* The site's mode: the next one in the order shown, always, automatic, off */
+static void on_mode(lv_event_t *e)
+{
+	struct web *w = lv_event_get_user_data(e);
+
+	gui_action_post(ACT_SET_WEB_MODE, w->mode_shown == WEB_MODE_ALWAYS ? WEB_MODE_AUTO :
+			w->mode_shown == WEB_MODE_AUTO ? WEB_MODE_OFF : WEB_MODE_ALWAYS);
 }
 
 static void on_new(lv_event_t *e)
@@ -81,38 +105,38 @@ static void on_timer(lv_timer_t *t)
 static void *web_init(lv_obj_t *parent, lv_obj_t **root)
 {
 	struct web *w = calloc(1, sizeof(*w));
+	const struct gui_ctx *c = view_ctx();
 	lv_obj_t *label;
 
 	(void)parent;
 	if (!w)
 		return NULL;
+	w->mode_shown = WEB_MODE_COUNT;
 	w->group = lv_group_get_default();
 	w->scr = console_screen(LV_SYMBOL_WIFI, tr(S_WEB));
 	w->footer = footer_create(w->scr);
 	w->list = screen_body(w->scr);
 	lv_obj_set_style_pad_row(w->list, 0, 0);
-	lv_obj_set_scroll_dir(w->list, LV_DIR_VER);
+	ui_list(w->list);
 	*root = w->scr;
 
 	label = w->note = note(w->list, tr(S_WEB_NOTE));
 	lv_obj_set_style_pad_bottom(label, ui_cell() / 4, 0);
-	w->server = row(w, tr(S_WEB_SERVER), &w->server_row);
-	/* lower than the others (small letters): the PIN below still fits on the screen */
-	lv_obj_set_style_min_height(w->server_row, 0, 0);
-	lv_obj_set_style_pad_ver(w->server_row, ui_px(6), 0);
-	for (uint32_t i = 0; i < lv_obj_get_child_count(w->server_row); i++)
-		lv_obj_set_style_text_font(lv_obj_get_child(w->server_row, (int32_t)i), UI_FONT_SMALL, 0);
-	w->cable = row(w, tr(S_WEB_CABLE), NULL);
-	w->wifi = row(w, tr(S_WEB_WIFI), NULL);
-	/* the PIN big at the right of its row; A on it: a new one */
-	w->pin = row(w, tr(S_WEB_PIN_NOTE), &w->new_row);
-	lv_obj_set_style_text_font(w->pin, PIN_FONT, 0);
-	lv_obj_set_style_text_color(w->pin, UI_COLOR_ACCENT, 0);
-	lv_obj_set_style_pad_ver(w->new_row, 0, 0);
-	lv_group_add_obj(w->group, w->new_row);
+	/* the site's mode first (it was in Settings, System), its state under it */
+	if (c && c->web.service) {
+		w->mode = row(w, tr(S_WEB_MODE), UI_ROW_CHOICE, &w->mode_row);
+		lv_obj_add_event_cb(w->mode_row, on_mode, LV_EVENT_CLICKED, w);
+		lv_obj_add_event_cb(w->mode_row, on_focused, LV_EVENT_FOCUSED, w);
+	}
+	w->server = row(w, tr(S_WEB_SERVER), UI_ROW_INFO, &w->server_row);
+	w->cable = row(w, tr(S_WEB_CABLE), UI_ROW_INFO, NULL);
+	w->wifi = row(w, tr(S_WEB_WIFI), UI_ROW_INFO, NULL);
+	/* the PIN as big as a title, at the right of its row; A on it: a new one */
+	w->pin = row(w, tr(S_WEB_PIN_NOTE), UI_ROW_CHOICE, &w->new_row);
 	lv_obj_add_event_cb(w->new_row, on_new, LV_EVENT_CLICKED, w);
-	lv_group_focus_obj(w->new_row);
-	footer_set(w->footer, "B", tr(S_BACK), "A", tr(S_WEB_NEW_PIN), NULL);
+	lv_obj_add_event_cb(w->new_row, on_focused, LV_EVENT_FOCUSED, w);
+	lv_group_focus_obj(w->mode_row ? w->mode_row : w->new_row);
+	hints(w, w->mode_row ? w->mode_row : w->new_row);
 
 	gui_action_post(ACT_WEB, 0);	/* a PIN made if there is none */
 	w->timer = lv_timer_create(on_timer, REFRESH_MS, w);
@@ -135,9 +159,18 @@ static void web_update(void *self, const struct gui_ctx *c, uint32_t changed)
 			ui_toast(why);
 		}
 	}
-	/* the server's row in place of the note (the PIN's row fits under them) */
+	/* the mode and the server's row in place of the note */
 	lv_obj_set_hidden(w->server_row, !c->web.service);
 	lv_obj_set_hidden(w->note, c->web.service);
+	if (w->mode) {
+		static const enum str_id names[WEB_MODE_COUNT] = {
+			[WEB_MODE_AUTO] = S_WEB_MODE_AUTO, [WEB_MODE_ALWAYS] = S_WEB_MODE_ALWAYS,
+			[WEB_MODE_OFF] = S_WEB_MODE_OFF,
+		};
+
+		w->mode_shown = c->web.mode < WEB_MODE_COUNT ? c->web.mode : WEB_MODE_AUTO;
+		ui_set_text(w->mode, tr(names[w->mode_shown]));
+	}
 	ui_set_text(w->server, tr(c->web.running ? S_WEB_RUNNING : c->web.mode == WEB_MODE_OFF ? S_WEB_OFF_SET :
 				  c->web.mode == WEB_MODE_ALWAYS ? S_WEB_STARTING : S_WEB_WAITING));
 	if (c->web.cable[0])
@@ -150,13 +183,10 @@ static void web_update(void *self, const struct gui_ctx *c, uint32_t changed)
 	else
 		snprintf(text, sizeof(text), "%s", tr(S_WEB_NOT_CONNECTED));
 	ui_set_text(w->wifi, text);
-	if (c->web.pin[0]) {
+	if (c->web.pin[0])
 		ui_set_text(w->pin, c->web.pin);
-		lv_obj_set_style_text_font(w->pin, PIN_FONT, 0);
-	} else {
-		lv_obj_set_style_text_font(w->pin, UI_FONT_MID, 0);
+	else
 		ui_set_text(w->pin, c->web.failed ? tr(S_WEB_PIN_FAILED) : "");
-	}
 }
 
 static void web_deinit(void *self)

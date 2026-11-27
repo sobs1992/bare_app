@@ -275,6 +275,7 @@ struct hal_bt_status {
 	bool powered;
 	bool discovering;
 	char name[HAL_BT_NAME_MAX + 1];		/* the adapter's, as others see it */
+	char model[HAL_BT_NAME_MAX + 1];	/* the adapter itself: maker and product, "" unknown */
 	char addr[HAL_BT_ADDR_MAX + 1];
 };
 

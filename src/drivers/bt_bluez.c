@@ -680,6 +680,50 @@ static int bz_devices(void *h, struct hal_bt_dev *out, int max)
 	return n;
 }
 
+static bool read_line(const char *path, char *out, size_t size)
+{
+	FILE *f = fopen(path, "r");
+	size_t n;
+
+	out[0] = '\0';
+	if (!f)
+		return false;
+	if (!fgets(out, (int)size, f))
+		out[0] = '\0';
+	fclose(f);
+	n = strlen(out);
+	while (n && (out[n - 1] == '\n' || out[n - 1] == ' '))
+		out[--n] = '\0';
+	return n > 0;
+}
+
+void bluez_adapter_model(const char *sysfs, const char *path, char *out, size_t size)
+{
+	const char *hci = strrchr(path, '/');
+	char p[PATH_MAX_LEN + 96], maker[64], product[64];
+
+	out[0] = '\0';
+	hci = hci ? hci + 1 : path;
+	if (strncmp(hci, "hci", 3))
+		return;
+	snprintf(p, sizeof(p), "%s/class/bluetooth/%s/device/../manufacturer", sysfs, hci);
+	read_line(p, maker, sizeof(maker));
+	snprintf(p, sizeof(p), "%s/class/bluetooth/%s/device/../product", sysfs, hci);
+	if (read_line(p, product, sizeof(product))) {
+		if (maker[0] && strncasecmp(product, maker, strlen(maker)))
+			snprintf(out, size, "%s %s", maker, product);
+		else
+			snprintf(out, size, "%s", product);
+		return;
+	}
+	snprintf(p, sizeof(p), "%s/class/bluetooth/%s/device/../idVendor", sysfs, hci);
+	if (!read_line(p, maker, sizeof(maker)))
+		return;
+	snprintf(p, sizeof(p), "%s/class/bluetooth/%s/device/../idProduct", sysfs, hci);
+	read_line(p, product, sizeof(product));
+	snprintf(out, size, "USB %s:%s", maker, product);
+}
+
 static int bz_status(void *h, struct hal_bt_status *st)
 {
 	struct bluez *b = h;
@@ -693,6 +737,7 @@ static int bz_status(void *h, struct hal_bt_status *st)
 	st->discovering = a->discovering;
 	copy(st->name, sizeof(st->name), a->alias);
 	copy(st->addr, sizeof(st->addr), a->addr);
+	bluez_adapter_model("/sys", a->path, st->model, sizeof(st->model));
 	return 0;
 }
 
