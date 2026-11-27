@@ -65,17 +65,21 @@ static void on_click(lv_event_t *e)
 	}
 }
 
+/* A choice: a box as the rows of the lists have it (no theme button: its
+ * shadow and its colour fading after the focus left it), the focus frame
+ * the only mark of the one chosen */
 static void choice_new(struct power *p, lv_obj_t *parent, enum choice c, const char *symbol,
 		       enum str_id text)
 {
-	lv_obj_t *btn = lv_button_create(parent), *label;
+	lv_obj_t *btn = lv_obj_create(parent), *label;
 
+	lv_obj_remove_style_all(btn);
 	lv_obj_set_size(btn, LV_PCT(100), 2 * ui_cell());
+	lv_obj_set_scrollable(btn, false);
 	lv_obj_set_style_bg_color(btn, UI_COLOR_LINE, 0);
-	lv_obj_set_style_bg_color(btn, lv_color_lighten(UI_COLOR_LINE, LV_OPA_20), LV_STATE_FOCUSED);
-	lv_obj_set_style_shadow_width(btn, 0, 0);
-	lv_obj_set_style_pad_hor(btn, 0, 0);	/* the icon at ICON_X, as the title's */
-	ui_focus_style(btn);
+	lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
+	console_focus_box(btn);
+	lv_obj_set_style_radius(btn, ui_px(8), 0);
 	lv_obj_add_event_cb(btn, on_click, LV_EVENT_CLICKED, (void *)(intptr_t)c);
 	label = ui_icon_line_create(btn, UI_FONT_MID, symbol, tr(text), NULL);
 	lv_obj_align(label, LV_ALIGN_LEFT_MID, ICON_X, 0);

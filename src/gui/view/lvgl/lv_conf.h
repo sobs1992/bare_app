@@ -854,11 +854,13 @@
 /** Dark mode */
 #define LV_THEME_DEFAULT_DARK 1
 
-/** Grow on press */
-#define LV_THEME_DEFAULT_GROW 1
+/** Grow on press: off, a press changes nothing but what it does (the focus
+ * frame is the only mark of what is chosen) */
+#define LV_THEME_DEFAULT_GROW 0
 
-/** Transition time (ms) */
-#define LV_THEME_DEFAULT_TRANSITION_TIME 80
+/** Transition time (ms): 0, no state fades. A colour going back with a
+ * delay left a ghost of the box the focus had just left (the power menu) */
+#define LV_THEME_DEFAULT_TRANSITION_TIME 0
 
 #endif /*LV_USE_THEME_DEFAULT*/
 
