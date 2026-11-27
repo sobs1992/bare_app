@@ -9,42 +9,54 @@
  * Left and Right choose a field, Up and Down change it, A sets the clock,
  * B leaves it as it was.
  *
- *   Screen    brightness (CTX_DISPLAY)
- *   Sound     volume, output (CTX_AUDIO)
- *   Wi-Fi     the network: opens the Wi-Fi screen; the address (CTX_WIFI);
- *             the stream on or off, its address and viewers (CONFIG_STREAM)
+ * The categories from the often changed to the rare, as a phone's and a
+ * console's (B2): what connects first, then the screen and the sound, the
+ * devices, the games, the battery, the system (what the device is last):
+ *
+ *   Wi-Fi     the network: opens the Wi-Fi screen; the stream on or off,
+ *             its address and viewers (CONFIG_STREAM); the address (CTX_WIFI)
  *   Bluetooth on, off, what is connected: opens the Bluetooth screen; the
  *             adapter itself (its USB maker and product), the device's
  *             name as others see it (CTX_BT)
- *   Games     the controls hint when a game starts (CTX_SETTINGS); the
- *             pads' triggers normal or swapped (L1/L2, R1/R2; CTX_SETTINGS,
- *             CONFIG_INPUT_PAD: shown with no pad too, set beforehand);
- *             the motion sensor, plugged in or not (CTX_INPUT): opens its
- *             screen (CONFIG_INPUT_IMU)
- *   Battery   its level (CTX_POWER), the charge limit (CTX_SYSTEM, if there
- *             is a choice)
+ *   Screen    brightness (CTX_DISPLAY), auto sleep
+ *   Sound     one volume: the output heard now's (B1, ctl_audio keeps one
+ *             for each and switches them itself; the quick menu and the
+ *             volume keys set the same), the output (CTX_AUDIO)
+ *   Devices   the pads' triggers normal or swapped (L1/L2, R1/R2;
+ *             CTX_SETTINGS, CONFIG_INPUT_PAD: shown with no pad too, set
+ *             beforehand); the motion sensor, plugged in or not (CTX_INPUT):
+ *             opens its screen (CONFIG_INPUT_IMU); the input test (opens its
+ *             screen)
+ *   Games     the controls hint when a game starts (CTX_SETTINGS)
+ *   Battery   the charge limit (CTX_SYSTEM, if there is a choice), its level
+ *             (CTX_POWER)
  *   System    what is changed first: language (CTX_SETTINGS), date and
  *             time (set if the platform can: CTX_SYSTEM), hibernation
  *             (CTX_SETTINGS, if the platform has it), the lock screen; the
  *             GPU's top clock (CTX_SYSTEM, if there is a choice) and right
  *             under it "Memory calibration" if it can calibrate its memory
  *             (CTX_MEMCAL: opens its screen); "The device in a browser" if
- *             it has a PIN file (CTX_WEB: opens its screen, where the
- *             site's mode is); "Automatic copies of saves" if it makes them
- *             (CTX_SAVES, ACT_SET_AUTOBACKUP); "Save a report" if the
- *             platform writes them (ACT_REPORT without a game); at the end
- *             what the device is: "System update" if the platform has A/B
- *             slots (CTX_UPDATE: opens its screen), device, platform
- *             (CTX_SYSTEM)
- *   Tests     the input test (opens its screen), the stress test (a game:
- *             starts it; a game minimised is closed first if the player
- *             says so)
+ *             it has a PIN file or its server (CTX_WEB: opens its screen,
+ *             where the site's mode is); "Automatic copies of saves" if it
+ *             makes them (CTX_SAVES, ACT_SET_AUTOBACKUP); "Save a report" if
+ *             the platform writes them (ACT_REPORT without a game); the
+ *             stress test (a game: starts it; a game minimised is closed
+ *             first if the player says so); at the end what the device is:
+ *             "System update" if the platform has A/B slots (CTX_UPDATE:
+ *             opens its screen), device, platform (CTX_SYSTEM)
  *
  * The rows say what they are (widget.h, ui_row_kind): a value that A, Left
  * or Right change, or a screen A opens ("›" after it), in blue; information
  * grey and without a line, as a caption; a row that cannot do its thing now
  * (no backlight, no mixer, the sensor unplugged, no Wi-Fi or Bluetooth
- * adapter) grey all over, the focus still comes to it.
+ * adapter) grey all over, the focus still comes to it. A link's value (a
+ * network's, a device's name) is cut with dots, the "›" after it: on its
+ * name's line, or under it where not even a short one fits there (a narrow
+ * screen: link_fit()); the other values are the application's own words
+ * and information, read whole: under the name if longer than its line. The
+ * categories' column is as wide as the longest name needs (SIDE_CELLS at
+ * least). With -v each category logs its rows
+ * ("settings: rows of N: ...": tests/ui_settings.py, invariant 14).
  *
  * Only the chosen category's rows exist; it is kept while the application
  * runs, so the screen rebuilt in another language shows the same one. The
@@ -57,6 +69,7 @@
 #include <time.h>
 
 #include "../widget.h"
+#include "core/log.h"
 #include "games/game.h"
 #include "gui/action.h"
 
@@ -65,7 +78,7 @@
 #define ROW_CELLS 2	/* a category, a setting at least */
 
 enum row_id {
-	R_BRIGHTNESS, R_AUTO_SLEEP, R_VOLUME, R_VOLUME_HP, R_VOLUME_BT, R_OUTPUT, R_WIFI, R_IP, R_STREAM, R_BT, R_BT_ADAPTER,
+	R_BRIGHTNESS, R_AUTO_SLEEP, R_VOLUME, R_OUTPUT, R_WIFI, R_IP, R_STREAM, R_BT, R_BT_ADAPTER,
 	R_BT_NAME, R_GAME_HINT, R_PAD_TRIGGERS, R_MOTION, R_LANG, R_CLOCK,
 	R_HIBERNATE, R_LOCK, R_GPU, R_DEVICE, R_PLATFORM, R_UPDATE, R_MEMCAL, R_REPORT, R_AUTOBACKUP, R_WEB, R_BATTERY, R_CHARGE, R_INPUT_TEST, R_BENCH,
 	R_COUNT
@@ -90,6 +103,7 @@ struct row {
 	enum row_id id;
 	enum row_kind kind;
 	lv_obj_t *obj, *value, *slider;		/* obj NULL: not in the panel */
+	lv_obj_t *name, *arrow;			/* a link's "›", apart from its value */
 };
 
 struct category {
@@ -107,8 +121,7 @@ struct settings {
 	int32_t row_h;
 	struct row rows[R_COUNT];
 	int shown_brightness;	/* -2: nothing yet */
-	int shown_level[AUDIO_SINK_COUNT];	/* the volumes: the same; R_VOLUME + sink */
-	int shown_sink;		/* marked as heard now, -1 none yet */
+	int shown_volume;	/* the output heard now's: the same */
 	enum audio_output output;
 	bool game_hint;
 	bool pad_swapped;	/* the pads' triggers, shown */
@@ -178,21 +191,6 @@ static void show_slider(struct row *r, int percent)
 	ui_set_text(r->value, text);
 }
 
-/* A sink's volume row (R_VOLUME + enum audio_sink): the one heard now says so */
-_Static_assert(R_VOLUME + AUDIO_SINK_HEADPHONES == R_VOLUME_HP && R_VOLUME + AUDIO_SINK_BT == R_VOLUME_BT,
-	       "the volume rows in the sinks' order");
-
-static void show_level(struct row *r, int percent, bool now)
-{
-	char text[48];
-
-	lv_slider_set_value(r->slider, (percent + STEP / 2) / STEP, LV_ANIM_OFF);
-	if (now)
-		snprintf(text, sizeof(text), tr(S_VOL_NOW_FMT), percent);
-	else
-		snprintf(text, sizeof(text), "%d%%", percent);
-	ui_set_text(r->value, text);
-}
 
 /* ---- the date and time ---------------------------------------------------- */
 
@@ -243,6 +241,31 @@ static void show_clock(struct settings *s)
 }
 
 static void row_hints(struct row *r);
+
+/* A link's value with its "›" on the name's line if they fit there whole,
+ * or LINK_MIN_PX of it at least; else on a line of their own, cut there */
+#define LINK_MIN_PX 64
+static void link_fit(struct row *r)
+{
+	int32_t w = lv_obj_get_style_width(r->s->panel, 0) - 2 * (ui_cell() / 2) - 2 * ui_px(8);
+	lv_point_t name, value, arrow;
+	bool own_line;
+
+	if (!r->obj || !r->arrow)
+		return;
+	lv_text_get_size(&name, lv_label_get_text(r->name), UI_FONT_MID, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+	lv_text_get_size(&value, lv_label_get_text(r->value), UI_FONT_MID, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+	lv_text_get_size(&arrow, LV_SYMBOL_RIGHT, UI_FONT_MID, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+	own_line = name.x + arrow.x + LV_MIN(value.x, LINK_MIN_PX) > w;
+	if (own_line != lv_obj_is_flex_in_new_track(r->value))
+		lv_obj_set_flex_in_new_track(r->value, own_line);
+}
+
+static void set_link(struct row *r, const char *text)
+{
+	ui_set_text(r->value, text);
+	link_fit(r);
+}
 
 static void clock_edit(struct settings *s, bool on)
 {
@@ -313,7 +336,7 @@ static void bench_open(void *unused)
 
 static void bench_close_and_open(void *unused)
 {
-	view_video_set(VIDEO_NONE);	/* ends the minimised game */
+	view_game_close();	/* the minimised game */
 	bench_open(unused);
 }
 
@@ -351,16 +374,13 @@ static void row_change(struct row *r, int dir)
 		if (v < lv_slider_get_min_value(r->slider) || v > lv_slider_get_max_value(r->slider))
 			return;
 		/* at once, the context follows (the same value: shown already) */
+		show_slider(r, v * STEP);
 		if (r->id == R_BRIGHTNESS) {
-			show_slider(r, v * STEP);
 			s->shown_brightness = v * STEP;
 			gui_action_post(ACT_SET_BRIGHTNESS, v * STEP);
-		} else {	/* a sink's own, heard now or not */
-			int k = r->id - R_VOLUME;
-
-			show_level(r, v * STEP, s->shown_sink == k);
-			s->shown_level[k] = v * STEP;
-			gui_action_post(ACT_SET_SINK_VOLUME, ACT_SINK_VOLUME_ARG(k, v * STEP));
+		} else {	/* the output heard now's, as the quick menu and the keys */
+			s->shown_volume = v * STEP;
+			gui_action_post(ACT_SET_VOLUME, v * STEP);
 		}
 		return;
 	}
@@ -578,14 +598,25 @@ static struct row *row_new(struct settings *s, enum row_id id, enum row_kind kin
 	lv_obj_set_flex_align(o, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_scrollable(o, false);
 
-	label = label_new(o, lv_color_white());
+	label = r->name = label_new(o, lv_color_white());
 	lv_label_set_text(label, tr(name));
 	r->value = label_new(o, ui_value_color(kind == ROW_INFO ? UI_ROW_INFO : kind == ROW_ACTION ? UI_ROW_ACTION :
 					       kind == ROW_LINK ? UI_ROW_LINK : UI_ROW_CHOICE));
 	if (kind == ROW_CLOCK)
 		lv_label_set_recolor(r->value, true);	/* the field edited */
-	lv_obj_set_style_max_width(r->value, LV_PCT(100), 0);
-	lv_label_set_long_mode(r->value, LV_LABEL_LONG_MODE_WRAP);
+	if (kind == ROW_LINK) {
+		/* a name (a network's, a device's): cut with dots, the "›" after it */
+		ui_value_one_line(r->value);
+	} else {
+		/* our own words, information: read whole, under the name if
+		 * longer than its line */
+		lv_obj_set_style_max_width(r->value, LV_PCT(100), 0);
+		lv_label_set_long_mode(r->value, LV_LABEL_LONG_MODE_WRAP);
+	}
+	if (kind == ROW_LINK) {
+		r->arrow = label_new(o, ui_value_color(UI_ROW_LINK));
+		lv_label_set_text(r->arrow, LV_SYMBOL_RIGHT);
+	}
 
 	if (kind == ROW_SLIDER) {
 		lv_obj_t *sl = lv_slider_create(o);
@@ -647,13 +678,9 @@ static void update_auto_sleep(struct settings *s, const struct gui_ctx *c)
 #ifdef CONFIG_AUDIO
 static void build_sound(struct settings *s)
 {
-	/* a volume each: the speaker, the wired headphones, Bluetooth's
-	 * (shown while there is an adapter: update_audio()) */
-	row_new(s, R_VOLUME, ROW_SLIDER, S_VOL_SPEAKER);
-	row_new(s, R_VOLUME_HP, ROW_SLIDER, S_VOL_HEADPHONES);
-#if defined(CONFIG_BLUETOOTH) && defined(CONFIG_AUDIO_ROUTE)
-	row_new(s, R_VOLUME_BT, ROW_SLIDER, S_VOL_BT);
-#endif
+	/* one volume: the output heard now's (each output keeps its own:
+	 * ctl_audio switches them), as the quick menu's */
+	row_new(s, R_VOLUME, ROW_SLIDER, S_VOLUME);
 	row_new(s, R_OUTPUT, ROW_CHOICE, S_OUTPUT);
 }
 #endif
@@ -662,10 +689,10 @@ static void build_sound(struct settings *s)
 static void build_internet(struct settings *s)
 {
 	row_new(s, R_WIFI, ROW_LINK, S_WIFI);
-	row_new(s, R_IP, ROW_INFO, S_IP_ADDRESS);
 #ifdef CONFIG_STREAM
 	row_new(s, R_STREAM, ROW_CHOICE, S_STREAM);
 #endif
+	row_new(s, R_IP, ROW_INFO, S_IP_ADDRESS);
 }
 #endif
 
@@ -679,16 +706,28 @@ static void build_bluetooth(struct settings *s)
 }
 #endif
 
-#ifdef CONFIG_GAMES
-static void build_games(struct settings *s)
+#if defined(CONFIG_INPUT_PAD) || defined(CONFIG_INPUT_IMU) || defined(CONFIG_SCREEN_INPUT_TEST)
+#define HAVE_DEVICES
+/* The devices of input: external pads, the motion sensor, the input test
+ * of the device's own buttons and sticks (their tune and calibration) */
+static void build_devices(struct settings *s)
 {
-	row_new(s, R_GAME_HINT, ROW_CHOICE, S_GAME_HINT);
 #ifdef CONFIG_INPUT_PAD
 	row_new(s, R_PAD_TRIGGERS, ROW_CHOICE, S_PAD_TRIGGERS);
 #endif
 #ifdef CONFIG_INPUT_IMU
 	row_new(s, R_MOTION, ROW_LINK, S_MOTION);	/* plugged in or not: update_motion() */
 #endif
+#ifdef CONFIG_SCREEN_INPUT_TEST
+	row_new(s, R_INPUT_TEST, ROW_LINK, S_INPUT_TEST);
+#endif
+}
+#endif
+
+#ifdef CONFIG_GAMES
+static void build_games(struct settings *s)
+{
+	row_new(s, R_GAME_HINT, ROW_CHOICE, S_GAME_HINT);
 }
 #endif
 
@@ -712,24 +751,23 @@ static void build_system(struct settings *s)
 		row_new(s, R_LOCK, ROW_CHOICE, S_LOCK_SCREEN);
 	if (c && c->system.gpu.n > 1)
 		row_new(s, R_GPU, ROW_CHOICE, S_GPU_TOP);
-	if (c && c->memcal.available) {
+	if (c && c->memcal.available)
 		row_new(s, R_MEMCAL, ROW_LINK, S_MEMCAL);
-		ui_set_text(s->rows[R_MEMCAL].value, LV_SYMBOL_RIGHT);
-	}
 #ifdef CONFIG_GAMES
-	if (c && c->web.available) {
+	/* the site's mode is on its screen: there with the server too, a PIN
+	 * file or not */
+	if (c && (c->web.available || c->web.service))
 		row_new(s, R_WEB, ROW_LINK, S_WEB);
-		ui_set_text(s->rows[R_WEB].value, LV_SYMBOL_RIGHT);
-	}
 	if (c && c->saves.available)
 		row_new(s, R_AUTOBACKUP, ROW_CHOICE, S_AUTOBACKUP);
 	if (view_platform() && game_setting("BARE_APP_REPORT", view_platform()->report))
 		row_new(s, R_REPORT, ROW_ACTION, S_REPORT_SAVE);
 #endif
-	if (c && c->update.available) {
+#ifdef CONFIG_GAME_BENCH
+	row_new(s, R_BENCH, ROW_LINK, S_BENCH);	/* the diagnostics, before what the device is */
+#endif
+	if (c && c->update.available)
 		row_new(s, R_UPDATE, ROW_LINK, S_UPDATE);
-		ui_set_text(s->rows[R_UPDATE].value, LV_SYMBOL_RIGHT);
-	}
 	row_new(s, R_DEVICE, ROW_INFO, S_DEVICE);
 	row_new(s, R_PLATFORM, ROW_INFO, S_PLATFORM);
 }
@@ -739,36 +777,25 @@ static void build_battery(struct settings *s)
 {
 	const struct gui_ctx *c = view_ctx();
 
-	row_new(s, R_BATTERY, ROW_INFO, S_BATT_LEVEL);
 	if (c && c->system.charge.n > 1)
 		row_new(s, R_CHARGE, ROW_CHOICE, S_CHARGE_LIMIT);
-}
-#endif
-
-#if defined(CONFIG_SCREEN_INPUT_TEST) || defined(CONFIG_GAME_BENCH)
-static void build_tests(struct settings *s)
-{
-#ifdef CONFIG_SCREEN_INPUT_TEST
-	row_new(s, R_INPUT_TEST, ROW_LINK, S_INPUT_TEST);
-	ui_set_text(s->rows[R_INPUT_TEST].value, LV_SYMBOL_RIGHT);
-#endif
-#ifdef CONFIG_GAME_BENCH
-	row_new(s, R_BENCH, ROW_LINK, S_BENCH);
-	ui_set_text(s->rows[R_BENCH].value, LV_SYMBOL_RIGHT);
-#endif
+	row_new(s, R_BATTERY, ROW_INFO, S_BATT_LEVEL);
 }
 #endif
 
 static const struct category categories[] = {
-	{ LV_SYMBOL_EYE_OPEN, S_SET_SCREEN, build_screen },
-#ifdef CONFIG_AUDIO
-	{ LV_SYMBOL_VOLUME_MAX, S_SET_SOUND, build_sound },
-#endif
 #if defined(CONFIG_WIFI) && defined(CONFIG_SCREEN_WIFI)
 	{ LV_SYMBOL_WIFI, S_SET_INTERNET, build_internet },
 #endif
 #ifdef CONFIG_SCREEN_BLUETOOTH
 	{ LV_SYMBOL_BLUETOOTH, S_BT, build_bluetooth },
+#endif
+	{ LV_SYMBOL_EYE_OPEN, S_SET_SCREEN, build_screen },
+#ifdef CONFIG_AUDIO
+	{ LV_SYMBOL_VOLUME_MAX, S_SET_SOUND, build_sound },
+#endif
+#ifdef HAVE_DEVICES
+	{ UI_SYMBOL_GAMEPAD, S_SET_DEVICES, build_devices },
 #endif
 #ifdef CONFIG_GAMES
 	{ LV_SYMBOL_PLAY, S_SET_GAMES, build_games },
@@ -777,9 +804,6 @@ static const struct category categories[] = {
 	{ LV_SYMBOL_CHARGE, S_BATTERY, build_battery },
 #endif
 	{ LV_SYMBOL_LIST, S_SET_SYSTEM, build_system },
-#if defined(CONFIG_SCREEN_INPUT_TEST) || defined(CONFIG_GAME_BENCH)
-	{ LV_SYMBOL_KEYBOARD, S_SET_TESTS, build_tests },
-#endif
 };
 
 #define N_CATS ((int)(sizeof(categories) / sizeof(categories[0])))
@@ -787,6 +811,26 @@ _Static_assert(N_CATS <= (int)(sizeof(((struct settings *)0)->cats) / sizeof(lv_
 	       "struct settings: more cats[]");
 
 static void settings_update(void *self, const struct gui_ctx *c, uint32_t changed);
+
+/* The category's rows as shown (hidden ones left out) for the tests: every
+ * setting reachable (invariant 14) */
+static void log_rows(struct settings *s)
+{
+	char line[512];
+	size_t n = 0;
+	uint32_t count = lv_obj_get_child_count(s->panel);
+
+	line[0] = '\0';
+	for (uint32_t i = 0; i < count && n < sizeof(line) - 1; i++) {
+		lv_obj_t *o = lv_obj_get_child(s->panel, (int32_t)i);
+
+		for (int r = 0; r < R_COUNT; r++)
+			if (s->rows[r].obj == o && !lv_obj_is_hidden(o))
+				n += (size_t)snprintf(line + n, sizeof(line) - n, "%s%s", n ? " | " : "",
+						      lv_label_get_text(s->rows[r].name));
+	}
+	LOGD("settings", "rows of %s: %s", tr(categories[s->cat].name), line);
+}
 #ifdef CONFIG_STREAM
 static void on_viewers(lv_timer_t *t);
 #endif
@@ -799,13 +843,11 @@ static void show_cat(struct settings *s, int i)
 	s->editing = false;
 	lv_obj_clean(s->panel);		/* its rows leave the group too */
 	memset(s->rows, 0, sizeof(s->rows));
-	s->shown_brightness = -2;
-	for (int k = 0; k < AUDIO_SINK_COUNT; k++)
-		s->shown_level[k] = -2;
-	s->shown_sink = -1;
+	s->shown_brightness = s->shown_volume = -2;
 	categories[i].build(s);
 	lv_obj_scroll_to_y(s->panel, 0, LV_ANIM_OFF);
 	settings_update(s, view_ctx(), CTX_ALL);
+	log_rows(s);
 }
 
 static void cat_focused(struct settings *s, int i)
@@ -950,10 +992,21 @@ static void *settings_init(lv_obj_t *parent, lv_obj_t **root)
 	s->footer = footer_create(scr);
 
 	ui_body_area(&body);
+	/* the longest category's name whole, in whole cells */
+	for (i = 0; i < N_CATS; i++) {
+		lv_point_t size;
+		int32_t need;
+
+		lv_text_get_size(&size, tr(categories[i].name), UI_FONT_MID, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+		need = u / 2 + ui_icon_slot_w(UI_FONT_MID) + ui_icon_gap() + size.x + ui_px(4);
+		if (need > side_w)
+			side_w = (need + u - 1) / u * u;
+	}
 	/* both lists: whole rows, a bar at their right while some are out
 	 * (the categories' in the cell of the line between them) */
 	side = column(scr, body.x1, body.y1, side_w, lv_area_get_height(&body));
 	ui_list(side);	/* more categories than it holds */
+	ui_list_bar_at(side, u / 2 + 1);	/* its bar on the line between the columns (B12) */
 	s->side = side;
 	line(scr, body.x1 + side_w + u / 2, body.y1, 1, lv_area_get_height(&body));
 	s->panel = column(scr, body.x1 + side_w + u, body.y1, lv_area_get_width(&body) - side_w - u,
@@ -995,49 +1048,14 @@ static void update_slider(struct row *r, bool has, int percent, int *shown)
 
 static void update_audio(struct settings *s, const struct gui_ctx *c)
 {
-	static const enum str_id out_names[AUDIO_OUT_COUNT] = {
-		S_OUT_AUTO, S_OUT_SPEAKER, S_OUT_HEADPHONES,
-	};
-	bool has = c->audio.available && c->audio.volume >= 0;
 	char text[64];
-	int k;
 
-	/* the speaker's always (or "not available"), the headphones' where
-	 * the output can be chosen, Bluetooth's with an adapter or while the
-	 * sound goes there */
-	for (k = 0; k < AUDIO_SINK_COUNT; k++) {
-		struct row *r = &s->rows[R_VOLUME + k];
-		bool shown = k == AUDIO_SINK_SPEAKER ||
-			     (has && (k == AUDIO_SINK_HEADPHONES ? c->audio.can_route
-								 : (c->bt.available && c->bt.adapter) ||
-								   c->audio.sink == AUDIO_SINK_BT));
-		bool now = has && c->audio.sink == (enum audio_sink)k;
-
-		if (!r->obj)
-			continue;
-		lv_obj_set_hidden(r->obj, !shown);
-		console_row_disabled(r->obj, !has || c->audio.levels[k] < 0);
-		if (!has || c->audio.levels[k] < 0) {
-			lv_obj_set_hidden(r->slider, true);
-			ui_set_text(r->value, tr(S_NOT_AVAILABLE));
-			s->shown_level[k] = -2;
-		} else if (c->audio.levels[k] != s->shown_level[k] || now != (s->shown_sink == k)) {
-			lv_obj_set_hidden(r->slider, false);
-			s->shown_level[k] = c->audio.levels[k];
-			show_level(r, c->audio.levels[k], now);	/* no VALUE_CHANGED, so no loop back */
-		}
-	}
-	s->shown_sink = has ? (int)c->audio.sink : -1;
-	lv_obj_set_hidden(s->rows[R_OUTPUT].obj, !has || !c->audio.can_route);
+	/* the one the volume keys and the quick menu set (ui_audio_volume()) */
+	update_slider(&s->rows[R_VOLUME], ui_audio_volume(c) >= 0, ui_audio_volume(c), &s->shown_volume);
+	LOGD("settings", "volume %d%% of sink %d", ui_audio_volume(c), (int)c->audio.sink);
+	lv_obj_set_hidden(s->rows[R_OUTPUT].obj, !ui_audio_output_shown(c));
 	s->output = c->audio.output;
-	/* "Auto" says where the sound goes now; Bluetooth headphones over all */
-	if (c->bt.audio)
-		snprintf(text, sizeof(text), "%s: %s", tr(S_BT), c->bt.audio_name);
-	else if (c->audio.output == AUDIO_OUT_AUTO)
-		snprintf(text, sizeof(text), tr(S_OUT_AUTO_NOW_FMT),
-			 tr(c->audio.headphones ? S_NOW_HEADPHONES : S_NOW_SPEAKER));
-	else
-		snprintf(text, sizeof(text), "%s", tr(out_names[c->audio.output]));
+	ui_audio_output_text(c, text, sizeof(text));
 	ui_set_text(s->rows[R_OUTPUT].value, text);
 }
 
@@ -1059,8 +1077,8 @@ static void update_wifi(struct settings *s, const struct gui_ctx *c)
 	} else {
 		text = tr(S_WIFI_DISCONNECTED);
 	}
-	snprintf(buf, sizeof(buf), "%s" UI_ARROW, text);
-	ui_set_text(s->rows[R_WIFI].value, buf);
+	snprintf(buf, sizeof(buf), "%s", text);
+	set_link(&s->rows[R_WIFI], buf);
 	console_row_disabled(s->rows[R_WIFI].obj, !c->wifi.available);	/* no adapter: its screen says so */
 	lv_obj_set_hidden(s->rows[R_IP].obj, !ip);
 	if (ip)
@@ -1089,8 +1107,8 @@ static void update_bluetooth(struct settings *s, const struct gui_ctx *c)
 			if (c->bt.devs[i].connected)
 				text = c->bt.devs[i].name;
 	}
-	snprintf(buf, sizeof(buf), "%s" UI_ARROW, text);
-	ui_set_text(s->rows[R_BT].value, buf);
+	snprintf(buf, sizeof(buf), "%s", text);
+	set_link(&s->rows[R_BT], buf);
 	console_row_disabled(s->rows[R_BT].obj, !there);
 	lv_obj_set_hidden(s->rows[R_BT_ADAPTER].obj, !there || !c->bt.model[0]);
 	ui_set_text(s->rows[R_BT_ADAPTER].value, c->bt.model);
@@ -1212,8 +1230,10 @@ static void on_viewers(lv_timer_t *t)
 
 static void update_games(struct settings *s, const struct gui_ctx *c)
 {
-	s->game_hint = c->settings.game_hint;
-	ui_set_text(s->rows[R_GAME_HINT].value, tr(s->game_hint ? S_ON : S_OFF));
+	if (s->rows[R_GAME_HINT].obj) {
+		s->game_hint = c->settings.game_hint;
+		ui_set_text(s->rows[R_GAME_HINT].value, tr(s->game_hint ? S_ON : S_OFF));
+	}
 	if (s->rows[R_PAD_TRIGGERS].obj) {
 		s->pad_swapped = c->settings.pad_triggers_swapped;
 		ui_set_text(s->rows[R_PAD_TRIGGERS].value,
@@ -1229,8 +1249,8 @@ static void update_motion(struct settings *s, const struct gui_ctx *c)
 	char text[48];
 
 	/* unplugged: the row grey all over; A still opens its screen */
-	snprintf(text, sizeof(text), "%s" UI_ARROW, tr(plugged ? S_PLUGGED : S_UNPLUGGED));
-	ui_set_text(s->rows[R_MOTION].value, text);
+	snprintf(text, sizeof(text), "%s", tr(plugged ? S_PLUGGED : S_UNPLUGGED));
+	set_link(&s->rows[R_MOTION], text);
 	console_row_disabled(s->rows[R_MOTION].obj, !plugged);
 }
 #endif
@@ -1257,7 +1277,7 @@ static void settings_update(void *self, const struct gui_ctx *c, uint32_t change
 		update_system(s, c);
 	if ((changed & (CTX_SYSTEM | CTX_POWER)) && s->rows[R_BATTERY].obj)
 		update_battery(s, c);
-	if ((changed & CTX_SETTINGS) && s->rows[R_GAME_HINT].obj)
+	if ((changed & CTX_SETTINGS) && (s->rows[R_GAME_HINT].obj || s->rows[R_PAD_TRIGGERS].obj))
 		update_games(s, c);
 	if ((changed & CTX_SETTINGS) && s->rows[R_AUTO_SLEEP].obj)
 		update_auto_sleep(s, c);

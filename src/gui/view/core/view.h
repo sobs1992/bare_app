@@ -133,6 +133,22 @@ void view_video_minimize(void);
 void view_video_minimized_run(bool run);
 /* The button that minimises the game in the layer (game_def.minimize_for) */
 enum gp_button view_game_minimize_button(void);
+/*
+ * The game in the layer (in front or minimised) closed by the player: the
+ * one way every "close" goes (the dialog of X on its tile, the quick menu's
+ * "Close the game", the task manager, "quit-game" of the FIFO, another game
+ * started over a minimised one). As the quit combo held used to: SIGTERM,
+ * its stop_wait (1 s by default, at most 10 s), then SIGKILL; its saves
+ * copied if they changed (ACT_GAME_ENDED); a game in front gives its screen
+ * the end as the player's (no failure shown: back home). Nothing without one.
+ */
+void view_game_close(void);
+/* A game in the layer, in front or minimised */
+bool view_game_running(void);
+/* A game in front: it takes the gamepad (not minimised) */
+bool view_game_in_front(void);
+/* The minimised game back in front (its screen opened); nothing without one */
+void view_game_unminimize(void);
 /* The minimised game, VIDEO_NONE if there is none */
 enum video_source view_video_minimized(void);
 /* The memory calibration runs (ctl_memcal: one of ours, or one an earlier

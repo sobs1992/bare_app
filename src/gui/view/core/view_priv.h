@@ -49,7 +49,6 @@ struct view_state {
 	struct ml_timer *quit_hold;	/* the quit combo is held: warns, then quits */
 	bool quit_down;			/* a press of the quit combo is going on */
 	bool quit_long;			/* ...and has gone past QUIT_TAP_MS: not a tap */
-	bool quit_game;			/* ...ends the game in front instead */
 	uint32_t quick_held;		/* GP_BIT()s down when the quick menu came: their
 					 * releases go where their presses went */
 	struct ml_timer *power_hold;	/* the power key is down: warns, then the power menu */
@@ -121,10 +120,7 @@ void view_ctl_open(struct mainloop *ml);
 void view_ctl_close(void);
 
 /* view_video.c */
-bool view_game_in_front(void);
 bool view_hid_game_in_front(bool mouse);
-void view_game_quit(void);
-void view_game_unminimize(void);
 /* Back from sleep: the time asleep is no hitch of the frames shown */
 void view_video_woken(void);
 /* The game in front stops while the screen is off and locked (true), goes

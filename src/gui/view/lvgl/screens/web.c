@@ -4,7 +4,8 @@
  * "The device's site": always, automatic, off (A the next one in that
  * order: ACT_SET_WEB_MODE, the setting "web" that S43web follows), and under
  * it whether it runs (running, off in the settings, waiting for a
- * connection: automatic, starting); without it a note in place of both.
+ * connection: automatic, starting). What the row in focus is for is on the
+ * hint line (invariant 11): the mode's choices, where the addresses go.
  * Then the addresses to open on a computer, by the USB cable (no PIN) and
  * over Wi-Fi, and the PIN for Wi-Fi in the last row, as big as a title (A
  * there: a new one, the old one's sessions end with it). Opening the
@@ -23,24 +24,12 @@
 
 struct web {
 	lv_obj_t *scr, *list, *footer;
-	lv_obj_t *note, *mode, *mode_row, *server, *server_row, *cable, *wifi, *pin, *new_row;
+	lv_obj_t *mode, *mode_row, *server, *server_row, *cable, *wifi, *pin, *new_row, *hint;
 	enum web_mode mode_shown;
 	lv_group_t *group;
 	lv_timer_t *timer;
 	unsigned made_wait;	/* ctx web.made the new PIN asked for gets, 0 none */
 };
-
-static lv_obj_t *note(lv_obj_t *list, const char *text)
-{
-	lv_obj_t *label = lv_label_create(list);
-
-	lv_obj_set_width(label, LV_PCT(100));
-	lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
-	lv_obj_set_style_text_color(label, UI_COLOR_DIM, 0);
-	lv_obj_set_style_pad_bottom(label, ui_cell() / 2, 0);
-	lv_label_set_text(label, text);
-	return label;
-}
 
 /* A row: its name, its value at the right (returned), as kind says */
 static lv_obj_t *row(struct web *w, const char *name, enum ui_row_kind kind, lv_obj_t **row_out)
@@ -67,6 +56,7 @@ static lv_obj_t *row(struct web *w, const char *name, enum ui_row_kind kind, lv_
 static void hints(struct web *w, lv_obj_t *f)
 {
 	footer_set(w->footer, "B", tr(S_BACK), "A", tr(f == w->mode_row ? S_CHANGE : S_WEB_NEW_PIN), NULL);
+	ui_hint_set(w->hint, tr(f == w->mode_row ? S_WEB_HINT_MODE : S_WEB_HINT_PIN));
 }
 
 static void on_focused(lv_event_t *e)
@@ -106,7 +96,6 @@ static void *web_init(lv_obj_t *parent, lv_obj_t **root)
 {
 	struct web *w = calloc(1, sizeof(*w));
 	const struct gui_ctx *c = view_ctx();
-	lv_obj_t *label;
 
 	(void)parent;
 	if (!w)
@@ -117,11 +106,10 @@ static void *web_init(lv_obj_t *parent, lv_obj_t **root)
 	w->footer = footer_create(w->scr);
 	w->list = screen_body(w->scr);
 	lv_obj_set_style_pad_row(w->list, 0, 0);
+	w->hint = ui_hint_create(w->scr, w->list);
 	ui_list(w->list);
 	*root = w->scr;
 
-	label = w->note = note(w->list, tr(S_WEB_NOTE));
-	lv_obj_set_style_pad_bottom(label, ui_cell() / 4, 0);
 	/* the site's mode first (it was in Settings, System), its state under it */
 	if (c && c->web.service) {
 		w->mode = row(w, tr(S_WEB_MODE), UI_ROW_CHOICE, &w->mode_row);
@@ -159,9 +147,8 @@ static void web_update(void *self, const struct gui_ctx *c, uint32_t changed)
 			ui_toast(why);
 		}
 	}
-	/* the mode and the server's row in place of the note */
+	/* the server's state where the platform runs it */
 	lv_obj_set_hidden(w->server_row, !c->web.service);
-	lv_obj_set_hidden(w->note, c->web.service);
 	if (w->mode) {
 		static const enum str_id names[WEB_MODE_COUNT] = {
 			[WEB_MODE_AUTO] = S_WEB_MODE_AUTO, [WEB_MODE_ALWAYS] = S_WEB_MODE_ALWAYS,

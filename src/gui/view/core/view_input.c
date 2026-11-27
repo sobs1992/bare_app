@@ -2,8 +2,10 @@
  * The view core's gamepad (view_priv.h): what every event goes through
  * before a screen or the toolkit sees it. The power key (sleep, holding
  * it: the power menu), the lock screen after waking up (it takes every
- * button), the quit combo (a tap: the quick menu; held: quits, over a
- * game ends the game), F5 held for the system monitor, the volume keys;
+ * button), the quit combo (a tap: the quick menu; held: quits where the
+ * platform has no power-off, nothing over a game or on a device: a game is
+ * closed from its tile or the quick menu, view_game_close()), F5 held for
+ * the system monitor, the volume keys;
  * then the power menu or the quick menu while one is shown, the screen
  * that grabbed the gamepad, or UI keys for the backend.
  */
@@ -98,29 +100,25 @@ static void on_quit_hold(void *ud)
 	if (!vcore.quit_long) {
 		/* no tap: from now on it warns, then acts; a device's menu
 		 * is not left by it (the application is all there is on it,
-		 * the power key turns it off) */
+		 * the power key turns it off), nor a game (closed from its
+		 * tile or the quick menu: one way for all, view_game_close()) */
 		vcore.quit_long = true;
-		if (vcore.pf->poweroff && !vcore.quit_game)
+		if (vcore.pf->poweroff || view_game_in_front())
 			return;
 		vcore.quit_hold = mainloop_add_timer(vcore.ml, HOLD_MS - QUIT_TAP_MS, 0, on_quit_hold,
 						     NULL);
-		view_notify_backend(vcore.quit_game ? NOTIFY_GAME_QUIT_HOLD : NOTIFY_QUIT_HOLD,
-				    HOLD_MS - QUIT_TAP_MS);
+		view_notify_backend(NOTIFY_QUIT_HOLD, HOLD_MS - QUIT_TAP_MS);
 		return;
 	}
 	vcore.quit_down = false;
-	if (vcore.quit_game) {
-		view_notify_backend(NOTIFY_GAME_QUIT_HOLD, 0);
-		view_game_quit();
-		return;
-	}
 	vcore.quit_sent = true;
 	gui_action_post(ACT_QUIT, 0);
 }
 
 /* A tap of the quit combo (let go within QUIT_TAP_MS) shows or hides the
- * quick menu. Held on, the backend warns, and at HOLD_MS it quits; over a
- * running game it ends the game, not the application. */
+ * quick menu. Held on in a menu of a platform without power-off (the PC),
+ * the backend warns, and at HOLD_MS it quits; held over a game in front
+ * or on a device, nothing. */
 static void quit_combo_changed(void)
 {
 	uint32_t combo = vcore.pf->quit_combo;
@@ -129,7 +127,6 @@ static void quit_combo_changed(void)
 	if (held && !vcore.quit_down && !vcore.quit_sent) {
 		vcore.quit_down = true;
 		vcore.quit_long = false;
-		vcore.quit_game = view_game_in_front();
 		vcore.quit_hold = mainloop_add_timer(vcore.ml, QUIT_TAP_MS, 0, on_quit_hold, NULL);
 	} else if (!held && vcore.quit_down) {
 		vcore.quit_down = false;
@@ -139,7 +136,7 @@ static void quit_combo_changed(void)
 		if (!vcore.quit_long)
 			quick_toggle();
 		else
-			view_notify_backend(vcore.quit_game ? NOTIFY_GAME_QUIT_HOLD : NOTIFY_QUIT_HOLD, 0);
+			view_notify_backend(NOTIFY_QUIT_HOLD, 0);	/* its warning, if any, goes */
 	}
 }
 
@@ -180,6 +177,7 @@ void view_screen_on(void)
 		vcore.lock_presses = 0;
 		vcore.lock_button = GP_NONE;
 		vcore.be->lock_show(0);
+		view_sticks_follow();	/* the sticks are nothing to it */
 	} else {
 		view_video_hold(false);
 	}
@@ -194,6 +192,7 @@ static void unlock(void)
 {
 	vcore.locked = false;
 	vcore.be->lock_show(-1);
+	view_sticks_follow();
 	LOGI(TAG, "unlocked");
 	view_video_hold(false);
 }
@@ -346,6 +345,8 @@ static bool lock_input(const struct gp_event *ev)
 	}
 	if (!vcore.locked)
 		return false;
+	if (ev->type == GP_EV_BUTTON && ev->stick)
+		return true;	/* a stick's direction (made before it was locked): no press */
 	if (ev->type == GP_EV_BUTTON) {
 		if (ev->code == GP_VOL_UP || ev->code == GP_VOL_DOWN) {
 			if (ev->pressed)
@@ -574,28 +575,36 @@ void view_on_gamepad(const struct gp_event *ev, void *ud)
 /*
  * In the menus the D-pad and both sticks are the same arrows, with the
  * same auto-repeat: core/input makes the sticks' directions (with
- * hysteresis, the stick flag set) and repeats them as the D-pad's. The
- * screens that take a stick for themselves are listed here, and only here:
- * on them a stick is not the D-pad. The quick menu and the power menu over
- * them are menus again.
+ * hysteresis, the stick flag set) and repeats them as the D-pad's. What
+ * takes a stick for itself is listed here, and only here, by what is going
+ * on, not by the screen: a game running in front that gets the input (its
+ * own: the left stick's directions too, GAME_BTN_STICK; the game's screen
+ * telling why it did not start or ended is a menu), the input test (the
+ * sticks under test, their tune and calibration), the media viewer (a
+ * picture zoomed and moved by them), the lock screen (only presses of a
+ * button unlock it: lock_input()). The quick menu and the power menu over
+ * any of them are menus again.
  */
 #define STICKS_BOTH 3u
-static unsigned screen_sticks(enum screen_id id)
+static unsigned sticks_now(void)
 {
-	switch (id) {
-	case SCREEN_GAME:		/* the game's: the left one's directions too (GAME_BTN_STICK) */
-		return 1u;
-	case SCREEN_INPUT_TEST:		/* under test, their tune and their calibration too */
-	case SCREEN_MEDIA:		/* a picture zoomed and moved by them */
+	if (in_quick() || in_power())
+		return STICKS_BOTH;
+	if (vcore.locked)
+		return 0u;
+	switch (ctx_screen(&vcore.snap)) {
+	case SCREEN_INPUT_TEST:
+	case SCREEN_MEDIA:
 		return 0u;
 	default:
-		return STICKS_BOTH;
+		break;
 	}
+	return view_game_in_front() ? 1u : STICKS_BOTH;
 }
 
 void view_sticks_follow(void)
 {
-	input_set_dpad_sticks(in_quick() || in_power() ? STICKS_BOTH : screen_sticks(ctx_screen(&vcore.snap)));
+	input_set_dpad_sticks(sticks_now());
 }
 
 /* ---- the power menu ---------------------------------------------------- */

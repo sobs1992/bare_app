@@ -13,6 +13,9 @@
  *               frames (CTX_SYSMON; as F5 held)
  *   battery     its level; A opens its screen (a game in front is
  *               minimised first)
+ *   close game  over a game in front only: A minimises it and home asks
+ *               whether to close it (invariant 13: the same question as X
+ *               on its tile; Cancel goes back to the game)
  *   power       A: the power menu (sleep, restart, turn off)
  *
  * A row the device cannot do now is hidden: no backlight, no mixer, an
@@ -23,7 +26,9 @@
  * group, round; a list: whole rows, a bar while some are out of it, no
  * title over them), Left and Right change, A changes a choice; B or F6
  * again close it. It goes by itself when the screen changes (screens.c): what
- * had the keys before gets them back.
+ * had the keys before gets them back; the same screen built again (home
+ * when the games change) keeps it (quick_keep()). A value never goes under
+ * its name: cut with dots (B12).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,10 +40,10 @@
 #define STEP 5		/* percent per slider step */
 #define BRIGHT_MIN 5	/* the backlight never quite off */
 
-enum row_id { Q_BRIGHTNESS, Q_VOLUME, Q_OUTPUT, Q_WIFI, Q_BT, Q_SYSMON, Q_BATTERY, Q_POWER, Q_COUNT };
+enum row_id { Q_BRIGHTNESS, Q_VOLUME, Q_OUTPUT, Q_WIFI, Q_BT, Q_SYSMON, Q_BATTERY, Q_CLOSE, Q_POWER, Q_COUNT };
 
 struct qrow {
-	lv_obj_t *obj, *value, *slider;
+	lv_obj_t *obj, *value, *slider, *arrow;
 };
 
 struct quick {
@@ -52,20 +57,23 @@ struct quick {
 };
 
 static lv_obj_t *quick_root;	/* shown */
+static struct quick *quick_now;	/* its state */
 
 static const struct {
 	const char *symbol;
 	enum str_id name;
 	bool slider;
+	bool link;	/* A opens something: "›" after the value */
 } rows[Q_COUNT] = {
-	[Q_BRIGHTNESS] = { LV_SYMBOL_EYE_OPEN, S_BRIGHTNESS, true },
-	[Q_VOLUME]     = { LV_SYMBOL_VOLUME_MAX, S_VOLUME, true },
-	[Q_OUTPUT]     = { LV_SYMBOL_AUDIO, S_OUTPUT, false },
-	[Q_WIFI]       = { LV_SYMBOL_WIFI, S_WIFI, false },
-	[Q_BT]         = { LV_SYMBOL_BLUETOOTH, S_BT, false },
-	[Q_SYSMON]     = { LV_SYMBOL_BARS, S_SYSMON, false },
-	[Q_BATTERY]    = { LV_SYMBOL_CHARGE, S_BATT, false },
-	[Q_POWER]      = { LV_SYMBOL_POWER, S_POWER, false },
+	[Q_BRIGHTNESS] = { LV_SYMBOL_EYE_OPEN, S_BRIGHTNESS, true, false },
+	[Q_VOLUME]     = { LV_SYMBOL_VOLUME_MAX, S_VOLUME, true, false },
+	[Q_OUTPUT]     = { LV_SYMBOL_AUDIO, S_OUTPUT, false, false },
+	[Q_WIFI]       = { LV_SYMBOL_WIFI, S_WIFI, false, false },
+	[Q_BT]         = { LV_SYMBOL_BLUETOOTH, S_BT, false, true },
+	[Q_SYSMON]     = { LV_SYMBOL_BARS, S_SYSMON, false, false },
+	[Q_BATTERY]    = { LV_SYMBOL_CHARGE, S_BATT, false, true },
+	[Q_CLOSE]      = { LV_SYMBOL_CLOSE, S_CLOSE_GAME, false, false },
+	[Q_POWER]      = { LV_SYMBOL_POWER, S_POWER, false, true },
 };
 
 static int row_of(struct quick *q, lv_obj_t *obj)
@@ -78,7 +86,7 @@ static int row_of(struct quick *q, lv_obj_t *obj)
 
 static void show_percent(struct qrow *r, int percent)
 {
-	char text[8];
+	char text[16];
 
 	lv_slider_set_value(r->slider, (percent + STEP / 2) / STEP, LV_ANIM_OFF);
 	snprintf(text, sizeof(text), "%d%%", percent);
@@ -92,6 +100,8 @@ static void hints(struct quick *q, int id)
 			   NULL);
 	else if (id == Q_BATTERY || id == Q_POWER || id == Q_BT)
 		footer_set(q->footer, "B", tr(S_CLOSE), "A", tr(S_HOME_OPEN), NULL);
+	else if (id == Q_CLOSE)
+		footer_set(q->footer, "B", tr(S_CLOSE), "A", tr(S_OK), NULL);
 	else
 		footer_set(q->footer, "B", tr(S_CLOSE), "A", tr(S_CHANGE), NULL);
 }
@@ -157,6 +167,15 @@ static void change(struct quick *q, int id, int dir)
 			gui_action_post(ACT_OPEN_SCREEN, to);
 		break;
 	}
+	case Q_CLOSE:
+		if (dir || !view_game_in_front())
+			return;
+		/* home asks, on the game's tile: one question for every way */
+		quick_show(false);
+		view_video_minimize();
+		home_close_game_ask();
+		gui_action_post(ACT_BACK, 0);
+		break;
 	case Q_POWER:
 		if (!dir)
 			view_power_menu();	/* it takes this menu's place */
@@ -230,9 +249,11 @@ static void row_new(struct quick *q, lv_obj_t *parent, int id)
 	/* the icon in its slot and the name: one item, a long value goes under it */
 	ui_icon_line_create(o, UI_FONT_MID, rows[id].symbol, tr(rows[id].name), NULL);
 	r->value = label_new(o, UI_COLOR_ACCENT);	/* every row's value can be changed */
-	lv_obj_set_style_max_width(r->value, LV_PCT(100), 0);
-	lv_label_set_long_mode(r->value, LV_LABEL_LONG_MODE_DOTS);
-	lv_obj_set_height(r->value, lv_font_get_line_height(UI_FONT_MID));	/* one line */
+	ui_value_one_line(r->value);	/* never under the name: cut with dots */
+	if (rows[id].link) {
+		r->arrow = label_new(o, UI_COLOR_ACCENT);	/* stays when the value is cut */
+		lv_label_set_text(r->arrow, LV_SYMBOL_RIGHT);
+	}
 
 	if (rows[id].slider) {
 		lv_obj_t *sl = lv_slider_create(o);
@@ -273,6 +294,7 @@ static void *quick_init(lv_obj_t *parent, lv_obj_t **root)
 
 	if (!q)
 		return NULL;
+	quick_now = q;
 	q->shown_brightness = q->shown_volume = -2;
 	q->output = -1;
 	q->prev_group = port_input_group();
@@ -312,6 +334,8 @@ static void *quick_init(lv_obj_t *parent, lv_obj_t **root)
 	ui_list(list);
 	for (int i = 0; i < Q_COUNT; i++)
 		row_new(q, list, i);
+	/* over a game in front only (it is closed from home otherwise) */
+	lv_obj_set_hidden(q->rows[Q_CLOSE].obj, !view_game_in_front());
 
 	q->footer = lv_obj_create(panel);
 	lv_obj_remove_style_all(q->footer);
@@ -326,30 +350,21 @@ static void *quick_init(lv_obj_t *parent, lv_obj_t **root)
 	return q;
 }
 
+/* The settings' code (B1): the output heard now's volume, the output */
 static void update_audio(struct quick *q, const struct gui_ctx *c)
 {
-	static const enum str_id names[AUDIO_OUT_COUNT] = {
-		S_OUT_AUTO, S_OUT_SPEAKER, S_OUT_HEADPHONES,
-	};
 	struct qrow *vol = &q->rows[Q_VOLUME], *out = &q->rows[Q_OUTPUT];
-	bool has = c->audio.available && c->audio.volume >= 0;
+	int v = ui_audio_volume(c);
 	char text[64];
 
-	lv_obj_set_hidden(vol->obj, !has);
-	if (has && c->audio.volume != q->shown_volume) {
-		q->shown_volume = c->audio.volume;
-		show_percent(vol, c->audio.volume);
+	lv_obj_set_hidden(vol->obj, v < 0);
+	if (v >= 0 && v != q->shown_volume) {
+		q->shown_volume = v;
+		show_percent(vol, v);
 	}
-	lv_obj_set_hidden(out->obj, !has || !c->audio.can_route);
+	lv_obj_set_hidden(out->obj, !ui_audio_output_shown(c));
 	q->output = c->audio.output;
-	/* "Auto" says where the sound goes now */
-	if (c->audio.output == AUDIO_OUT_AUTO)
-		snprintf(text, sizeof(text), tr(S_OUT_AUTO_NOW_FMT),
-			 tr(c->audio.headphones ? S_NOW_HEADPHONES : S_NOW_SPEAKER));
-	else if (c->audio.output >= 0 && c->audio.output < AUDIO_OUT_COUNT)
-		snprintf(text, sizeof(text), "%s", tr(names[c->audio.output]));
-	else
-		text[0] = '\0';
+	ui_audio_output_text(c, text, sizeof(text));
 	ui_set_text(out->value, text);
 }
 
@@ -405,7 +420,7 @@ static void update_bt(struct quick *q, const struct gui_ctx *c)
 			if (c->bt.devs[i].connected)
 				t = c->bt.devs[i].name;
 	}
-	snprintf(text, sizeof(text), "%s  " LV_SYMBOL_RIGHT, t);
+	snprintf(text, sizeof(text), "%s", t);
 	ui_set_text(r->value, text);
 }
 
@@ -433,10 +448,10 @@ static void update_battery(struct quick *q, const struct gui_ctx *c)
 #endif
 	lv_obj_set_hidden(r->obj, !c->power.available || !c->battery.available);
 	if (c->power.capacity >= 0)
-		snprintf(text, sizeof(text), "%s%d%%  " LV_SYMBOL_RIGHT,
-			 c->power.charging ? LV_SYMBOL_CHARGE " " : "", c->power.capacity);
+		snprintf(text, sizeof(text), "%s%d%%", c->power.charging ? LV_SYMBOL_CHARGE " " : "",
+			 c->power.capacity);
 	else
-		snprintf(text, sizeof(text), LV_SYMBOL_RIGHT);
+		text[0] = '\0';
 	ui_set_text(r->value, text);
 }
 
@@ -457,7 +472,7 @@ static void quick_update(void *self, const struct gui_ctx *c, uint32_t changed)
 			show_percent(bright, c->display.brightness);
 		}
 	}
-	if (changed & CTX_AUDIO)
+	if (changed & (CTX_AUDIO | CTX_BT))
 		update_audio(q, c);
 	if (changed & CTX_WIFI)
 		update_wifi(q, c);
@@ -467,8 +482,6 @@ static void quick_update(void *self, const struct gui_ctx *c, uint32_t changed)
 		update_sysmon(q, c);
 	if (changed & (CTX_POWER | CTX_BATTERY))
 		update_battery(q, c);
-	if (changed == CTX_ALL)
-		ui_set_text(q->rows[Q_POWER].value, LV_SYMBOL_RIGHT);
 	/* the focused row went away (or none yet): the first one there is */
 	f = lv_group_get_focused(q->group);
 	if (!f || lv_obj_is_hidden(f)) {
@@ -491,6 +504,7 @@ static void quick_deinit(void *self)
 	lv_group_delete(q->group);
 	port_input_set_group(q->prev_group);
 	quick_root = NULL;	/* one at a time */
+	quick_now = NULL;
 	free(q);
 }
 
@@ -513,4 +527,12 @@ void quick_show(bool show)
 bool quick_shown(void)
 {
 	return quick_root != NULL;
+}
+
+void quick_keep(lv_group_t *under)
+{
+	if (!quick_now)
+		return;
+	quick_now->prev_group = under;
+	port_input_set_group(quick_now->group);
 }

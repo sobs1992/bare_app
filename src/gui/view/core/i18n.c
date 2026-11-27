@@ -52,47 +52,47 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_DOOM]            = { "Doom" },
 	[S_DOOM_HINT]       = { "L stick  walk (all the way: run)    R1  fire    A  use    B  run (D-pad)    L2/R2  weapon    Y  map\n"
 				"F1  menu    F2  quick load    F3  quick save (A on a slot: named for you)    F5  minimise\n"
-				"F5 (hold)  system monitor    F6 (hold)  quit"
+				"F5 (hold)  system monitor    F6  quick menu"
 				RU("Л. стик  ходьба (до упора — бег)    R1  огонь    A  открыть    B  бег (крестовиной)    L2/R2  оружие    Y  карта\n"
 				   "F1  меню    F2  загрузка    F3  сохранение (A на слоте — имя само)    F5  свернуть\n"
-				   "F5 (держать)  монитор системы    F6 (держать)  выйти") },
+				   "F5 (держать)  монитор системы    F6  быстрое меню") },
 	[S_DOOM_HINT_ONE]   = { "Stick  turn, walk (all the way: run)    D-pad  walk, strafe    R1  fire    A  use    B  run (D-pad)    L2/R2  weapon\n"
 				"Y  map    F1  menu    F2  quick load    F3  quick save (A on a slot: named for you)    F5  minimise\n"
-				"F5 (hold)  system monitor    F6 (hold)  quit"
+				"F5 (hold)  system monitor    F6  quick menu"
 				RU("Стик  поворот, ходьба (до упора — бег)    крестовина  ходьба, шаг вбок    R1  огонь    A  открыть    B  бег (крестовиной)    L2/R2  оружие\n"
 				   "Y  карта    F1  меню    F2  загрузка    F3  сохранение (A на слоте — имя само)    F5  свернуть\n"
-				   "F5 (держать)  монитор системы    F6 (держать)  выйти") },
+				   "F5 (держать)  монитор системы    F6  быстрое меню") },
 	[S_DOOM_NO_WAD_FMT] = { "No Doom IWAD file:\n%s" RU("Нет IWAD-файла Doom:\n%s") },
 	[S_HOMM3]           = { "Heroes III" RU("Герои III") },
 	[S_HOMM3_HINT]      = { "A  click    Y  right click    B  cancel    X  accept    L1  zoom    R1  next hero\n"
 				"L2  wait, next town    R2  spells    D-pad  in lists: the row    F1  options (save, load)\n"
 				"F2  Ctrl (one off)    F3  Shift (split)    F4  end turn\n"
-				"F5  minimise    F6 (hold)  quit    F5 (hold)  system monitor"
+				"F5  minimise    F6  quick menu    F5 (hold)  system monitor"
 				RU("A  клик    Y  правый клик    B  отмена    X  да    L1  лупа    R1  след. герой\n"
 				   "L2  ждать, след. город    R2  заклинания    крестовина  в списках — строка    F1  меню (запись, загрузка)\n"
 				   "F2  Ctrl (одного)    F3  Shift (поровну)    F4  конец хода\n"
-				   "F5  свернуть    F6 (держать)  выйти    F5 (держать)  монитор системы") },
+				   "F5  свернуть    F6  быстрое меню    F5 (держать)  монитор системы") },
 	[S_HALFLIFE]        = { "Half-Life" },
 	[S_HALFLIFE_HINT]   = { "Stick  look    D-pad  walk    R1  fire    L1  secondary fire    A  use    B  jump    X  duck    Y  flashlight    L2/R2  weapon\n"
 				"F1  menu (again: back to the game)    F2  quick load    F3  quick save    F4  reload\n"
-				"F5  minimise    F6 (hold)  quit    F5 (hold)  system monitor"
+				"F5  minimise    F6  quick menu    F5 (hold)  system monitor"
 				RU("Стик  обзор    крестовина  ходьба    R1  огонь    L1  второй режим огня    A  действие    B  прыжок    X  присесть    Y  фонарик    L2/R2  оружие\n"
 				   "F1  меню (ещё раз — в игру)    F2  загрузка    F3  быстрое сохранение    F4  перезарядка\n"
-				   "F5  свернуть    F6 (держать)  выйти    F5 (держать)  монитор системы") },
+				   "F5  свернуть    F6  быстрое меню    F5 (держать)  монитор системы") },
 	[S_HALFLIFE_HINT_OGU] = { "R1  fire    L1  secondary fire    A  use    B  jump    X  duck    Y  flashlight    L2/R2  weapon\n"
 				"D-pad  up reload, down last weapon, left walk slowly, right spray\n"
-				"F1  menu (again: back to the game)    F2  quick load    F3  quick save    F4  pause    F5  minimise    F6 (hold)  quit"
+				"F1  menu (again: back to the game)    F2  quick load    F3  quick save    F4  pause    F5  minimise    F6  quick menu"
 				RU("R1  огонь    L1  второй режим огня    A  действие    B  прыжок    X  присесть    Y  фонарик    L2/R2  оружие\n"
 				   "крестовина  вверх перезарядка, вниз прошлое оружие, влево шагом, вправо граффити\n"
-				   "F1  меню (ещё раз — в игру)    F2  загрузка    F3  сохранение    F4  пауза    F5  свернуть    F6 (держать)  выйти") },
+				   "F1  меню (ещё раз — в игру)    F2  загрузка    F3  сохранение    F4  пауза    F5  свернуть    F6  быстрое меню") },
 	[S_WINE_HINT]       = { "Stick  mouse    A  left click    B  Esc    Y  right click\n"
-				"F5  minimise    F6 (hold)  quit\n"
+				"F5  minimise    F6  quick menu\n"
 				"F5 (hold)  system monitor"
 				RU("Стик  мышь    A  левая кнопка    B  Esc    Y  правая\n"
-				   "F5  свернуть    F6 (держать)  выйти\n"
+				   "F5  свернуть    F6  быстрое меню\n"
 				   "F5 (держать)  монитор системы") },
-	[S_NATIVE_HINT]     = { "F5  minimise    F6 (hold)  quit\nF5 (hold)  system monitor"
-				RU("F5  свернуть    F6 (держать)  выйти\nF5 (держать)  монитор системы") },
+	[S_NATIVE_HINT]     = { "F5  minimise    F6  quick menu\nF5 (hold)  system monitor"
+				RU("F5  свернуть    F6  быстрое меню\nF5 (держать)  монитор системы") },
 	[S_GAME_LOADING]    = { "Loading..." RU("Загрузка...") },
 	[S_GAME_MISSING_FMT] = { "A file the game needs is not there:\n%s\n\nCheck that the game was copied "
 				 "onto the games card whole."
@@ -405,8 +405,9 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_WIFI_FAILED]     = { "Could not connect" RU("Не удалось подключиться") },
 	[S_QUIT_HOLD]       = { "Keep holding to quit" RU("Удерживайте, чтобы выйти") },
 	[S_POWER_HOLD]      = { "Keep holding for the power menu" RU("Удерживайте для меню питания") },
-	[S_GAME_QUIT_HOLD]  = { "Keep holding to quit the game"
-				RU("Удерживайте, чтобы выйти из игры") },
+	[S_CLOSE_GAME]      = { "Close the game" RU("Закрыть игру") },
+	[S_GAME_CLOSE_ASK_FMT] = { "Close %s?\nWhat has not been saved in it is lost."
+				   RU("Закрыть игру «%s»?\nНесохранённое в ней будет потеряно.") },
 	[S_GAME_MINIMIZED_FMT] = { "%s is minimised.\nClose it and start %s?"
 				   RU("Игра «%s» свёрнута.\nЗакрыть её и запустить «%s»?") },
 	[S_CANCEL]          = { "Cancel" RU("Отмена") },
@@ -481,7 +482,7 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_CONNECT]         = { "Connect" RU("Подключиться") },
 	[S_FORGET]          = { "Forget" RU("Забыть") },
 	[S_CONTROLS]        = { "Controls" RU("Управление") },
-	[S_RESET]           = { "Reset" RU("Сбросить") },
+	[S_RESET]           = { "Reset all" RU("Сбросить") },
 	[S_DEFAULT]         = { "Reset" RU("Сброс") },
 	[S_CONTROLS_RESET_ALL] = { "Defaults" RU("По умолчанию") },
 	[S_STREAM]          = { "Stream (RTSP)" RU("Трансляция (RTSP)") },
@@ -505,7 +506,7 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_MHZ_FMT]         = { "%d MHz" RU("%d МГц") },
 	[S_CHARGE_LIMIT]    = { "Charge limit" RU("Предел заряда") },
 	[S_BATT_LEVEL]      = { "Level" RU("Заряд") },
-	[S_SET_TESTS]       = { "Tests" RU("Тесты") },
+	[S_SET_DEVICES]     = { "Devices" RU("Устройства") },
 	[S_CLOSE]           = { "Close" RU("Закрыть") },
 	[S_GYRO]            = { "Gyro aiming" RU("Прицел гироскопом") },
 	[S_GYRO_SENS]       = { "Gyro sensitivity" RU("Чувствительность гироскопа") },
@@ -680,6 +681,10 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_EDITOR_SAVE_ASK] = { "Save the changes?" RU("Сохранить изменения?") },
 	[S_EDITOR_DISCARD]  = { "Discard" RU("Не сохранять") },
 	[S_EDITOR_READ_ONLY_TOAST] = { "The file is read only" RU("Файл только для чтения") },
+	[S_EDITOR_NOT_UTF8] = { "not in UTF-8 nor CP1251: not opened, its letters would be lost"
+				RU("не в UTF-8 и не в CP1251: не открыт, буквы потерялись бы") },
+	[S_EDITOR_NOT_CP1251] = { "Not saved: a character has no place in CP1251, the file's encoding"
+				  RU("Не сохранено: символа нет в CP1251, кодировке файла") },
 	[S_MEDIA]           = { "Viewer" RU("Просмотр") },
 	[S_MEDIA_PREV]      = { "Previous" RU("Пред.") },
 	[S_MEDIA_NEXT]      = { "Next" RU("След.") },
@@ -701,15 +706,44 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_OPTIONS]         = { "Options" RU("Опции") },
 	[S_FPS_LIMIT]       = { "Frame limit" RU("Предел кадров") },
 	[S_FPS_FMT]         = { "%d FPS" RU("%d FPS") },
-	[S_FPS_LIMIT_NOTE]  = { "A game held to fewer frames a second keeps a steadier pace, "
-				"runs cooler and drains the battery slower. Counts at once, "
-				"also for the minimised game."
-				RU("Игра с меньшим числом кадров в секунду идёт ровнее, меньше "
-				   "греется и медленнее тратит батарею. Действует сразу, и в "
-				   "свёрнутой игре.") },
-	[S_FPS_DEFAULT_FMT] = { "For this game: %s (X: reset)."
-				RU("Для этой игры рекомендуется: %s (X — сброс).") },
+	/* the hint line (invariant 11): one line on every screen, 480 wide too */
+	[S_FPS_HINT_FMT]    = { "Recommended: %s; fewer: a longer battery"
+				RU("Рекомендуется: %s; меньше — дольше батарея") },
 	[S_FPS_NONE]        = { "no limit" RU("без предела") },
+	[S_OPT_CONTROLS_HINT] = { "The game's buttons and sticks" RU("Кнопки и стики для этой игры") },
+	[S_OPT_RESTORE_HINT] = { "Copies of its saves, on the card and in memory"
+				 RU("Копии сохранений на карте и в памяти") },
+	[S_OPT_COPY_HINT]   = { "A: this copy back in place of its saves" RU("A — вернуть сохранения из этой копии") },
+	[S_OPT_LAYER_HINT]  = { "The recipe as it was installed" RU("Рецепт игры — как при установке") },
+	[S_OPT_DEL_GAME_HINT] = { "Its files on the card go, its saves stay"
+				  RU("Файлы игры удалятся, сохранения останутся") },
+	[S_OPT_DEL_DATA_HINT] = { "Its saves and settings go: it starts afresh"
+				  RU("Сохранения и настройки удалятся, игра — с начала") },
+	[S_CTL_HINT_BUTTON] = { "The button the game gets for it" RU("Кнопка, которую получает игра") },
+	[S_CTL_HINT_INVERT] = { "The game gets this axis turned over" RU("Игра получает эту ось наоборот") },
+	[S_CTL_HINT_SENS]   = { "How fast the stick turns in this game" RU("Скорость стика в этой игре") },
+	[S_CTL_HINT_GYRO]   = { "Aiming by turning the device" RU("Прицел поворотом приставки") },
+	[S_CTL_HINT_GYRO_SENS] = { "How far the view turns with the device"
+				   RU("Насколько поворачивается вид за приставкой") },
+	[S_CTL_HINT_RESET]  = { "Every row back as the game has it" RU("Все строки — как задумано для игры") },
+	[S_UPD_HINT_RUNNING] = { "Use the device meanwhile, but do not turn it off"
+				 RU("Приставкой можно пользоваться, но не выключайте её") },
+	[S_UPD_HINT_RESTART] = { "The new system starts after the restart" RU("Новая система запустится после перезагрузки") },
+	[S_UPD_HINT_INSTALL] = { "Installed beside: the system now is not changed"
+				 RU("Ставится рядом: нынешняя система не меняется") },
+	[S_UPD_HINT_ROLLBACK] = { "The system before starts again" RU("Снова запустится прежняя система") },
+	[S_INST_HINT_HOW]   = { "Copy a game into the card's install folder (USB disk)"
+				RU("Скопируйте игру в папку install на карте (USB-диск)") },
+	[S_WEB_HINT_MODE]   = { "When the site runs: always, automatic or off"
+				RU("Когда сайт работает: всегда, автоматически, нет") },
+	[S_WEB_HINT_PIN]    = { "An address into a computer's browser; Wi-Fi asks the PIN"
+				RU("Адрес — в браузер компьютера; по Wi-Fi нужен PIN") },
+	[S_MOTION_HINT_SENS] = { "How fast the view turns, in every game" RU("Скорость поворота вида во всех играх") },
+	[S_MOTION_HINT_INVERT_X] = { "Left and right swapped, in every game"
+				     RU("Влево и вправо наоборот во всех играх") },
+	[S_MOTION_HINT_INVERT_Y] = { "Up and down swapped, in every game" RU("Вверх и вниз наоборот во всех играх") },
+	[S_MOTION_CENTRE]   = { "Centre" RU("В центр") },
+	[S_MOTION_CAL_CLEAR] = { "Clear calibration" RU("Сбросить калибровку") },
 	[S_FILES_CARD_ASK]  = { "The games card is read only. Allow writing to it? (while this screen is open)"
 				RU("Карта с играми открыта только для чтения. Разрешить запись на неё? (пока открыт этот экран)") },
 	[S_DOOM_MOVE]       = { "walk, step aside (all the way: run)" RU("ходьба, шаг в сторону (до упора — бег)") },
@@ -826,7 +860,7 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				RU("Для Bluetooth нужен адаптер: вставьте его в порт USB") },
 	[S_BT_CONNECTED_N_FMT] = { "connected: %d" RU("подключено: %d") },
 	[S_BT_ADAPTER]      = { "Adapter" RU("Адаптер") },
-	[S_BT_DEVICE_NAME]  = { "Name of the device" RU("Имя приставки") },
+	[S_BT_DEVICE_NAME]  = { "Device name" RU("Имя приставки") },
 	[S_BT_PAIRED]       = { "Paired devices" RU("Сопряжённые устройства") },
 	[S_BT_NEARBY]       = { "Devices nearby" RU("Устройства рядом") },
 	[S_BT_NONE_PAIRED]  = { "None yet" RU("Пока нет") },
@@ -857,12 +891,6 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				RU("Геймпады: держите кнопку сопряжения, пока не замигает огонёк. "
 				   "Наушники: держите кнопку питания. Затем выберите его ниже.") },
 	[S_MEMCAL]          = { "Memory calibration" RU("Калибровка памяти") },
-	[S_MC_ABOUT]        = { "If heavy games crash or the device hangs under load, a memory line may be set up "
-				"at the edge at every start. The calibration finds such lines and corrects them "
-				"from the next start on."
-				RU("Если тяжёлые игры падают или приставка зависает под нагрузкой, причиной может быть "
-				   "линия памяти, которая при каждом включении настраивается на самом краю. "
-				   "Калибровка найдёт такие линии и поправит их со следующего включения.") },
 	[S_MC_CORRECTIONS]  = { "Corrections" RU("Поправки") },
 	[S_MC_NONE]         = { "none" RU("нет") },
 	[S_MC_LINES_ONE_FMT]  = { "%d line" RU("%d линия") },
@@ -902,12 +930,18 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				RU("Убраны. Без поправок память заработает после перезагрузки.") },
 	[S_MC_RUNNING_FMT]  = { "Checking the memory: %d%%" RU("Проверка памяти: %d%%") },
 	[S_MC_LEFT_FMT]     = { "About %d min left" RU("Осталось около %d мин") },
-	[S_MC_RUNNING_NOTE] = { "Do not touch the device and do not turn it off. Games do not start "
-				"meanwhile. If it restarts by itself, open this screen again: the "
-				"calibration goes on where it stopped."
-				RU("Не трогайте и не выключайте приставку, игры пока не запускаются. Если она "
-				   "сама перезагрузится, откройте этот экран снова: калибровка продолжится с "
-				   "того же места.") },
+	[S_MC_HINT_START]   = { "Games crash under load? It finds the memory line (8 min)"
+				RU("Игры падают под нагрузкой? Найдёт линию памяти (8 мин)") },
+	[S_MC_HINT_CLEAR]   = { "The corrections kept go, from the next start"
+				RU("Поправки удалятся, со следующего включения") },
+	[S_MC_HINT_RUNNING] = { "Do not touch or turn it off; restarted: open this again"
+				RU("Не трогайте и не выключайте; после сбоя откройте снова") },
+	[S_MC_HINT_SAVE_RESTART] = { "The corrections work at once, after a restart"
+				     RU("Поправки заработают сразу, после перезагрузки") },
+	[S_MC_HINT_SAVE]    = { "The corrections work from the next start" RU("Поправки заработают при следующем включении") },
+	[S_MC_HINT_DISCARD] = { "What was found is forgotten, all stays as it was"
+				RU("Найденное забудется, всё останется как было") },
+	[S_MC_HINT_RESTART] = { "The corrections work after the restart" RU("Поправки заработают после перезагрузки") },
 	[S_MC_STOP]         = { "Stop the calibration" RU("Остановить калибровку") },
 	[S_MC_DONE_NONE]    = { "Every memory line is in place: no corrections are needed."
 				RU("Все линии памяти в порядке: поправки не нужны.") },

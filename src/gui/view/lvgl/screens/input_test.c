@@ -17,8 +17,9 @@
  * X pressed twice tunes the sticks: the dead zone, the sensitivity and
  * snap-back of each (core/input), in a panel over the middle buttons. Up and down pick
  * a row, left and right change it at once (the dots show it), A saves
- * with the calibration, Y sets the defaults, B cancels. The left stick
- * stays a stick there, not a D-pad.
+ * with the calibration, Y sets them all to the defaults, B cancels. A
+ * value other than the default has a dot before it and X sets that one
+ * back (invariant 10). The left stick stays a stick there, not a D-pad.
  */
 #include <math.h>
 #include <stdlib.h>
@@ -109,6 +110,60 @@ static const struct {
 static float tune_deadzone_down(const struct input_stick_tune *t)
 {
 	return t->deadzone_down > t->deadzone ? t->deadzone_down : t->deadzone;
+}
+
+/* A field of a stick's tune as shown: percent, or on (1) / off (0) */
+static int tune_shown(const struct input_stick_tune *t, int f)
+{
+	switch (f) {
+	case TUNE_SNAPBACK:
+		return t->snapback;
+	case TUNE_TOUCH_FILTER:
+		return t->touch_filter;
+	case TUNE_SENSITIVITY:
+		return (int)lrintf(t->sensitivity * 100);
+	case TUNE_DEADZONE_DOWN:
+		return (int)lrintf(tune_deadzone_down(t) * 100);
+	default:
+		return (int)lrintf(t->deadzone * 100);
+	}
+}
+
+/* The field is not the default (invariant 10: its dot, X sets it back) */
+static bool tune_changed(int s, int f)
+{
+	struct input_stick_tune now, def;
+
+	input_stick_tune(s, &now);
+	input_stick_tune_default(&def);
+	return tune_shown(&now, f) != tune_shown(&def, f);
+}
+
+/* The field back to the default, the others as they are */
+static void tune_reset(int s, int f)
+{
+	struct input_stick_tune now, def;
+
+	input_stick_tune(s, &now);
+	input_stick_tune_default(&def);
+	switch (f) {
+	case TUNE_SNAPBACK:
+		now.snapback = def.snapback;
+		break;
+	case TUNE_TOUCH_FILTER:
+		now.touch_filter = def.touch_filter;
+		break;
+	case TUNE_SENSITIVITY:
+		now.sensitivity = def.sensitivity;
+		break;
+	case TUNE_DEADZONE_DOWN:
+		now.deadzone_down = def.deadzone_down;
+		break;
+	default:
+		now.deadzone = def.deadzone;
+		break;
+	}
+	input_set_stick_tune(s, &now);
 }
 
 /* Positions count from inside the box's border (its content area, no
@@ -211,8 +266,11 @@ static void show_hint(struct input_test *t)
 	/* no hint: no empty line under the values (it pushed them out of the
 	 * room the tuning panel leaves) */
 	lv_obj_set_hidden(t->hint, !*lv_label_get_text(t->hint));
-	if (t->mode == MODE_TUNE)
-		footer_set(t->footer, LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, tr(S_CHANGE), "Y", tr(S_DEFAULT),
+	if (t->mode == MODE_TUNE && tune_changed(t->sel / TUNE_FIELDS, t->sel % TUNE_FIELDS))
+		footer_set(t->footer, LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, tr(S_CHANGE), "X", tr(S_DEFAULT),
+			   "Y", tr(S_CONTROLS_RESET_ALL), "A", tr(S_SAVE), "B", tr(S_CANCEL), NULL);
+	else if (t->mode == MODE_TUNE)
+		footer_set(t->footer, LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, tr(S_CHANGE), "Y", tr(S_CONTROLS_RESET_ALL),
 			   "A", tr(S_SAVE), "B", tr(S_CANCEL), NULL);
 	else if (t->mode != MODE_TEST)
 		footer_set(t->footer, "B", tr(S_CANCEL), NULL);
@@ -262,7 +320,7 @@ static void show_tune(struct input_test *t)
 				lv_snprintf(text, sizeof(text), "%s", tr(on ? S_ON : S_OFF));
 			else
 				lv_snprintf(text, sizeof(text), "%d%%", (int)lrintf(v * 100));
-			lv_label_set_text(t->row_value[s][f], text);
+			ui_set_value(t->row_value[s][f], text, tune_changed(s, f));
 			lv_obj_set_state(t->row[s][f], LV_STATE_CHECKED, t->sel == s * TUNE_FIELDS + f);
 			/* blue, as a value that can be changed; white on the
 			 * picked row's blue */
@@ -460,6 +518,11 @@ static void on_tune_button(struct input_test *t, const struct gp_event *ev)
 	case GP_LEFT:
 	case GP_RIGHT:
 		tune_change(t, ev->code == GP_LEFT ? -1 : 1);
+		break;
+	case GP_X:
+		if (ev->repeat)
+			return;
+		tune_reset(t->sel / TUNE_FIELDS, t->sel % TUNE_FIELDS);
 		break;
 	case GP_Y:
 		if (ev->repeat)

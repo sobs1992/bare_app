@@ -21,7 +21,7 @@
 #include "gui/action.h"
 
 struct install {
-	lv_obj_t *scr, *list, *footer, *dyn, *progress;
+	lv_obj_t *scr, *list, *footer, *hint, *dyn, *progress;
 	lv_group_t *group;
 	unsigned seq_shown;
 	enum install_state state_shown;
@@ -238,6 +238,7 @@ static void build(struct install *u, const struct gui_ctx *c)
 	char text[512];
 
 	lv_group_remove_all_objs(u->group);
+	ui_hint_set(u->hint, tr(S_INST_HINT_HOW));	/* the rows' own come with their focus */
 	lv_obj_clean(u->dyn);
 	/* from the top: what an install ended with is above the rows, then to
 	 * the focus (show_focused()) only if it is below the screen */
@@ -250,7 +251,7 @@ static void build(struct install *u, const struct gui_ctx *c)
 
 	if (c->install.state == INSTALL_RUNNING) {
 		u->progress = note(u->dyn, "", lv_color_white());
-		note(u->dyn, tr(S_INST_RUNNING_NOTE), UI_COLOR_DIM);
+		ui_hint_set(u->hint, tr(S_INST_RUNNING_NOTE));
 		show_progress(u, c);
 		footer_set(u->footer, "B", tr(S_BACK), NULL);
 		return;
@@ -322,6 +323,7 @@ static void build(struct install *u, const struct gui_ctx *c)
 	for (int i = 0; i < u->n; i++) {
 		lv_obj_t *value = row(u, u->entries[i].title, on_entry, i);
 
+		ui_hint_for(lv_obj_get_parent(value), u->hint, tr(S_INST_HINT_HOW));
 		if (u->entries[i].needs[0]) {	/* files to add first: said in the question */
 			ui_set_text(value, tr(S_INST_NEEDS_SHORT));
 			lv_obj_set_style_text_color(value, UI_COLOR_WARN, 0);
@@ -351,9 +353,9 @@ static void *install_init(lv_obj_t *parent, lv_obj_t **root)
 	u->footer = footer_create(u->scr);
 	u->list = screen_body(u->scr);
 	lv_obj_set_style_pad_row(u->list, 0, 0);
+	u->hint = ui_hint_create(u->scr, u->list);
 	ui_list(u->list);	/* the rows of dyn too: whole, the focused one in view */
 	*root = u->scr;
-	note(u->list, tr(S_INST_HOW), UI_COLOR_DIM);
 	u->dyn = lv_obj_create(u->list);
 	lv_obj_remove_style_all(u->dyn);
 	lv_obj_set_size(u->dyn, LV_PCT(100), LV_SIZE_CONTENT);

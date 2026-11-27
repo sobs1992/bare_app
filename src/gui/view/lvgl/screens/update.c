@@ -20,7 +20,7 @@
 #include "gui/action.h"
 
 struct update {
-	lv_obj_t *scr, *list, *footer;
+	lv_obj_t *scr, *list, *footer, *hint;
 	lv_obj_t *version, *other, *failed;	/* the info rows' values, the note */
 	lv_obj_t *dyn;				/* what depends on the files and the install */
 	lv_obj_t *progress;			/* RUNNING: its label */
@@ -158,6 +158,7 @@ static void build(struct update *u, const struct gui_ctx *c)
 	lv_obj_t *first = NULL;
 
 	lv_group_remove_all_objs(u->group);
+	ui_hint_set(u->hint, "");	/* the rows' own come with their focus */
 	lv_obj_clean(u->dyn);
 	/* from the top: what an install ended with is above the rows, then to
 	 * the focus (show_focused()) only if it is below the screen */
@@ -169,14 +170,15 @@ static void build(struct update *u, const struct gui_ctx *c)
 	switch (c->update.state) {
 	case UPDATE_RUNNING:
 		u->progress = note(u->dyn, "", lv_color_white());
-		note(u->dyn, tr(S_UPD_RUNNING_NOTE), UI_COLOR_DIM);
+		ui_hint_set(u->hint, tr(S_UPD_HINT_RUNNING));	/* what to do meanwhile */
 		show_progress(u, c);
 		footer_set(u->footer, "B", tr(S_BACK), NULL);
 		return;
 	case UPDATE_DONE:
 		snprintf(text, sizeof(text), tr(S_UPD_DONE_FMT), c->update.result);
 		note(u->dyn, text, lv_color_white());
-		row(u, u->dyn, tr(S_UPD_RESTART), on_restart, u);	/* the group's only one: focused */
+		ui_hint_for(lv_obj_get_parent(row(u, u->dyn, tr(S_UPD_RESTART), on_restart, u)), u->hint,
+			    tr(S_UPD_HINT_RESTART));	/* the group's only one: focused */
 		footer_set(u->footer, "B", tr(S_BACK), "A", tr(S_OK), NULL);
 		show_focused(u);
 		return;
@@ -198,6 +200,7 @@ static void build(struct update *u, const struct gui_ctx *c)
 		snprintf(text, sizeof(text), tr(S_UPD_INSTALL_FMT), u->files[i].version);
 		value = row(u, u->dyn, text, on_install, u);
 		lv_obj_set_user_data(lv_obj_get_parent(value), (void *)(intptr_t)i);
+		ui_hint_for(lv_obj_get_parent(value), u->hint, tr(S_UPD_HINT_INSTALL));
 		/* where it is: the card or the device */
 		ui_set_text(value, strncmp(u->files[i].path, "/games/", 7) ? tr(S_UPD_IN_MEMORY) : tr(S_UPD_ON_CARD));
 		if (!first)
@@ -208,6 +211,7 @@ static void build(struct update *u, const struct gui_ctx *c)
 	if (c->update.other[0] && c->update.state != UPDATE_RUNNING) {
 		lv_obj_t *value = row(u, u->dyn, tr(S_UPD_ROLLBACK), on_rollback, u);
 
+		ui_hint_for(lv_obj_get_parent(value), u->hint, tr(S_UPD_HINT_ROLLBACK));
 		if (!first)
 			first = lv_obj_get_parent(value);
 	}
@@ -236,6 +240,7 @@ static void *update_init(lv_obj_t *parent, lv_obj_t **root)
 	u->footer = footer_create(u->scr);
 	u->list = screen_body(u->scr);
 	lv_obj_set_style_pad_row(u->list, 0, 0);
+	u->hint = ui_hint_create(u->scr, u->list);
 	ui_list(u->list);	/* the rows of dyn too: whole, the focused one in view */
 	*root = u->scr;
 	u->failed = note(u->list, tr(S_UPD_LAST_FAILED), UI_COLOR_WARN);

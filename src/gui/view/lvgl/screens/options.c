@@ -2,15 +2,22 @@
  * A game's own options (SCREEN_OPTIONS, for the game of
  * view_game_selected(); Y on its tile in the home menu opens it).
  *
+ * "Controls ›" first: the game's controls (screens/controls.c, invariant
+ * 13: the controls live in the options).
+ *
  * The frame limit: at most so many frames a second, or none. Each game
  * has one of its own by default (game_fps_limit(): what suits it on the
  * device, from its game_def or its wine.ini / game.ini "fps_limit"); Left
  * and Right go through the limits, A to the next one, X back to the
- * game's (the value blue as every value that can be changed; the note
- * under the row says the game's). A limit other than the game's is kept
- * in the config (ACT_SET_FPS_LIMIT, ctx settings.options); the game's
- * screen gives it to the game at once (screens/game.c), a minimised one
- * when it comes back.
+ * game's (the value blue as every value that can be changed; a dot before
+ * it while it is not the game's, invariant 10; X only then). A limit other
+ * than the game's is kept in the config (ACT_SET_FPS_LIMIT, ctx
+ * settings.options); the game's screen gives it to the game at once
+ * (screens/game.c), a minimised one when it comes back.
+ *
+ * No paragraphs between the rows (B6, invariant 11): the hint line at the
+ * bottom says what the row in focus is for (the frame limit: the one
+ * recommended for the game).
  *
  * The game's data (game_storage(), with the file manager's jobs: CTX_FILES):
  * how much its files take on the games card and its saved games and
@@ -58,7 +65,7 @@ struct options {
 	struct game_ref game;
 	char key[GAME_KEY_SIZE];
 	lv_obj_t *scr, *list, *footer;
-	lv_obj_t *fps_row, *fps_value;
+	lv_obj_t *controls_row, *fps_row, *fps_value, *hint;
 	int fps_default;		/* game_fps_limit() */
 	int choices[FPS_CHOICES + 1], n_choices;
 	int fps, fps_shown;		/* the limit, the one shown (-1 nothing yet) */
@@ -152,21 +159,57 @@ static void choices_make(struct options *o)
 
 /* ---- rows ----------------------------------------------------------------- */
 
+/* The game's own limit, said as the row says limits */
+static void fps_text(char *buf, size_t size, int fps)
+{
+	if (fps)
+		snprintf(buf, size, tr(S_FPS_FMT), fps);
+	else
+		snprintf(buf, size, "%s", tr(S_OFF));
+}
+
 static void hints(struct options *o, lv_obj_t *focused)
 {
+	char text[160], fps[32];
 	bool copy = false;
 
 	for (int i = 0; i < o->n_copies; i++)
 		copy |= focused == o->copy_row[i];
-	if (focused == o->fps_row)
-		footer_set(o->footer, "X", tr(S_DEFAULT), "B", tr(S_BACK),
-			   LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, tr(S_CHANGE), NULL);
-	else if (focused == o->restore_row || copy)
+	if (focused == o->controls_row) {
+		footer_set(o->footer, "B", tr(S_BACK), "A", tr(S_OK), NULL);
+		ui_hint_set(o->hint, tr(S_OPT_CONTROLS_HINT));
+	} else if (focused == o->fps_row) {
+		/* X: back to the game's, when it is not */
+		if (o->fps != o->fps_default)
+			footer_set(o->footer, "X", tr(S_DEFAULT), "B", tr(S_BACK),
+				   LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, tr(S_CHANGE), NULL);
+		else
+			footer_set(o->footer, "B", tr(S_BACK), LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, tr(S_CHANGE), NULL);
+		if (o->fps_default)
+			fps_text(fps, sizeof(fps), o->fps_default);
+		else
+			snprintf(fps, sizeof(fps), "%s", tr(S_FPS_NONE));
+		snprintf(text, sizeof(text), tr(S_FPS_HINT_FMT), fps);
+		ui_hint_set(o->hint, text);
+	} else if (focused == o->restore_row || copy) {
 		footer_set(o->footer, "B", tr(S_BACK), "A", tr(S_OPT_PICK), NULL);
-	else if (focused == o->delete_row[PART_LAYER])
+		ui_hint_set(o->hint, tr(copy ? S_OPT_COPY_HINT : S_OPT_RESTORE_HINT));
+	} else if (focused == o->delete_row[PART_LAYER]) {
 		footer_set(o->footer, "B", tr(S_BACK), "A", tr(S_OPT_RESET), NULL);
-	else
+		ui_hint_set(o->hint, tr(S_OPT_LAYER_HINT));
+	} else {
 		footer_set(o->footer, "B", tr(S_BACK), "A", tr(S_FILES_DELETE), NULL);
+		ui_hint_set(o->hint, tr(focused == o->delete_row[PART_FILES] ? S_OPT_DEL_GAME_HINT
+							: S_OPT_DEL_DATA_HINT));
+	}
+}
+
+static void on_controls(lv_event_t *e)
+{
+	struct options *o = lv_event_get_user_data(e);
+
+	view_game_select(o->game);
+	gui_action_post(ACT_OPEN_SCREEN, SCREEN_CONTROLS);
 }
 
 static void on_focused(lv_event_t *e)
@@ -312,7 +355,7 @@ static void on_delete_yes(void *ud)
 	if (o->job_part >= 0)
 		return;	/* the screen's own job runs: the row says so */
 	if (p != PART_LAYER && minimised_here(o))
-		view_video_set(VIDEO_NONE);
+		view_game_close();
 	ui_set_text(o->delete_value[p], tr(S_OPT_DELETING));
 	post_job(o, p, FILES_DELETE);
 }
@@ -484,7 +527,7 @@ static void on_copy_yes(void *ud)
 	snprintf(o->again.path, sizeof(o->again.path), "%s", o->copies[o->picked].path);
 	/* bare-backup refuses while the game runs: this one minimised is closed */
 	if (minimised_here(o))
-		view_video_set(VIDEO_NONE);
+		view_game_close();
 	saves_ask(o, c, SAVES_RESTORING);
 }
 
@@ -692,8 +735,7 @@ static void *options_init(lv_obj_t *parent, lv_obj_t **root)
 	struct options *o = calloc(1, sizeof(*o));
 	lv_group_t *group = lv_group_get_default();
 	const struct gui_ctx *c = view_ctx();
-	char title[160], fps[32], text[256];
-	lv_obj_t *label;
+	char title[160];
 
 	(void)parent;
 	if (!o)
@@ -709,25 +751,29 @@ static void *options_init(lv_obj_t *parent, lv_obj_t **root)
 	o->footer = footer_create(o->scr);
 	o->list = screen_body(o->scr);
 	lv_obj_set_style_pad_row(o->list, 0, 0);
+	o->hint = ui_hint_create(o->scr, o->list);
 	ui_list(o->list);
 	*root = o->scr;
 	if (!o->game.def)
 		return o;
 	o->fps_default = game_fps_limit(o->game);
+	o->fps = o->fps_default;
 	choices_make(o);
 
-	note(o->list, tr(S_FPS_LIMIT_NOTE));
+	/* the controls first: they live in the options (invariant 13) */
+	(void)row(o, tr(S_CONTROLS), true, &o->controls_row);
+	{
+		lv_obj_t *arrow = lv_label_create(o->controls_row);
+
+		lv_obj_set_style_text_font(arrow, UI_FONT_MID, 0);
+		lv_obj_set_style_text_color(arrow, ui_value_color(UI_ROW_LINK), 0);
+		lv_label_set_text(arrow, LV_SYMBOL_RIGHT);
+	}
+	lv_obj_add_event_cb(o->controls_row, on_controls, LV_EVENT_CLICKED, o);
 	o->fps_value = row(o, tr(S_FPS_LIMIT), true, &o->fps_row);
 	lv_obj_set_style_text_color(o->fps_value, ui_value_color(UI_ROW_CHOICE), 0);
 	lv_obj_add_event_cb(o->fps_row, on_click, LV_EVENT_CLICKED, o);
 	lv_obj_add_event_cb(o->fps_row, on_key, LV_EVENT_KEY, o);
-	if (o->fps_default)
-		snprintf(fps, sizeof(fps), tr(S_FPS_FMT), o->fps_default);
-	else
-		snprintf(fps, sizeof(fps), "%s", tr(S_FPS_NONE));
-	snprintf(text, sizeof(text), tr(S_FPS_DEFAULT_FMT), fps);
-	label = note(o->list, text);
-	lv_obj_set_style_pad_top(label, ui_cell() / 2, 0);
 
 	/* the game's data, where the file manager's jobs run */
 	if (c && c->files.available) {
@@ -741,8 +787,8 @@ static void *options_init(lv_obj_t *parent, lv_obj_t **root)
 		}
 	}
 	more_rows(o, c);
-	lv_group_focus_obj(o->fps_row);
-	hints(o, o->fps_row);
+	lv_group_focus_obj(o->controls_row);
+	hints(o, o->controls_row);
 	count_more(o, c);
 	return o;
 }
@@ -767,10 +813,14 @@ static void options_update(void *self, const struct gui_ctx *ctx, uint32_t chang
 		return;
 	o->fps_shown = o->fps;
 	o->own_shown = own;
-	if (o->fps)
-		lv_label_set_text_fmt(o->fps_value, tr(S_FPS_FMT), o->fps);
-	else
-		lv_label_set_text(o->fps_value, tr(S_OFF));
+	{
+		char text[32];
+
+		fps_text(text, sizeof(text), o->fps);
+		ui_set_value(o->fps_value, text, o->fps != o->fps_default);	/* invariant 10 */
+	}
+	if (lv_group_get_focused(o->group) == o->fps_row)
+		hints(o, o->fps_row);	/* X only while it is not the game's */
 }
 
 static void options_deinit(void *self)

@@ -1,6 +1,6 @@
 /*
  * A game's own controls (SCREEN_CONTROLS, for the game of
- * view_game_selected(); X on its tile in the home menu opens it): a row
+ * view_game_selected(); the first row of its options opens it): a row
  * per button of the device the game gets, with the button it is for the
  * game. Left and Right (or A) go through the buttons and "nothing", X sets
  * the row back; the last row sets them all back. Every change is an
@@ -11,9 +11,12 @@
  * then the stick's sensitivity for the game (50..200 %, Left and Right by
  * 5 %, X back to 100 %; ACT_SET_STICK_SENS; on top of the device's own of
  * the input test).
- * The game's own hint at the top says what its buttons do, and each row
- * what its button is for in the game (game_control_label() of the button
- * it gives the game), each stick's rows what the stick is for.
+ * Each row says what its button is for in the game (game_control_label()
+ * of the button it gives the game), each stick's rows what the stick is
+ * for; the hint line at the bottom (invariant 11) says it for the row in
+ * focus, whole. A value other than the default (the device's button for
+ * itself, not inverted, 100 %, the game's gyro) has a dot before it, and X
+ * (only there) sets it back (invariant 10).
  *
  * With the motion sensor in the build two rows more: gyro aiming on or off
  * for the game (A, Left or Right; X back to the game's default) and its
@@ -36,7 +39,7 @@
 struct controls {
 	struct game_ref game;
 	char key[GAME_KEY_SIZE];
-	lv_obj_t *list, *footer, *reset;
+	lv_obj_t *list, *footer, *reset, *hint;
 	lv_obj_t *rows[GP_COUNT], *values[GP_COUNT], *labels[GP_COUNT];
 	int8_t shown[GP_COUNT];		/* the button shown in each row, -2 nothing yet */
 	lv_obj_t *axis_rows[GP_AXIS_COUNT], *axis_values[GP_AXIS_COUNT];
@@ -100,21 +103,68 @@ static int row_button(struct controls *c, lv_obj_t *row)
 	return -1;
 }
 
-static void hints(struct controls *c, bool reset_row)
+static const char *what(const struct controls *c, int ctl);
+static bool gyro_on(const struct controls *c);
+
+/* The row's value is not its default (invariant 10) */
+static bool changed(const struct controls *c, lv_obj_t *row)
 {
-	if (reset_row)
+	for (int b = 0; b < GP_COUNT; b++)
+		if (c->rows[b] == row)
+			return c->map.to[b] != b;
+	for (int a = 0; a < GP_AXIS_COUNT; a++)
+		if (c->axis_rows[a] == row)
+			return (c->map.invert & GP_BIT(a)) != 0;
+	for (int s = 0; s < INPUT_STICKS; s++)
+		if (c->stick_rows[s] == row)
+			return c->map.stick_sens[s] != GP_STICK_SENS_DEFAULT;
+	if (row && row == c->gyro_row)
+		return c->map.gyro != GP_GYRO_GAME;
+	if (row && row == c->sens_row)
+		return c->map.gyro_sens != GP_GYRO_SENS_DEFAULT;
+	return false;
+}
+
+/* What the row in focus is for, whole (the row's own is cut) */
+static const char *hint_of(const struct controls *c, lv_obj_t *row)
+{
+	const char *t = NULL;
+
+	for (int b = 0; b < GP_COUNT; b++)
+		if (c->rows[b] == row)
+			t = *what(c, c->map.to[b]) ? what(c, c->map.to[b]) : tr(S_CTL_HINT_BUTTON);
+	for (int a = 0; a < GP_AXIS_COUNT; a++)
+		if (c->axis_rows[a] == row)
+			t = tr(S_CTL_HINT_INVERT);
+	for (int s = 0; s < INPUT_STICKS; s++)
+		if (c->stick_rows[s] == row)
+			t = tr(S_CTL_HINT_SENS);
+	if (row && row == c->gyro_row)
+		t = tr(S_CTL_HINT_GYRO);
+	if (row && row == c->sens_row)
+		t = tr(S_CTL_HINT_GYRO_SENS);
+	if (row && row == c->reset)
+		t = tr(S_CTL_HINT_RESET);
+	return t ? t : "";
+}
+
+static void hints(struct controls *c, lv_obj_t *row)
+{
+	if (row && row == c->reset)
 		footer_set(c->footer, "B", tr(S_BACK), "A", tr(S_RESET), NULL);
-	else
+	else if (changed(c, row))
 		footer_set(c->footer, "X", tr(S_DEFAULT), "B", tr(S_BACK),
 			   LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, tr(S_CHANGE), NULL);
+	else
+		footer_set(c->footer, "B", tr(S_BACK), LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, tr(S_CHANGE), NULL);
+	ui_hint_set(c->hint, hint_of(c, row));
 }
 
 static void on_focused(lv_event_t *e)
 {
 	struct controls *c = lv_event_get_user_data(e);
 
-	/* the list brings the row in whole: the first with the game's hint above it */
-	hints(c, lv_event_get_target_obj(e) == c->reset);
+	hints(c, lv_event_get_target_obj(e));	/* the list brings the row in whole */
 }
 
 static void set(struct controls *c, int b, int to)
@@ -301,18 +351,11 @@ static void *controls_init(lv_obj_t *parent, lv_obj_t **root)
 	c->footer = footer_create(scr);
 	c->list = screen_body(scr);
 	lv_obj_set_style_pad_row(c->list, 0, 0);
+	c->hint = ui_hint_create(scr, c->list);
 	ui_list(c->list);
 	*root = scr;
 	if (!c->game.def)
 		return c;
-
-	/* what the game's buttons do */
-	label = lv_label_create(c->list);
-	lv_obj_set_width(label, LV_PCT(100));
-	lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
-	lv_obj_set_style_text_color(label, UI_COLOR_DIM, 0);
-	lv_obj_set_style_pad_bottom(label, ui_cell() / 2, 0);
-	lv_label_set_text(label, game_hint(c->game, view_platform()));
 
 	listed = buttons_listed(c->game);
 	for (b = 0; b < GP_COUNT; b++) {
@@ -392,8 +435,7 @@ static void *controls_init(lv_obj_t *parent, lv_obj_t **root)
 	label = lv_label_create(c->reset);
 	lv_obj_set_style_text_font(label, UI_FONT_MID, 0);
 	lv_label_set_text(label, tr(S_CONTROLS_RESET_ALL));
-	hints(c, false);
-	return c;
+	return c;	/* the hints: when the first row takes the focus */
 }
 
 static void controls_update(void *self, const struct gui_ctx *ctx, uint32_t changed)
@@ -413,7 +455,7 @@ static void controls_update(void *self, const struct gui_ctx *ctx, uint32_t chan
 		if (!c->values[b] || c->shown[b] == to)
 			continue;
 		c->shown[b] = (int8_t)to;
-		lv_label_set_text(c->values[b], ui_button_name(to));
+		ui_set_value(c->values[b], ui_button_name(to), to != b);
 		lv_label_set_text(c->labels[b], what(c, to));
 		lv_obj_set_style_text_color(c->values[b], ui_value_color(UI_ROW_CHOICE), 0);
 	}
@@ -423,7 +465,7 @@ static void controls_update(void *self, const struct gui_ctx *ctx, uint32_t chan
 		if (!c->axis_values[b] || c->axis_shown[b] == on)
 			continue;
 		c->axis_shown[b] = (int8_t)on;
-		lv_label_set_text(c->axis_values[b], tr(on ? S_ON : S_OFF));
+		ui_set_value(c->axis_values[b], tr(on ? S_ON : S_OFF), on);
 		lv_obj_set_style_text_color(c->axis_values[b], ui_value_color(UI_ROW_CHOICE), 0);
 	}
 	for (b = 0; b < INPUT_STICKS; b++) {
@@ -432,19 +474,33 @@ static void controls_update(void *self, const struct gui_ctx *ctx, uint32_t chan
 		if (!c->stick_values[b] || c->stick_shown[b] == p)
 			continue;
 		c->stick_shown[b] = p;
-		lv_label_set_text_fmt(c->stick_values[b], "%d%%", p);
+		{
+			char text[16];
+
+			snprintf(text, sizeof(text), "%d%%", p);
+			ui_set_value(c->stick_values[b], text, p != GP_STICK_SENS_DEFAULT);
+		}
 		lv_obj_set_style_text_color(c->stick_values[b], ui_value_color(UI_ROW_CHOICE), 0);
 	}
-	if (c->gyro_value && c->gyro_shown != gyro_on(c)) {
-		c->gyro_shown = gyro_on(c);
-		lv_label_set_text(c->gyro_value, tr(c->gyro_shown ? S_ON : S_OFF));
+	if (c->gyro_value && c->gyro_shown != gyro_on(c) + 2 * (c->map.gyro != GP_GYRO_GAME)) {
+		c->gyro_shown = gyro_on(c) + 2 * (c->map.gyro != GP_GYRO_GAME);
+		ui_set_value(c->gyro_value, tr(gyro_on(c) ? S_ON : S_OFF), c->map.gyro != GP_GYRO_GAME);
 		lv_obj_set_style_text_color(c->gyro_value, ui_value_color(UI_ROW_CHOICE), 0);
 	}
 	if (c->sens_value && c->sens_shown != c->map.gyro_sens) {
 		c->sens_shown = c->map.gyro_sens;
-		lv_label_set_text_fmt(c->sens_value, "%d.%d\xc3\x97", c->sens_shown / 10, c->sens_shown % 10);
+		{
+			char text[16];
+
+			snprintf(text, sizeof(text), "%d.%d\xc3\x97", c->sens_shown / 10, c->sens_shown % 10);
+			ui_set_value(c->sens_value, text, c->sens_shown != GP_GYRO_SENS_DEFAULT);
+		}
 		lv_obj_set_style_text_color(c->sens_value, ui_value_color(UI_ROW_CHOICE), 0);
 	}
+	/* X comes and goes with the mark of the row in focus */
+	if (lv_group_get_focused(c->group) && lv_obj_get_screen(lv_group_get_focused(c->group)) ==
+	    lv_obj_get_screen(c->list))
+		hints(c, lv_group_get_focused(c->group));
 }
 
 static void controls_deinit(void *self)

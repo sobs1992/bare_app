@@ -20,7 +20,8 @@ enum notify_kind {
 	NOTIFY_QUIT_HOLD,	/* view core to backend: quit combo held, value = ms
 				   until it quits; 0 released before */
 	NOTIFY_POWER_HOLD,	/* the same for the power key and turning the device off */
-	NOTIFY_GAME_QUIT_HOLD,	/* the same for the quit combo over a game: ends the game */
+	NOTIFY_GAME_ENDED,	/* view core to backend: the game in the layer has ended (closed,
+				 * quit, crashed; in front or minimised): home shows its tile anew */
 	NOTIFY_BT_PAIRED,	/* str = the device the user paired */
 	NOTIFY_BT_FAILED,	/* value = NOTIFY_BT_FAIL(pairing, enum bt_error), str = the device */
 	NOTIFY_BT_CONNECTED,	/* value = 1 connected, 0 disconnected; str = a paired device */

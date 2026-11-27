@@ -36,13 +36,21 @@ lv_obj_t *statusbar_create(lv_obj_t *parent, const char *symbol, const char *tit
 /* widgets/quick.c: the quick menu (view_backend_ops quick_show, quick_shown) */
 void quick_show(bool show);
 bool quick_shown(void);
+/* The screen under it was built again (screens_rebuild()): the menu stays,
+ * its keys given back to that screen's new group when it goes (B12) */
+void quick_keep(lv_group_t *under);
 /* widgets/power.c: the power menu (view_backend_ops power_show, power_shown) */
 void power_show(bool show);
 bool power_shown(void);
 /* widgets/lock.c: the lock screen (view_backend_ops lock_show) */
 void lock_show(int presses);
-/* widgets/dialog.c: text, Cancel and ok over scr; ok calls on_ok(ud) once it is closed */
+/* widgets/dialog.c: text, Cancel and ok over scr; ok calls on_ok(ud) once it is
+ * closed (Cancel or B: on_cancel(ud) of ui_confirm_ex(), if not NULL) */
 void ui_confirm(lv_obj_t *scr, const char *text, const char *ok, void (*on_ok)(void *ud), void *ud);
+void ui_confirm_ex(lv_obj_t *scr, const char *text, const char *ok, void (*on_ok)(void *ud),
+		   void (*on_cancel)(void *ud), void *ud);
+/* A dialog is up (home is not built again under it by the games' watch) */
+bool ui_dialog_open(void);
 /* widgets/battery.c: the battery as a frame with the percent inside */
 lv_obj_t *battery_icon_create(lv_obj_t *parent);
 void battery_icon_set(lv_obj_t *icon, int capacity, bool charging);
@@ -59,6 +67,12 @@ void game_screen_healed(int result, const char *what);
 /* home.c: the games' ini changed (FIFO "reload"): home or the library built
  * again with them if on screen (a scan there), else nothing (the next one scans) */
 void home_games_changed(void);
+/* NOTIFY_GAME_ENDED: the game in the layer has ended (closed, quit, crashed;
+ * minimised too): home or the library built again, its tile as any other */
+void home_game_ended(void);
+/* The quick menu's "Close the game": the game minimised, home asks whether
+ * to close it (on its tile, as X there); Cancel goes back to the game */
+void home_close_game_ask(void);
 
 /* widgets/console.c: what every screen shares (the grid: lvgl_view.h) */
 /* A new screen: the background, the header with symbol and title, a line under it */
@@ -84,15 +98,36 @@ enum ui_row_kind {
 	UI_ROW_LINK,	/* A opens a screen: its value blue with UI_ARROW after it */
 };
 #define UI_ARROW "  " LV_SYMBOL_RIGHT
+/* A gamepad (the settings' "Devices"): FontAwesome's U+F11B, put into the
+ * UI fonts by tools/gen_font.py --icons; Montserrat alone has none */
+#ifdef CONFIG_UI_FONT_CYRILLIC
+#define UI_SYMBOL_GAMEPAD "\xEF\x84\x9B"
+#else
+#define UI_SYMBOL_GAMEPAD LV_SYMBOL_KEYBOARD
+#endif
+/* The sound (B1, one code for the settings and the quick menu): the volume
+ * of the output heard now (-1: none to set), whether the output can be
+ * chosen, what it is ("Auto: speaker", "Bluetooth: FreeBuds") */
+int ui_audio_volume(const struct gui_ctx *c);
+bool ui_audio_output_shown(const struct gui_ctx *c);
+void ui_audio_output_text(const struct gui_ctx *c, char *buf, size_t size);
+/* Invariant 10: the mark of a value changed from the default, before it */
+#define UI_CHANGED LV_SYMBOL_BULLET " "
+void ui_set_value(lv_obj_t *label, const char *text, bool changed);
 lv_color_t ui_value_color(enum ui_row_kind kind);
+/* A row's value on the name's line (a flex row): the rest of it, cut with
+ * dots if longer (B12: a value never goes under the name, except
+ * information that must be read whole) */
+void ui_value_one_line(lv_obj_t *value);
 void console_row_info(lv_obj_t *row);
 void console_row_disabled(lv_obj_t *row, bool off);
 /* A button as printed on the device: arrows, "A", "L1", "Select", "F1"; GP_NONE a dash */
 const char *ui_button_name(enum gp_button b);
 /* widgets/list.c: lists (ARCHITECTURE.md "Сетка экранов", invariants 1, 2).
- * ui_list(): obj's children are rows; it scrolls by whole rows (a row not
- * seen whole is not drawn), the focus brings its row in whole (the first
- * one to focus the rows above it too, the last one those below), a thin
+ * ui_list(): obj's children are rows; it scrolls by whole rows (its window
+ * inside its border, the paddings too; a row not seen whole is not drawn, one
+ * seen whole is), the focus brings its row in whole (the first one to
+ * focus the rows above it too, the last one those below), a thin
  * bar at its right while rows are out of it (in its right padding if there
  * is room, else just right of it: keep that free). ui_list_section(): a
  * child whose children are rows. ui_list_text(): a text that scrolls, only
@@ -110,7 +145,17 @@ bool ui_list_step(lv_obj_t *list, int dir);
 void ui_list_bar(lv_obj_t *host, const lv_area_t *track, int first, int shown, int total);
 void ui_list_exempt(lv_obj_t *obj);
 void ui_list_init(lv_display_t *disp);
+void ui_list_deinit(void);
 void ui_list_check(void);
+/* The bar's middle x pixels right of the list's right edge (the settings'
+ * categories: on the line between the columns), not beside it */
+void ui_list_bar_at(lv_obj_t *obj, int32_t x);
+/* The hint line (invariant 11): one line at the body's bottom saying what
+ * the focused row is for; body (the list over it) made shorter by it */
+lv_obj_t *ui_hint_create(lv_obj_t *screen, lv_obj_t *body);
+void ui_hint_set(lv_obj_t *hint, const char *text);
+/* text (kept: tr()'s) on the hint line whenever row takes the focus */
+void ui_hint_for(lv_obj_t *row, lv_obj_t *hint, const char *text);
 /* Button, text pairs up to a NULL: a letter ("A") or symbols (arrows). Too
  * many for the screen's width: closer together, the longest texts cut */
 void footer_set(lv_obj_t *footer, ...);

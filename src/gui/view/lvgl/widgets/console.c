@@ -20,9 +20,12 @@
  * lines reach out to ui_edge(), past the body's margins.
  */
 #include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "../widget.h"
+#include "core/log.h"
 
 #define BASE_CELL 20		/* the cell of the 480x320 layout */
 #define BIG_CELL 26		/* from it on the bigger fonts */
@@ -154,6 +157,45 @@ lv_color_t ui_value_color(enum ui_row_kind kind)
 	return kind == UI_ROW_CHOICE || kind == UI_ROW_LINK ? UI_COLOR_ACCENT : UI_COLOR_DIM;
 }
 
+void ui_value_one_line(lv_obj_t *value)
+{
+	/* the rest of the name's line, however short its own text: never
+	 * under the name, cut with dots if it is longer */
+	lv_obj_set_flex_grow(value, 1);
+	lv_obj_set_width(value, 1);
+	lv_obj_set_style_max_width(value, LV_PCT(100), 0);
+	lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
+	lv_label_set_long_mode(value, LV_LABEL_LONG_MODE_DOTS);
+	lv_obj_set_height(value, lv_font_get_line_height(lv_obj_get_style_text_font(value, 0)));
+}
+
+int ui_audio_volume(const struct gui_ctx *c)
+{
+	return c->audio.available && c->audio.volume >= 0 ? c->audio.volume : -1;
+}
+
+bool ui_audio_output_shown(const struct gui_ctx *c)
+{
+	return ui_audio_volume(c) >= 0 && c->audio.can_route;
+}
+
+void ui_audio_output_text(const struct gui_ctx *c, char *buf, size_t size)
+{
+	static const enum str_id names[AUDIO_OUT_COUNT] = {
+		S_OUT_AUTO, S_OUT_SPEAKER, S_OUT_HEADPHONES,
+	};
+
+	/* Bluetooth headphones over all; "Auto" says where the sound goes now */
+	if (c->bt.audio)
+		snprintf(buf, size, "%s: %s", tr(S_BT), c->bt.audio_name);
+	else if (c->audio.output == AUDIO_OUT_AUTO)
+		snprintf(buf, size, tr(S_OUT_AUTO_NOW_FMT), tr(c->audio.headphones ? S_NOW_HEADPHONES : S_NOW_SPEAKER));
+	else if (c->audio.output >= 0 && c->audio.output < AUDIO_OUT_COUNT)
+		snprintf(buf, size, "%s", tr(names[c->audio.output]));
+	else
+		buf[0] = '\0';
+}
+
 void console_row_info(lv_obj_t *row)
 {
 	lv_obj_set_style_border_width(row, 0, 0);
@@ -211,6 +253,19 @@ void ui_set_text(lv_obj_t *label, const char *text)
 		lv_label_set_text(label, text);
 }
 
+/* Invariant 10: a value not the default (the game's or the system's) has
+ * a dot before it; its colour stays the row kind's (invariant 5) */
+void ui_set_value(lv_obj_t *label, const char *text, bool changed)
+{
+	char buf[160];
+
+	snprintf(buf, sizeof(buf), "%s%s", changed ? UI_CHANGED : "", text);
+	if (!strcmp(lv_label_get_text(label), buf))
+		return;
+	lv_label_set_text(label, buf);
+	LOGD("value", "%s", buf);	/* tests: the mark comes and goes */
+}
+
 void screen_console_style(lv_obj_t *screen)
 {
 	lv_obj_set_style_bg_color(screen, UI_COLOR_BG, 0);
@@ -262,6 +317,83 @@ lv_obj_t *screen_body(lv_obj_t *screen)
 	lv_obj_set_flex_align(body, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
 	lv_obj_set_scrollbar_mode(body, LV_SCROLLBAR_MODE_OFF);
 	return body;
+}
+
+/*
+ * The hint line (invariant 11): what the row in focus is for, one line at
+ * the bottom of the body, over the footer; the body above it shorter by
+ * it. A text longer than the line ends in dots, and BARE_APP_UI_CHECK=1
+ * says so ("ui-check: a hint cut"): the texts are kept short enough for
+ * every screen.
+ */
+lv_obj_t *ui_hint_create(lv_obj_t *screen, lv_obj_t *body)
+{
+	lv_obj_t *h = lv_label_create(screen);
+	int32_t line = lv_font_get_line_height(UI_FONT_SMALL);
+	lv_area_t a;
+
+	ui_body_area(&a);
+	lv_obj_set_style_text_font(h, UI_FONT_SMALL, 0);
+	lv_obj_set_style_text_color(h, UI_COLOR_DIM, 0);
+	lv_label_set_long_mode(h, LV_LABEL_LONG_MODE_DOTS);
+	lv_obj_set_size(h, lv_area_get_width(&a), line);
+	lv_obj_set_pos(h, a.x1, a.y2 + 1 - line);
+	lv_label_set_text(h, "");
+	if (body)
+		lv_obj_set_height(body, lv_area_get_height(&a) - line - ui_cell() / 4);
+	return h;
+}
+
+void ui_hint_set(lv_obj_t *hint, const char *text)
+{
+	static int check = -1;
+	lv_point_t size;
+
+	if (!hint)
+		return;
+	if (!text)
+		text = "";
+	ui_set_text(hint, text);
+	if (check < 0)
+		check = getenv("BARE_APP_UI_CHECK") && *getenv("BARE_APP_UI_CHECK") == '1';
+	if (!check || !*text)
+		return;
+	lv_text_get_size(&size, text, UI_FONT_SMALL, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+	if (size.x > lv_obj_get_style_width(hint, 0))
+		LOGW("ui-check", "screen %d: a hint cut (%d px of %d): \"%s\"", screens_shown(), (int)size.x,
+		     (int)lv_obj_get_style_width(hint, 0), text);
+}
+
+/* The hint of a row: said on the hint line when it takes the focus */
+struct row_hint {
+	lv_obj_t *hint;
+	const char *text;
+};
+
+static void on_hint_focused(lv_event_t *e)
+{
+	struct row_hint *h = lv_event_get_user_data(e);
+
+	ui_hint_set(h->hint, h->text);
+}
+
+static void on_hint_delete(lv_event_t *e)
+{
+	free(lv_event_get_user_data(e));
+}
+
+void ui_hint_for(lv_obj_t *row, lv_obj_t *hint, const char *text)
+{
+	struct row_hint *h = malloc(sizeof(*h));
+
+	if (!h)
+		return;
+	h->hint = hint;
+	h->text = text;
+	lv_obj_add_event_cb(row, on_hint_focused, LV_EVENT_FOCUSED, h);
+	lv_obj_add_event_cb(row, on_hint_delete, LV_EVENT_DELETE, h);
+	if (lv_obj_get_group(row) && lv_group_get_focused(lv_obj_get_group(row)) == row)
+		ui_hint_set(hint, text);	/* focused already */
 }
 
 lv_obj_t *footer_create(lv_obj_t *screen)
@@ -326,10 +458,37 @@ static void footer_fit(lv_obj_t *footer)
 	}
 }
 
+/*
+ * The order of the hints, one rule for every screen (B12): from left to
+ * right Y, X, the other buttons (L1, R1, Select...), the arrows ("change",
+ * "field", "scroll": just before B), B, A (and "A×2"). Whatever order a
+ * screen gives them in.
+ */
+static int hint_rank(const char *button)
+{
+	static const char *const arrows[] = { LV_SYMBOL_LEFT, LV_SYMBOL_RIGHT, LV_SYMBOL_UP, LV_SYMBOL_DOWN };
+
+	if (!strcmp(button, "Y"))
+		return 0;
+	if (!strcmp(button, "X"))
+		return 1;
+	if (button[0] == 'B' && (!button[1] || (unsigned char)button[1] >= 0x80))
+		return 4;	/* "B", "B×2" */
+	if (button[0] == 'A' && (!button[1] || (unsigned char)button[1] >= 0x80))
+		return 5;	/* "A", "A×2" */
+	for (size_t i = 0; i < sizeof(arrows) / sizeof(arrows[0]); i++)
+		if (strstr(button, arrows[i]))
+			return 3;
+	return 2;
+}
+
+#define HINTS_MAX 8
+
 void footer_set(lv_obj_t *footer, ...)
 {
 	int32_t badge_h = ui_px(22);
-	const char *button;
+	const char *buttons[HINTS_MAX], *texts[HINTS_MAX], *button;
+	int n = 0, order[HINTS_MAX];
 	va_list ap;
 	bool first = true;
 
@@ -338,7 +497,39 @@ void footer_set(lv_obj_t *footer, ...)
 	va_start(ap, footer);
 	while ((button = va_arg(ap, const char *))) {
 		const char *text = va_arg(ap, const char *);
+
+		if (n < HINTS_MAX) {
+			buttons[n] = button;
+			texts[n++] = text;
+		}
+	}
+	va_end(ap);
+	/* stable: two of one rank keep the screen's order */
+	for (int i = 0; i < n; i++) {
+		int j = i;
+
+		while (j > 0 && hint_rank(buttons[order[j - 1]]) > hint_rank(buttons[i])) {
+			order[j] = order[j - 1];
+			j--;
+		}
+		order[j] = i;
+	}
+	if (log_get_level() >= LOG_DEBUG) {
+		/* the hints in their order (tests: B12, the close of a game) */
+		char line[256];
+		size_t k = 0;
+
+		line[0] = '\0';
+		for (int i = 0; i < n && k < sizeof(line); i++)
+			k += (size_t)snprintf(line + k, sizeof(line) - k, "%s%s %s", i ? " | " : "",
+					      buttons[order[i]], texts[order[i]]);
+		LOGD("footer", "%s", line);
+	}
+	for (int i = 0; i < n; i++) {
+		const char *text = texts[order[i]];
 		lv_obj_t *badge = lv_label_create(footer), *label;
+
+		button = buttons[order[i]];
 
 		lv_obj_set_height(badge, badge_h);
 		lv_obj_set_style_min_width(badge, badge_h, 0);
@@ -361,6 +552,5 @@ void footer_set(lv_obj_t *footer, ...)
 		lv_label_set_text(label, text);
 		first = false;
 	}
-	va_end(ap);
 	footer_fit(footer);
 }

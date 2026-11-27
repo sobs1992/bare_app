@@ -48,6 +48,22 @@ bool files_inside(const char *path, const char *dir);
  * text (a NUL byte), -errno; *text malloc()ed, NUL-terminated */
 int files_read_text(const char *path, size_t max, char **text, size_t *len);
 
+/*
+ * The encoding of a text the editor opens (B11: no letter lost). UTF-8 (or
+ * plain ASCII) as it is; else Windows-1251 when every byte of it is one
+ * (no NUL, no 0x98: the one byte it leaves out) and it has a Russian word
+ * in it (three letters in a row of 0xC0-0xFF, Ё 0xA8, ё 0xB8): the Russian
+ * games' files; anything else is not taken (Latin-1, whose accented
+ * letters stand alone, binary). files_cp1251_to_utf8() and back:
+ * a text opened and saved unchanged is the same bytes; NULL from
+ * files_utf8_to_cp1251() if a character has no byte in it (or no memory).
+ */
+enum files_text_enc { FILES_TEXT_UTF8, FILES_TEXT_CP1251, FILES_TEXT_OTHER };
+enum files_text_enc files_text_encoding(const char *s, size_t n);
+bool files_utf8_valid(const char *s, size_t n);
+char *files_cp1251_to_utf8(const char *s, size_t n, size_t *out);
+char *files_utf8_to_cp1251(const char *s, size_t n, size_t *out);
+
 enum files_op {
 	FILES_COPY,	/* src[] into dir */
 	FILES_MOVE,	/* src[] into dir (renamed; copied and deleted across file systems) */

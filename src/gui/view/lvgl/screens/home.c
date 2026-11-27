@@ -15,16 +15,23 @@
  * from 2.25, the tiles 7 cells square from row 4, a cell apart, the round
  * buttons 1.5 cells from row 12, the footer from row 14.
  *
- * X on a game opens its controls (screens/controls.c), Y its options
- * (screens/options.c). Built again on the way back, home and the library
- * give the focus back to what had it (focus_remember()); back from the
- * library, to "All games".
+ * Y on a game opens its options (screens/options.c; its controls are their
+ * first row). Built again on the way back, home and the library give the
+ * focus back to what had it (focus_remember()); back from the library, to
+ * "All games".
  *
- * A minimised game has a pause mark; picking another entry that needs
- * the video layer (another game) or the games partition (the USB disk)
- * first asks whether to close it. A game whose files are missing is not
- * shown (the running one stays; game_available()): the menu is what the
- * games card has. While home or the library is shown, the directories the
+ * A minimised game has a pause mark, and X on its tile asks whether to
+ * close it (invariant 13, as a console's home: "Close the game?", Cancel
+ * focused; view_game_close(), the one way every close goes); X on any
+ * other tile does nothing. The quick menu's "Close the game" over a game
+ * minimises it and asks the same here (home_close_game_ask()), Cancel
+ * going back to the game. Picking another entry that needs the video
+ * layer (another game) or the games partition (the USB disk) first asks
+ * whether to close the minimised one. Whenever the game in the layer ends
+ * (closed in any way, or by itself while minimised) home is built again:
+ * its tile as any other at once (home_game_ended()). A game whose files
+ * are missing is not shown (the running one stays; game_available()):
+ * the menu is what the games card has. While home or the library is shown, the directories the
  * games come from are looked at every WATCH_MS (game_list_stamp()); when
  * they change (a card put in or taken out, a game copied on) the screen is
  * built again with the games found now.
@@ -228,8 +235,32 @@ static const struct entry *running_entry(void)
 
 static void close_and_start(void *picked)
 {
-	view_video_set(VIDEO_NONE);	/* ends the minimised game */
+	view_game_close();	/* the minimised game */
 	start(picked);
+}
+
+/* ---- "close the game?" (X on a minimised game's tile) ---------------------- */
+
+static bool close_pending;	/* home_close_game_ask(): asked once home is there */
+
+static void close_yes(void *unused)
+{
+	(void)unused;
+	view_game_close();	/* home is built again: NOTIFY_GAME_ENDED */
+}
+
+static void close_no_back(void *unused)
+{
+	(void)unused;
+	view_game_unminimize();	/* from the game's quick menu: back to it */
+}
+
+static void ask_close_game(lv_obj_t *scr, const struct entry *running, bool from_game)
+{
+	char text[256];
+
+	snprintf(text, sizeof(text), tr(S_GAME_CLOSE_ASK_FMT), entry_text(running));
+	ui_confirm_ex(scr, text, tr(S_CLOSE), close_yes, from_game ? close_no_back : NULL, NULL);
 }
 
 static void ask_close(lv_obj_t *scr, const struct entry *picked, const struct entry *running)
@@ -337,8 +368,10 @@ static void set_action(const struct entry *en)
 	enum str_id what = !en->game.def ? S_HOME_OPEN : en == running ? S_HOME_RESUME
 			   : is_round(en) ? S_HOME_OPEN : S_HOME_START;
 
-	if (en->game.def && !is_round(en))
-		footer_set(home->footer, "Y", tr(S_OPTIONS), "X", tr(S_CONTROLS), "A", tr(what), NULL);
+	if (en->game.def && !is_round(en) && en == running)
+		footer_set(home->footer, "Y", tr(S_OPTIONS), "X", tr(S_CLOSE), "A", tr(what), NULL);
+	else if (en->game.def && !is_round(en))
+		footer_set(home->footer, "Y", tr(S_OPTIONS), "A", tr(what), NULL);
 	else
 		footer_set(home->footer, "A", tr(what), NULL);
 }
@@ -377,10 +410,16 @@ static void on_key(lv_event_t *e)
 	int t = index_of(home->tiles, home->n_tiles, obj);
 	int b = index_of(home->buttons, home->n_buttons, obj);
 
-	if ((key == UI_LV_KEY_ALT || key == UI_LV_KEY_ALT2) && t >= 0 &&
-	    home->tile_entry[t]->game.def) {	/* X: its controls, Y: its options */
+	if (key == UI_LV_KEY_ALT2 && t >= 0 && home->tile_entry[t]->game.def) {	/* Y: its options */
 		view_game_select(home->tile_entry[t]->game);
-		gui_action_post(ACT_OPEN_SCREEN, key == UI_LV_KEY_ALT ? SCREEN_CONTROLS : SCREEN_OPTIONS);
+		gui_action_post(ACT_OPEN_SCREEN, SCREEN_OPTIONS);
+		return;
+	}
+	if (key == UI_LV_KEY_ALT) {	/* X: close the minimised game, on its tile only */
+		const struct entry *running = view_video_minimized() != VIDEO_NONE ? running_entry() : NULL;
+
+		if (t >= 0 && running && home->tile_entry[t] == running)
+			ask_close_game(home->scr, running, false);
 		return;
 	}
 	if (home->library && t >= 0) {
@@ -519,8 +558,7 @@ static lv_obj_t *round_new(lv_obj_t *parent, const struct entry *en, int32_t siz
 	lv_obj_set_size(b, size, size);
 	focus_frame(b, LV_RADIUS_CIRCLE);
 	lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
-	lv_obj_set_style_bg_color(b, COLOR_ROUND, 0);
-	lv_obj_set_style_bg_color(b, lv_color_lighten(COLOR_ROUND, LV_OPA_20), LV_STATE_FOCUS_KEY);
+	lv_obj_set_style_bg_color(b, COLOR_ROUND, 0);	/* focused: the frame only (invariant 12) */
 	label = lv_label_create(b);
 	lv_obj_set_style_text_font(label, UI_FONT_MID, 0);
 	lv_obj_set_style_text_color(label, lv_color_white(), 0);
@@ -563,16 +601,46 @@ void home_games_changed(void)
 		lv_async_call(rebuild, NULL);
 }
 
+void home_game_ended(void)
+{
+	home_games_changed();	/* the minimised tile's mark and hints go */
+}
+
 static void on_watch(lv_timer_t *t)
 {
 	struct home *h = lv_timer_get_user_data(t);
 
-	if (game_list_stamp() == h->stamp)
+	/* not under a question: looked at again at the next tick */
+	if (game_list_stamp() == h->stamp || ui_dialog_open())
 		return;
 	lv_timer_pause(t);
 	lv_async_call(rebuild, NULL);
 }
+#else
+void home_game_ended(void)
+{
+}
 #endif
+
+/* The quick menu's "Close the game": asked once home is shown (after the
+ * screen manager gave the keys to it) */
+static void ask_pending(void *unused)
+{
+	const struct entry *running;
+
+	(void)unused;
+	if (!close_pending || !home)
+		return;
+	close_pending = false;
+	running = view_video_minimized() != VIDEO_NONE ? running_entry() : NULL;
+	if (running)
+		ask_close_game(home->scr, running, true);
+}
+
+void home_close_game_ask(void)
+{
+	close_pending = true;
+}
 
 /* The tiles of the row (home) or of the grid (the library) */
 static lv_obj_t *tiles_area(lv_obj_t *scr, int32_t w, int32_t frame)
@@ -733,6 +801,10 @@ static void *screen_init(lv_obj_t **root, bool library)
 	for (t = 0; !focus && t < home->n_buttons; t++)
 		if (focus_remembered(home->button_entry[t]))
 			focus = home->buttons[t];
+	if (close_pending && minimized_tile) {
+		focus = minimized_tile;	/* the question is about it */
+		lv_async_call(ask_pending, NULL);
+	}
 	if (!focus)
 		focus = minimized_tile;
 	if (!focus)

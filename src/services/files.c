@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -191,6 +192,159 @@ int files_read_text(const char *path, size_t max, char **text, size_t *len)
 	*text = buf;
 	*len = got;
 	return 0;
+}
+
+/* ---- the text's encoding (files.h) ------------------------------------------ */
+
+/* Windows-1251 0x80..0xFF as Unicode, 0: none (0x98) */
+static const uint16_t cp1251_hi[128] = {
+	0x0402, 0x0403, 0x201a, 0x0453, 0x201e, 0x2026, 0x2020, 0x2021,
+	0x20ac, 0x2030, 0x0409, 0x2039, 0x040a, 0x040c, 0x040b, 0x040f,
+	0x0452, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014,
+	0, 0x2122, 0x0459, 0x203a, 0x045a, 0x045c, 0x045b, 0x045f,
+	0x00a0, 0x040e, 0x045e, 0x0408, 0x00a4, 0x0490, 0x00a6, 0x00a7,
+	0x0401, 0x00a9, 0x0404, 0x00ab, 0x00ac, 0x00ad, 0x00ae, 0x0407,
+	0x00b0, 0x00b1, 0x0406, 0x0456, 0x0491, 0x00b5, 0x00b6, 0x00b7,
+	0x0451, 0x2116, 0x0454, 0x00bb, 0x0458, 0x0405, 0x0455, 0x0457,
+	0x0410, 0x0411, 0x0412, 0x0413, 0x0414, 0x0415, 0x0416, 0x0417,
+	0x0418, 0x0419, 0x041a, 0x041b, 0x041c, 0x041d, 0x041e, 0x041f,
+	0x0420, 0x0421, 0x0422, 0x0423, 0x0424, 0x0425, 0x0426, 0x0427,
+	0x0428, 0x0429, 0x042a, 0x042b, 0x042c, 0x042d, 0x042e, 0x042f,
+	0x0430, 0x0431, 0x0432, 0x0433, 0x0434, 0x0435, 0x0436, 0x0437,
+	0x0438, 0x0439, 0x043a, 0x043b, 0x043c, 0x043d, 0x043e, 0x043f,
+	0x0440, 0x0441, 0x0442, 0x0443, 0x0444, 0x0445, 0x0446, 0x0447,
+	0x0448, 0x0449, 0x044a, 0x044b, 0x044c, 0x044d, 0x044e, 0x044f,
+};
+
+/* One character of UTF-8 at s (n bytes left): its length, 0 if invalid */
+static size_t utf8_char(const unsigned char *s, size_t n, uint32_t *cp)
+{
+	size_t len, i;
+	uint32_t c;
+
+	if (s[0] < 0x80) {
+		*cp = s[0];
+		return 1;
+	}
+	if ((s[0] & 0xe0) == 0xc0)
+		len = 2, c = s[0] & 0x1f;
+	else if ((s[0] & 0xf0) == 0xe0)
+		len = 3, c = s[0] & 0x0f;
+	else if ((s[0] & 0xf8) == 0xf0)
+		len = 4, c = s[0] & 0x07;
+	else
+		return 0;
+	if (len > n)
+		return 0;
+	for (i = 1; i < len; i++) {
+		if ((s[i] & 0xc0) != 0x80)
+			return 0;
+		c = c << 6 | (s[i] & 0x3f);
+	}
+	/* the shortest form only, no surrogates, nothing past U+10FFFF */
+	if ((len == 2 && c < 0x80) || (len == 3 && c < 0x800) || (len == 4 && c < 0x10000) || c > 0x10ffff ||
+	    (c >= 0xd800 && c <= 0xdfff))
+		return 0;
+	*cp = c;
+	return len;
+}
+
+bool files_utf8_valid(const char *s, size_t n)
+{
+	const unsigned char *p = (const unsigned char *)s;
+	uint32_t cp;
+
+	while (n) {
+		size_t l = utf8_char(p, n, &cp);
+
+		if (!l)
+			return false;
+		p += l;
+		n -= l;
+	}
+	return true;
+}
+
+enum files_text_enc files_text_encoding(const char *s, size_t n)
+{
+	const unsigned char *p = (const unsigned char *)s;
+	int run = 0;
+	bool word = false;
+
+	if (files_utf8_valid(s, n))
+		return FILES_TEXT_UTF8;
+	for (size_t i = 0; i < n; i++) {
+		if (!p[i] || p[i] == 0x98)
+			return FILES_TEXT_OTHER;
+		/* a Russian word: three Cyrillic letters in a row (Latin-1's
+		 * accented letters stand alone among Latin ones) */
+		run = p[i] >= 0xc0 || p[i] == 0xa8 || p[i] == 0xb8 ? run + 1 : 0;
+		word |= run >= 3;
+	}
+	return word ? FILES_TEXT_CP1251 : FILES_TEXT_OTHER;
+}
+
+char *files_cp1251_to_utf8(const char *s, size_t n, size_t *out)
+{
+	const unsigned char *p = (const unsigned char *)s;
+	char *buf = malloc(3 * n + 1), *q = buf;
+
+	if (!buf)
+		return NULL;
+	for (size_t i = 0; i < n; i++) {
+		uint32_t c = p[i] < 0x80 ? p[i] : cp1251_hi[p[i] - 0x80];
+
+		if (c < 0x80) {
+			*q++ = (char)c;
+		} else if (c < 0x800) {
+			*q++ = (char)(0xc0 | c >> 6);
+			*q++ = (char)(0x80 | (c & 0x3f));
+		} else {
+			*q++ = (char)(0xe0 | c >> 12);
+			*q++ = (char)(0x80 | ((c >> 6) & 0x3f));
+			*q++ = (char)(0x80 | (c & 0x3f));
+		}
+	}
+	*q = '\0';
+	if (out)
+		*out = (size_t)(q - buf);
+	return buf;
+}
+
+char *files_utf8_to_cp1251(const char *s, size_t n, size_t *out)
+{
+	const unsigned char *p = (const unsigned char *)s;
+	char *buf = malloc(n + 1), *q = buf;
+	uint32_t c;
+
+	if (!buf)
+		return NULL;
+	while (n) {
+		size_t l = utf8_char(p, n, &c);
+		int b = -1;
+
+		if (!l)
+			goto bad;
+		if (c < 0x80) {
+			b = (int)c;
+		} else {
+			for (int i = 0; i < 128 && b < 0; i++)
+				if (cp1251_hi[i] == c)
+					b = 0x80 + i;
+		}
+		if (b < 0 || !c)
+			goto bad;
+		*q++ = (char)b;
+		p += l;
+		n -= l;
+	}
+	*q = '\0';
+	if (out)
+		*out = (size_t)(q - buf);
+	return buf;
+bad:
+	free(buf);
+	return NULL;
 }
 
 /* ---- jobs ----------------------------------------------------------------- */

@@ -14,13 +14,16 @@
  * the sensor lacks is said under its state. The result goes
  * to core/input and is saved with the sticks' calibration, as the
  * calibration of this sensor (another one plugged in has its own). X puts the
- * cross back in the middle, Y removes the calibration, B leaves (or stops
- * a calibration).
+ * cross back in the middle (on a row whose value is not the default: sets
+ * it back, invariant 10), Y removes the calibration, B leaves (or stops a
+ * calibration).
  *
  * Over the state, the sensor's tune for every game (core/input
  * input_motion_tune): the sensitivity and each axis inverted or not. Up
  * and Down choose a row, Left and Right change it at once (the cross shows
- * it); it is saved with the calibration when the screen closes.
+ * it); it is saved with the calibration when the screen closes. A value
+ * other than the default has a dot before it; the hint line at the bottom
+ * says what the row chosen is for (invariant 11).
  */
 #include <math.h>
 #include <stdlib.h>
@@ -47,7 +50,7 @@ enum cal_step { CAL_OFF, CAL_STILL, CAL_PICK_UP, CAL_STEADY, CAL_TILT, CAL_TURN 
 enum tune_row { TUNE_SENS, TUNE_INVERT_X, TUNE_INVERT_Y, TUNE_ROWS };
 
 struct motion_screen {
-	lv_obj_t *box, *cross, *status, *chan, *zero, *axes, *note, *bar, *footer;
+	lv_obj_t *box, *cross, *status, *chan, *zero, *axes, *note, *bar, *footer, *hint;
 	lv_obj_t *tune;		/* the rows */
 	/* the state's lines that say something (on_timer()); show_step() shows
 	 * them unless a calibration takes their place */
@@ -69,6 +72,31 @@ struct motion_screen {
 
 static void scroll_column(struct motion_screen *m);
 
+/* The row's value is not the default (1.0, not inverted) */
+static bool tune_changed(int row)
+{
+	struct input_motion_tune t;
+
+	input_motion_tune(&t);
+	if (row == TUNE_SENS)
+		return lrintf(t.sensitivity * 10) != 10;
+	return row == TUNE_INVERT_X ? t.invert_x : t.invert_y;
+}
+
+static void tune_reset(int row)
+{
+	struct input_motion_tune t;
+
+	input_motion_tune(&t);
+	if (row == TUNE_SENS)
+		t.sensitivity = 1.0f;
+	else if (row == TUNE_INVERT_X)
+		t.invert_x = false;
+	else
+		t.invert_y = false;
+	input_set_motion_tune(&t);
+}
+
 /*
  * What the column shows: the rows, the sensor's state, then the note; while
  * calibrating only the note (what to do) and its progress, at the top: a
@@ -78,11 +106,17 @@ static void show_step(struct motion_screen *m)
 {
 	bool cal = m->step != CAL_OFF;
 
+	static const enum str_id hints[TUNE_ROWS] = {
+		S_MOTION_HINT_SENS, S_MOTION_HINT_INVERT_X, S_MOTION_HINT_INVERT_Y,
+	};
+
 	if (cal)
 		footer_set(m->footer, "B", tr(S_CANCEL), NULL);
 	else
 		footer_set(m->footer, LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, tr(S_CHANGE), "A", tr(S_CALIBRATE),
-			   "Y", tr(S_DEFAULT), "B", tr(S_BACK), NULL);	/* "Reset", as X/Y everywhere */
+			   "X", tr(tune_changed(m->sel) ? S_DEFAULT : S_MOTION_CENTRE), "Y",
+			   tr(S_MOTION_CAL_CLEAR), "B", tr(S_BACK), NULL);
+	ui_hint_set(m->hint, cal ? "" : tr(hints[m->sel]));
 	lv_obj_set_hidden(m->tune, cal);
 	lv_obj_set_hidden(m->status, cal);
 	lv_obj_set_hidden(m->chan, cal || !m->want_chan);
@@ -97,13 +131,16 @@ static void show_tune(struct motion_screen *m)
 	int tenths;
 	bool inv;
 
+	char text[16];
+
 	input_motion_tune(&t);
 	tenths = (int)lrintf(t.sensitivity * 10);
-	lv_label_set_text_fmt(m->values[TUNE_SENS], "%d.%d\xc3\x97", tenths / 10, tenths % 10);
+	lv_snprintf(text, sizeof(text), "%d.%d\xc3\x97", tenths / 10, tenths % 10);
+	ui_set_value(m->values[TUNE_SENS], text, tune_changed(TUNE_SENS));
 	lv_obj_set_style_text_color(m->values[TUNE_SENS], ui_value_color(UI_ROW_CHOICE), 0);
 	for (int r = TUNE_INVERT_X; r <= TUNE_INVERT_Y; r++) {
 		inv = r == TUNE_INVERT_X ? t.invert_x : t.invert_y;
-		lv_label_set_text(m->values[r], tr(inv ? S_ON : S_OFF));
+		ui_set_value(m->values[r], tr(inv ? S_ON : S_OFF), inv);
 		lv_obj_set_style_text_color(m->values[r], ui_value_color(UI_ROW_CHOICE), 0);
 	}
 }
@@ -135,7 +172,7 @@ static void select_row(struct motion_screen *m, int sel)
 	lv_obj_remove_state(m->rows[m->sel], LV_STATE_FOCUSED);
 	m->sel = (sel + TUNE_ROWS) % TUNE_ROWS;
 	lv_obj_add_state(m->rows[m->sel], LV_STATE_FOCUSED);
-	scroll_column(m);
+	show_step(m);	/* its hints (and the column scrolled) */
 }
 
 /* Left (dir -1) or Right (+1) on the row chosen */
@@ -153,6 +190,7 @@ static void change_tune(struct motion_screen *m, int dir)
 	input_set_motion_tune(&t);
 	m->tuned = true;
 	show_tune(m);
+	show_step(m);	/* X: "Reset" while it is not the default */
 }
 
 static void place_cross(struct motion_screen *m)
@@ -168,6 +206,7 @@ static void place_cross(struct motion_screen *m)
 static void set_note(struct motion_screen *m, enum str_id id, lv_color_t color)
 {
 	lv_label_set_text(m->note, id < S_COUNT ? tr(id) : "");
+	lv_obj_set_hidden(m->note, id >= S_COUNT);	/* no empty line */
 	lv_obj_set_style_text_color(m->note, color, 0);
 }
 
@@ -212,7 +251,7 @@ static void cal_save(struct motion_screen *m, const float *up)
 	input_save_calibration();
 	m->x = m->y = 0;
 	place_cross(m);
-	cal_stop(m, S_MOTION_TRY, UI_COLOR_DIM);
+	cal_stop(m, S_COUNT, UI_COLOR_DIM);	/* the rows again, no note */
 	ui_toast(tr(S_MOTION_CAL_DONE));
 }
 
@@ -374,7 +413,7 @@ static void on_input(const struct gp_event *ev, void *ud)
 		return;
 	if (m->step != CAL_OFF) {
 		if (ev->code == GP_B)
-			cal_stop(m, S_MOTION_TRY, UI_COLOR_DIM);	/* as before it */
+			cal_stop(m, S_COUNT, UI_COLOR_DIM);	/* as before it: no note */
 		return;
 	}
 	switch (ev->code) {
@@ -382,6 +421,13 @@ static void on_input(const struct gp_event *ev, void *ud)
 		cal_start(m);
 		break;
 	case GP_X:
+		if (tune_changed(m->sel)) {
+			tune_reset(m->sel);	/* invariant 10 */
+			m->tuned = true;
+			show_tune(m);
+			show_step(m);
+			break;
+		}
 		m->x = m->y = 0;
 		place_cross(m);
 		break;
@@ -482,11 +528,12 @@ static void *motion_screen_init(lv_obj_t *parent, lv_obj_t **root)
 	if (!m)
 		return NULL;
 	ui_body_area(&a);
-	side = LV_MIN(BOX_CELLS * ui_cell(), lv_area_get_height(&a));
-	m->half = side / 2;
 	scr = console_screen(LV_SYMBOL_GPS, tr(S_MOTION));
 	m->footer = footer_create(scr);
 	body = screen_body(scr);
+	m->hint = ui_hint_create(scr, body);
+	side = LV_MIN(BOX_CELLS * ui_cell(), lv_obj_get_style_height(body, 0));
+	m->half = side / 2;
 	lv_obj_set_flex_flow(body, LV_FLEX_FLOW_ROW);
 	lv_obj_set_style_pad_column(body, ui_cell(), 0);
 
@@ -553,7 +600,7 @@ static void *motion_screen_init(lv_obj_t *parent, lv_obj_t **root)
 	lv_obj_set_style_bg_color(m->bar, UI_COLOR_LINE, LV_PART_MAIN);
 	lv_obj_set_style_bg_color(m->bar, UI_COLOR_ACCENT, LV_PART_INDICATOR);
 	show_progress(m, -1);
-	set_note(m, S_MOTION_TRY, UI_COLOR_DIM);
+	set_note(m, S_COUNT, UI_COLOR_DIM);	/* the hint line says what the rows are for */
 
 	m->timer = lv_timer_create(on_timer, STATUS_MS, m);
 	on_timer(m->timer);

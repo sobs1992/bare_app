@@ -20,7 +20,11 @@
  * card is edited as any other. Names are typed on the on-screen keyboard
  * (the D-pad walks its keys, A types, X erases) or on a USB keyboard.
  *
- * The editor takes a text file of up to EDIT_MAX bytes: the D-pad moves the
+ * The editor takes a text file of up to EDIT_MAX bytes in UTF-8, or in
+ * Windows-1251 (files_text_encoding(): the Russian games' files; the title
+ * says "CP1251", it is saved in it again, a character it has no byte for
+ * is refused); another one it does not open, saying why (B11: no letter
+ * lost without a word). The D-pad moves the
  * cursor, A a new line, X erases, Y shows the keyboard, F1 saves, B closes
  * (asking to save the changes); a USB keyboard types as on a computer
  * (Ctrl+S saves, Esc closes). The panels draw only the rows on the screen,
@@ -37,6 +41,7 @@
 #include <unistd.h>
 
 #include "../widget.h"
+#include "core/log.h"
 #include "gui/action.h"
 #include "services/files.h"
 #ifdef CONFIG_SCREEN_MEDIA
@@ -124,6 +129,7 @@ struct files {
 	lv_obj_t *ed, *ed_ta;
 	char ed_path[PATH_MAX];
 	bool ed_modified, ed_readonly, ed_kb, ed_close_after;
+	bool ed_cp1251;		/* opened from Windows-1251: saved in it */
 	bool ed_saving;
 };
 
@@ -1346,9 +1352,9 @@ static void editor_title(struct files *f)
 {
 	char t[FILES_NAME_MAX + 48];
 
-	snprintf(t, sizeof(t), "%s%s%s%s%s", f->ed_modified ? "*" : "", files_base(f->ed_path),
-		 f->ed_readonly ? "  (" : "", f->ed_readonly ? tr(S_EDITOR_READ_ONLY) : "",
-		 f->ed_readonly ? ")" : "");
+	snprintf(t, sizeof(t), "%s%s%s%s%s%s", f->ed_modified ? "*" : "", files_base(f->ed_path),
+		 f->ed_cp1251 ? "  (CP1251)" : "", f->ed_readonly ? "  (" : "",
+		 f->ed_readonly ? tr(S_EDITOR_READ_ONLY) : "", f->ed_readonly ? ")" : "");
 	statusbar_set_title(f->bar, LV_SYMBOL_EDIT, t);
 }
 
@@ -1377,11 +1383,35 @@ static void editor_open(struct files *f, const char *path)
 	char *txt;
 	size_t len;
 	int err = files_read_text(path, EDIT_MAX, &txt, &len);
+	enum files_text_enc enc;
 
 	if (err < 0) {
 		toast_err(files_base(path), -err);
 		return;
 	}
+	enc = files_text_encoding(txt, len);
+	if (enc == FILES_TEXT_OTHER) {
+		/* not a text it can keep every letter of: not opened */
+		char msg[FILES_NAME_MAX + 128];
+
+		snprintf(msg, sizeof(msg), LV_SYMBOL_WARNING "  %s: %s", files_base(path), tr(S_EDITOR_NOT_UTF8));
+		ui_toast(msg);
+		LOGI("files", "%s: not UTF-8 nor CP1251, not opened", path);
+		free(txt);
+		return;
+	}
+	if (enc == FILES_TEXT_CP1251) {
+		char *u = files_cp1251_to_utf8(txt, len, &len);
+
+		free(txt);
+		if (!u) {
+			toast_err(files_base(path), ENOMEM);
+			return;
+		}
+		txt = u;
+	}
+	f->ed_cp1251 = enc == FILES_TEXT_CP1251;
+	LOGI("files", "editing %s (%s)", path, f->ed_cp1251 ? "CP1251" : "UTF-8");
 	snprintf(f->ed_path, sizeof(f->ed_path), "%s", path);
 	/* the games card is read-only until something is written there */
 	f->ed_readonly = access(path, W_OK) < 0 && !(errno == EROFS && files_card_ro(path));
@@ -1437,7 +1467,23 @@ static void editor_save(struct files *f, bool close_after)
 		toast_err(files_base(f->ed_path), EROFS);
 		return;
 	}
-	j = files_job_new(FILES_SAVE, NULL, 0, t, strlen(t));
+	if (f->ed_cp1251) {
+		/* in the encoding it came in; a letter it has no byte for: not saved */
+		size_t n;
+		char *b = files_utf8_to_cp1251(t, strlen(t), &n);
+
+		if (!b) {
+			char msg[160];
+
+			snprintf(msg, sizeof(msg), LV_SYMBOL_WARNING "  %s", tr(S_EDITOR_NOT_CP1251));
+			ui_toast(msg);
+			return;
+		}
+		j = files_job_new(FILES_SAVE, NULL, 0, b, n);
+		free(b);
+	} else {
+		j = files_job_new(FILES_SAVE, NULL, 0, t, strlen(t));
+	}
 	if (!j)
 		return;
 	snprintf(j->dir, sizeof(j->dir), "%s", f->ed_path);

@@ -349,6 +349,8 @@ static void on_game(int fd, short revents, void *ud)
 	if (l)
 		video_clear(l);
 	vcore.video_src = VIDEO_NONE;
+	view_notify_backend(NOTIFY_GAME_ENDED, 0);	/* its tile: a minimised one too */
+	view_sticks_follow();	/* no game in front: the sticks are a menu's */
 	/* a minimised game has no screen that would listen */
 	if (vcore.video_end && !minimized)
 		vcore.video_end(status, false, vcore.video_end_ud);
@@ -400,17 +402,28 @@ bool view_hid_game_in_front(bool mouse)
 #endif
 }
 
-/* The quit combo held over a game: as if it was quit in its menu */
-void view_game_quit(void)
+bool view_game_running(void)
+{
+#ifdef HAVE_GAMES
+	return vcore.video_game != NULL;
+#else
+	return false;
+#endif
+}
+
+/* As the quit combo held used to (view.h): the game stopped by
+ * video_stop(), a game in front's screen told it was the player's */
+void view_game_close(void)
 {
 	view_video_end_cb cb = vcore.video_end;
 	void *ud = vcore.video_end_ud;
+	bool front = view_game_in_front();
 
-	if (!view_game_in_front())
+	if (!view_game_running())
 		return;
-	LOGI(TAG, "quit combo: ending the game");
+	LOGI(TAG, "closing the game (%s)", front ? "in front" : "minimised");
 	view_video_set(VIDEO_NONE);
-	if (cb)
+	if (front && cb)
 		cb(0, true, ud);	/* the player's: no failure to tell */
 }
 
@@ -451,6 +464,8 @@ static void video_stop(struct hal_layer *l)
 		vcore.game = (struct game_ref){ 0 };
 		game_active();
 		view_games_publish();
+		view_notify_backend(NOTIFY_GAME_ENDED, 0);
+		view_sticks_follow();
 	}
 #endif
 	video_clear(l);	/* leave the layer black */

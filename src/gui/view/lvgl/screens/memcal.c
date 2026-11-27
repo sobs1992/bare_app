@@ -1,6 +1,6 @@
 /*
  * The memory calibration (SCREEN_MEMCAL, Settings > System; CTX_MEMCAL,
- * ctl_memcal). At rest: what it is for, the corrections kept now (and
+ * ctl_memcal). At rest: the corrections kept now (and
  * whether this start uses them), an interrupted run (killed at this start,
  * or the device restarted in it; one that goes on in the background), the
  * last run's end. "Start the calibration" (or "Continue") asks first - a
@@ -14,7 +14,9 @@
  * so. "Remove the corrections" asks first (ACT_MEMCAL_CLEAR). The status
  * is read again when the screen opens (ACT_MEMCAL_STATUS); the rows are
  * made again only when the state, a status read or the interrupted run
- * changed (ctl_memcal publishes each in one update).
+ * changed (ctl_memcal publishes each in one update). What each action
+ * does (what the calibration is for, what not to do while it runs) is on
+ * the hint line while its row has the focus (invariant 11).
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -30,9 +32,8 @@
 #define RUN_MIN 8	/* minutes a whole run takes (ddr-calibrate: 7.5) */
 
 struct memcal {
-	lv_obj_t *scr, *list, *footer;
+	lv_obj_t *scr, *list, *footer, *hint;
 	lv_obj_t *info;				/* at rest: what it is for, what is kept */
-	lv_obj_t *about;			/* what it is for: with nothing else to say */
 	lv_obj_t *kept, *not_used;		/* the kept row's value, its note */
 	lv_obj_t *dyn;				/* what depends on the state */
 	lv_obj_t *progress, *bar, *left;	/* RUNNING */
@@ -56,6 +57,16 @@ static lv_obj_t *note(lv_obj_t *parent, const char *text, lv_color_t color)
 }
 
 /* A row: its name and its value at the right (returned); in the group if cb */
+static lv_obj_t *row(struct memcal *m, lv_obj_t *parent, const char *name, lv_event_cb_t cb);
+
+/* An action's row with what it does on the hint line (invariant 11) */
+static void action(struct memcal *m, const char *name, lv_event_cb_t cb, enum str_id hint)
+{
+	lv_obj_t *value = row(m, m->dyn, name, cb);
+
+	ui_hint_for(lv_obj_get_parent(value), m->hint, tr(hint));
+}
+
 static lv_obj_t *row(struct memcal *m, lv_obj_t *parent, const char *name, lv_event_cb_t cb)
 {
 	lv_obj_t *r = console_row(parent), *label, *value;
@@ -234,8 +245,7 @@ static void build_running(struct memcal *m, const struct gui_ctx *c)
 	lv_obj_set_style_bg_color(m->bar, UI_COLOR_ACCENT, LV_PART_INDICATOR);
 	lv_bar_set_range(m->bar, 0, 100);
 	m->left = note(m->dyn, "", UI_COLOR_DIM);
-	note(m->dyn, tr(S_MC_RUNNING_NOTE), UI_COLOR_DIM);
-	row(m, m->dyn, tr(S_MC_STOP), on_stop);
+	action(m, tr(S_MC_STOP), on_stop, S_MC_HINT_RUNNING);
 	show_progress(m, c);
 }
 
@@ -260,9 +270,9 @@ static void build_done(struct memcal *m, const struct gui_ctx *c)
 		note(m->dyn, text, lv_color_white());
 		LOGD("memcal", "done: %s", text);
 	}
-	row(m, m->dyn, tr(S_MC_SAVE_RESTART), on_save_restart);
-	row(m, m->dyn, tr(S_MC_SAVE), on_save);
-	row(m, m->dyn, tr(S_MC_DISCARD), on_discard);
+	action(m, tr(S_MC_SAVE_RESTART), on_save_restart, S_MC_HINT_SAVE_RESTART);
+	action(m, tr(S_MC_SAVE), on_save, S_MC_HINT_SAVE);
+	action(m, tr(S_MC_DISCARD), on_discard, S_MC_HINT_DISCARD);
 }
 
 static void build_rest(struct memcal *m, const struct gui_ctx *c)
@@ -272,7 +282,7 @@ static void build_rest(struct memcal *m, const struct gui_ctx *c)
 	switch (c->memcal.state) {
 	case MEMCAL_SAVED:
 		note(m->dyn, c->memcal.line[0] ? tr(S_MC_SAVED) : tr(S_MC_SAVED_NONE), lv_color_white());
-		row(m, m->dyn, tr(S_UPD_RESTART), on_restart);
+		action(m, tr(S_UPD_RESTART), on_restart, S_MC_HINT_RESTART);
 		break;
 	case MEMCAL_FAILED:
 		if (!strcmp(c->memcal.why, "killed") && c->memcal.unfinished_kind == MEMCAL_UNF_THIS)
@@ -300,14 +310,14 @@ static void build_rest(struct memcal *m, const struct gui_ctx *c)
 			 c->memcal.unfinished);
 		note(m->dyn, text, UI_COLOR_WARN);
 		if (c->memcal.unfinished > 0)
-			row(m, m->dyn, tr(S_MC_RESUME), on_resume);
+			action(m, tr(S_MC_RESUME), on_resume, S_MC_HINT_START);
 		break;
 	default:
 		break;
 	}
-	row(m, m->dyn, tr(S_MC_START), on_start);
+	action(m, tr(S_MC_START), on_start, S_MC_HINT_START);
 	if (c->memcal.kept > 0)
-		row(m, m->dyn, tr(S_MC_CLEAR), on_clear);
+		action(m, tr(S_MC_CLEAR), on_clear, S_MC_HINT_CLEAR);
 }
 
 /* The rows of the state: made again */
@@ -316,12 +326,12 @@ static void build(struct memcal *m, const struct gui_ctx *c)
 	bool rest = c->memcal.state != MEMCAL_RUNNING && c->memcal.state != MEMCAL_DONE;
 
 	lv_group_remove_all_objs(m->group);
+	ui_hint_set(m->hint, "");	/* the rows' own come with their focus */
 	lv_obj_clean(m->dyn);
 	m->progress = m->bar = m->left = NULL;
 	/* running or done, the screen is about that alone; what it is for only
 	 * while there is nothing else to say (the rows stay on the screen) */
 	lv_obj_set_hidden(m->info, !rest);
-	lv_obj_set_hidden(m->about, c->memcal.state != MEMCAL_IDLE || c->memcal.unfinished_kind != MEMCAL_UNF_NONE);
 	if (c->memcal.state == MEMCAL_RUNNING)
 		build_running(m, c);
 	else if (c->memcal.state == MEMCAL_DONE)
@@ -352,6 +362,7 @@ static void *memcal_init(lv_obj_t *parent, lv_obj_t **root)
 	m->footer = footer_create(m->scr);
 	m->list = screen_body(m->scr);
 	lv_obj_set_style_pad_row(m->list, 0, 0);
+	m->hint = ui_hint_create(m->scr, m->list);
 	ui_list(m->list);	/* the rows of info and dyn: whole, the focused one in view */
 	*root = m->scr;
 	m->info = lv_obj_create(m->list);
@@ -360,7 +371,6 @@ static void *memcal_init(lv_obj_t *parent, lv_obj_t **root)
 	lv_obj_set_flex_flow(m->info, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_scrollable(m->info, false);
 	ui_list_section(m->info);
-	m->about = note(m->info, tr(S_MC_ABOUT), UI_COLOR_DIM);
 	m->kept = row(m, m->info, tr(S_MC_CORRECTIONS), NULL);
 	m->not_used = note(m->info, tr(S_MC_NOT_USED), UI_COLOR_WARN);
 	lv_obj_set_hidden(m->not_used, true);

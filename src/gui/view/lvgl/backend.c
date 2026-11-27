@@ -409,7 +409,7 @@ static void on_slider_draw(lv_event_t *e)
 	a.y2 += f.ver;
 	lv_draw_rect_dsc_init(&dsc);
 	dsc.bg_opa = LV_OPA_TRANSP;
-	dsc.border_color = lv_color_white();
+	dsc.border_color = UI_COLOR_ACCENT;
 	dsc.border_width = FOCUS_WIDTH;
 	dsc.radius = LV_RADIUS_CIRCLE;
 	lv_draw_rect(lv_event_get_layer(e), &dsc, &a);
@@ -450,7 +450,7 @@ static int backend_init(struct hal_display *display, struct mainloop *ml)
 		lv_obj_set_style_bg_opa(lv_display_get_layer_bottom(disp), LV_OPA_TRANSP, 0);
 	ui_list_init(disp);
 	lv_style_init(&focus_style);
-	lv_style_set_outline_color(&focus_style, lv_color_white());
+	lv_style_set_outline_color(&focus_style, UI_COLOR_ACCENT);	/* one look of the focus */
 	lv_style_set_outline_width(&focus_style, FOCUS_WIDTH);
 	lv_style_set_outline_pad(&focus_style, FOCUS_PAD);
 	if (port_input_init() || screens_init())
@@ -507,8 +507,10 @@ static void backend_notify(const struct gui_notify *n)
 	case NOTIFY_POWER_HOLD:
 		hold(S_POWER_HOLD, n->value);
 		return;
-	case NOTIFY_GAME_QUIT_HOLD:
-		hold(S_GAME_QUIT_HOLD, n->value);
+	case NOTIFY_GAME_ENDED:
+#ifdef CONFIG_GAMES
+		home_game_ended();
+#endif
 		return;
 	case NOTIFY_WIFI_CONNECTED:
 		lv_snprintf(text, sizeof(text), LV_SYMBOL_WIFI "  %s", tr(S_WIFI_JOINED));
@@ -563,6 +565,7 @@ static int backend_process(void)
 static void backend_deinit(void)
 {
 	screens_deinit();
+	ui_list_deinit();
 	port_input_deinit();
 	lv_deinit();
 	memset(&osd, 0, sizeof(osd));

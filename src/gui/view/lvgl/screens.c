@@ -79,20 +79,26 @@ static int focused_index(lv_group_t *g)
 	return 0;
 }
 
-/* keep_focus: rebuilding the same screen (new language), focus the same widget */
-static void show(enum screen_id id, bool keep_focus)
+/* keep_focus: rebuilding the same screen (new language), focus the same
+ * widget; keep_quick: the same screen built again (home when its games
+ * change): the quick menu over it stays (B12) */
+static void show(enum screen_id id, bool keep_focus, bool keep_quick)
 {
 	lv_obj_t *old = sm.screen;
 	lv_group_t *old_group = sm.group;
 	int focus = keep_focus ? focused_index(old_group) : 0;
 
-	quick_show(false);	/* they give the keys back to the old screen first */
+	keep_quick = keep_quick && quick_shown();
+	if (!keep_quick)
+		quick_show(false);	/* they give the keys back to the old screen first */
 	power_show(false);
 	sm.group = lv_group_create();
 	lv_group_set_wrap(sm.group, true);
 	lv_group_set_default(sm.group);	/* focusable widgets join it on creation */
 	sm.screen = widget_create(screen_ops[id], NULL);
 	port_input_set_group(sm.group);
+	if (keep_quick)
+		quick_keep(sm.group);	/* its keys stay its own, then go to the new group */
 	if (focus > 0 && (uint32_t)focus < lv_group_get_obj_count(sm.group))
 		lv_group_focus_obj(lv_group_get_obj_by_index(sm.group, focus));
 	lv_screen_load(sm.screen);
@@ -121,15 +127,15 @@ static void on_ctx(void *self, const struct gui_ctx *c, uint32_t changed)
 	if (id >= SCREEN_COUNT || !screen_ops[id])
 		return;
 	if ((int)id != sm.shown)
-		show(id, false);
+		show(id, false, false);
 	else if (relang)
-		show(id, true);		/* every text comes back in the new language */
+		show(id, true, false);	/* every text comes back in the new language */
 }
 
 void screens_rebuild(void)
 {
 	if (sm.shown >= 0)
-		show(sm.shown, false);
+		show(sm.shown, false, true);
 }
 
 int screens_shown(void)

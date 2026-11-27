@@ -13,12 +13,16 @@
  * The screen takes the buttons itself: up and down scroll the table a
  * row, L1 and R1 a page, X switches threads and processes, B goes back.
  * The table is dense (the compact font), the same on every screen size.
+ * With a game in the layer (minimised: a game in front has no way here) Y
+ * asks whether to close it (invariant 13: a game that hangs is closed from
+ * here too, view_game_close()); the question takes the keys while it is up.
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "../widget.h"
+#include "games/game.h"
 #include "gui/action.h"
 
 #define FONT ui_font(UI_TEXT_COMPACT)
@@ -67,6 +71,8 @@ struct tasks_view {
 	int nrows;		/* built */
 	int32_t row_h;
 	bool have;		/* a sample shown */
+	lv_obj_t *scr;
+	bool game;		/* a game in the layer: Y in the footer */
 };
 
 /* ---- small things ---------------------------------------------------------- */
@@ -362,8 +368,41 @@ static void show_procs(struct tasks_view *v, const struct tasks_info *tk)
 
 static void set_footer(struct tasks_view *v)
 {
-	footer_set(v->footer, LV_SYMBOL_UP LV_SYMBOL_DOWN, tr(S_TASKS_SCROLL), "X",
-		   tr(v->mode == MODE_THREADS ? S_TASKS_PROCS : S_TASKS_THREADS), "B", tr(S_BACK), NULL);
+	v->game = view_game_running();
+	if (v->game)
+		footer_set(v->footer, LV_SYMBOL_UP LV_SYMBOL_DOWN, tr(S_TASKS_SCROLL), "X",
+			   tr(v->mode == MODE_THREADS ? S_TASKS_PROCS : S_TASKS_THREADS), "Y", tr(S_CLOSE_GAME),
+			   "B", tr(S_BACK), NULL);
+	else
+		footer_set(v->footer, LV_SYMBOL_UP LV_SYMBOL_DOWN, tr(S_TASKS_SCROLL), "X",
+			   tr(v->mode == MODE_THREADS ? S_TASKS_PROCS : S_TASKS_THREADS), "B", tr(S_BACK), NULL);
+}
+
+static void on_input(const struct gp_event *ev, void *ud);
+
+/* The question answered: the keys back to the screen */
+static void close_yes(void *ud)
+{
+	view_game_close();
+	view_input_grab(on_input, ud);
+	set_footer(ud);
+}
+
+static void close_no(void *ud)
+{
+	view_input_grab(on_input, ud);
+}
+
+static void ask_close(struct tasks_view *v)
+{
+	char text[256];
+	struct game_ref g = view_game();
+
+	if (!g.def)
+		return;
+	snprintf(text, sizeof(text), tr(S_GAME_CLOSE_ASK_FMT), game_title(g));
+	view_input_release(v);	/* the question's keys */
+	ui_confirm_ex(v->scr, text, tr(S_CLOSE), close_yes, close_no, v);
 }
 
 static void show(struct tasks_view *v, const struct gui_ctx *c)
@@ -428,6 +467,10 @@ static void on_input(const struct gp_event *ev, void *ud)
 				show(v, c);
 		}
 		break;
+	case GP_Y:
+		if (!ev->repeat && view_game_running())
+			ask_close(v);
+		break;
 	case GP_B:
 		if (!ev->repeat)
 			gui_action_post(ACT_BACK, 0);
@@ -449,7 +492,7 @@ static void *tasks_init(lv_obj_t *parent, lv_obj_t **root)
 		return NULL;
 	v->ncores_built = -1;
 	v->row_h = lv_font_get_line_height(FONT) + 2;
-	scr = console_screen(LV_SYMBOL_BARS, tr(S_TASKS));
+	scr = v->scr = console_screen(LV_SYMBOL_BARS, tr(S_TASKS));
 	v->body = screen_body(scr);
 	lv_obj_set_style_pad_row(v->body, 3, 0);
 	/* in the body's column: as wide as it, one line high */
@@ -484,8 +527,12 @@ static void *tasks_init(lv_obj_t *parent, lv_obj_t **root)
 
 static void tasks_update(void *self, const struct gui_ctx *c, uint32_t changed)
 {
+	struct tasks_view *v = self;
+
 	(void)changed;
-	show(self, c);
+	show(v, c);
+	if (v->game != view_game_running())
+		set_footer(v);	/* the game has ended (or a minimised one is there) */
 }
 
 static void tasks_deinit(void *self)

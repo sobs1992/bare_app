@@ -5,7 +5,8 @@
  *   launch WHAT     start the game WHAT names (game_find(): a directory's
  *                   name such as monkey2, a title, a key); a minimised
  *                   game is closed first, a game in front is refused
- *   quit-game       end the game in front, or the minimised one
+ *   quit-game       close the game in front, or the minimised one, as the
+ *                   player does (view_game_close())
  *   options WHAT    open the options of the game WHAT names (as Y on its
  *                   tile)
  *   back            what B does on a screen: back one screen
@@ -75,7 +76,7 @@ static void launch(const char *what)
 		return;
 	}
 	if (view_video_minimized() != VIDEO_NONE)
-		view_video_set(VIDEO_NONE);	/* ends the minimised game */
+		view_game_close();	/* the minimised game */
 	LOGI(TAG, "launch %s: %s", what, game_title(g));
 	view_game_select(g);
 	gui_action_post(ACT_OPEN_SCREEN, SCREEN_GAME);
@@ -187,10 +188,7 @@ static void line(char *l)
 	} else if (!strcmp(l, "options") && arg && *arg) {
 		options(arg);
 	} else if (!strcmp(l, "quit-game")) {
-		if (view_game_in_front())
-			view_game_quit();
-		else if (view_video_minimized() != VIDEO_NONE)
-			view_video_set(VIDEO_NONE);
+		view_game_close();
 	} else if (!strcmp(l, "reload")) {
 		view_games_reload(arg && *arg ? arg : NULL);
 	} else if (!strcmp(l, "import-settings") && arg && *arg) {
