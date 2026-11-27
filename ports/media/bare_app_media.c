@@ -62,6 +62,10 @@
 #define REPEAT_FIRST_MS 450
 #define REPEAT_MS 220
 #define PAN_MS 40
+#define STICK_MS 30		/* a stick held: the picture moves this often */
+#define STICK_DEAD 0.08		/* a stick less pushed: still */
+#define ZOOM_DOUBLE_S 0.6	/* pushed all the way: twice the size in this time */
+#define PAN_SCREENS_S 1.2	/* pushed all the way: screens a second */
 #define WORK_SIDE 4096			/* the longest side of a picture kept */
 #define WORK_PIXELS (16 << 20)
 
@@ -764,20 +768,26 @@ static struct {
 	uint8_t *px;		/* XRGB, upright */
 	int w, h;		/* kept: at most WORK_SIDE, WORK_PIXELS */
 	int ow, oh;		/* the picture's own size, upright */
-	int zoom;		/* zooms[] index; 0 fits the screen */
+	double zoom;		/* times the fitting size: 1 fits the screen */
 	double cx, cy;		/* the middle of what is shown, in px */
 	int held;		/* GP_BIT()s of the D-pad held */
 	double moved_at;
+	float axes[GP_AXIS_COUNT];	/* the sticks: the left moves, the right zooms */
+	double stick_at;	/* when they moved it last */
 } pic;
 
-/* Times the fitting size */
+/* A and X go from one of these to the next (the sticks go between them) */
 static const double zooms[] = { 1, 1.5, 2, 3, 4, 6, 8, 12, 16 };
 #define NZOOMS ((int)(sizeof(zooms) / sizeof(zooms[0])))
 
 static void pic_free(void)
 {
+	float axes[GP_AXIS_COUNT];
+
+	memcpy(axes, pic.axes, sizeof(axes));	/* the sticks stay where they are */
 	free(pic.px);
 	memset(&pic, 0, sizeof(pic));
+	memcpy(pic.axes, axes, sizeof(axes));
 }
 
 /* The picture's pixels: XRGB, made smaller if it is very big, turned upright */
@@ -830,6 +840,7 @@ static int pic_take(const AVFrame *f, int turn)
 			}
 		}
 	}
+	pic.zoom = 1;
 	pic.cx = pic.w / 2.0;
 	pic.cy = pic.h / 2.0;
 	return 0;
@@ -840,7 +851,7 @@ static double pic_scale(void)
 {
 	struct rect r = fit(pic.w, pic.h, scr_w, scr_h);
 
-	return (double)r.w / pic.w * zooms[pic.zoom];
+	return (double)r.w / pic.w * pic.zoom;
 }
 
 static void pic_clamp(void)
@@ -1207,16 +1218,78 @@ static void step_file(int d)
 	media_open(files[cur_file]);
 }
 
-static void zoom_to(int z)
+/* The most: 16 screen pixels to one of the picture's */
+static double zoom_max(void)
 {
-	z = z < 0 ? 0 : z >= NZOOMS ? NZOOMS - 1 : z;
-	/* no further than 16 screen pixels to one of the picture's */
-	while (z > 0 && fit(pic.w, pic.h, scr_w, scr_h).w * zooms[z] / pic.ow > 16)
-		z--;
-	if (z == pic.zoom)
+	return pic.ow > 0 ? fmax(1, 16.0 * pic.ow / fit(pic.w, pic.h, scr_w, scr_h).w) : 1;
+}
+
+static bool zoomed(void)
+{
+	return pic.zoom > 1.0001;
+}
+
+static void zoom_to(double z)
+{
+	z = fmin(fmax(z, 1), zoom_max());
+	if (fabs(z - pic.zoom) < 1e-6)
 		return;
 	pic.zoom = z;
 	pic_show();
+}
+
+/* A: the next of zooms[] above, X: the one below (from wherever a stick left it) */
+static void zoom_step(int dir)
+{
+	double z = dir > 0 ? zoom_max() : 1;
+
+	for (int i = 0; i < NZOOMS; i++) {
+		if (dir > 0 && zooms[i] > pic.zoom * 1.001) {
+			z = fmin(zooms[i], z);
+			break;
+		}
+		if (dir < 0 && zooms[i] < pic.zoom / 1.001)
+			z = zooms[i];
+	}
+	zoom_to(z);
+}
+
+/* The sticks over a picture: the right one up bigger, down smaller, the
+ * left one moves a bigger picture, both as far as they are pushed */
+static bool sticks_held(void)
+{
+	return fabs(pic.axes[GP_AXIS_RY]) > STICK_DEAD || fabs(pic.axes[GP_AXIS_LX]) > STICK_DEAD ||
+	       fabs(pic.axes[GP_AXIS_LY]) > STICK_DEAD;
+}
+
+static void pic_sticks(void)
+{
+	double t = now_s(), dt = fmin(t - pic.stick_at, 0.1), s, ocx = pic.cx, ocy = pic.cy, z = pic.zoom;
+	float ry = pic.axes[GP_AXIS_RY], lx = pic.axes[GP_AXIS_LX], ly = pic.axes[GP_AXIS_LY];
+
+	if (!pic.px || !sticks_held()) {
+		pic.stick_at = t;
+		return;
+	}
+	if (t - pic.stick_at < STICK_MS / 1000.0)
+		return;
+	pic.stick_at = t;
+	if (fabs(ry) > STICK_DEAD)
+		z = fmin(fmax(pic.zoom * exp2(-ry * dt / ZOOM_DOUBLE_S), 1), zoom_max());
+	if (zoomed()) {
+		s = pic_scale();
+		if (fabs(lx) > STICK_DEAD)
+			pic.cx += lx * dt * PAN_SCREENS_S * scr_w / s;
+		if (fabs(ly) > STICK_DEAD)
+			pic.cy += ly * dt * PAN_SCREENS_S * scr_w / s;
+		pic_clamp();
+	}
+	if (fabs(z - pic.zoom) > 1e-6) {
+		pic.zoom = z;
+		pic_show();
+	} else if (pic.cx != ocx || pic.cy != ocy) {
+		pic_show();
+	}
 }
 
 static void turn_picture(void)
@@ -1234,7 +1307,7 @@ static void turn_picture(void)
 	ow = pic.w;
 	pic.w = pic.h;
 	pic.h = ow;
-	pic.zoom = 0;
+	pic.zoom = 1;
 	pic.cx = pic.w / 2.0;
 	pic.cy = pic.h / 2.0;
 	pic_show();
@@ -1246,7 +1319,7 @@ static void pic_pan(void)
 	double s, step, t = now_s();
 	double ocx = pic.cx, ocy = pic.cy;
 
-	if (!pic.held || !pic.zoom)
+	if (!pic.held || !zoomed())
 		return;
 	if (t - pic.moved_at < PAN_MS / 1000.0)
 		return;
@@ -1308,12 +1381,12 @@ static void on_button(int b, bool pressed)
 	}
 	if (kind == MEDIA_IMAGE) {
 		switch (b) {
-		case GP_A: zoom_to(pic.zoom + 1); break;
-		case GP_X: zoom_to(pic.zoom - 1); break;
+		case GP_A: zoom_step(1); break;
+		case GP_X: zoom_step(-1); break;
 		case GP_Y: turn_picture(); break;
 		case GP_LEFT:
 		case GP_RIGHT:
-			if (!pic.zoom)
+			if (!zoomed())
 				step_file(b == GP_LEFT ? -1 : 1);
 			else
 				pic_pan();
@@ -1354,8 +1427,9 @@ static void tick(void)
 
 	if (kind == MEDIA_IMAGE) {
 		pic_pan();
+		pic_sticks();
 		status_begin();
-		st->zoom_pct = pic.zoom ? (uint32_t)lrint(pic_scale() * pic.w / pic.ow * 100) : 0;
+		st->zoom_pct = zoomed() ? (uint32_t)lrint(pic_scale() * pic.w / pic.ow * 100) : 0;
 		st->width = (uint32_t)pic.ow;
 		st->height = (uint32_t)pic.oh;
 		status_end();
@@ -1430,10 +1504,14 @@ int main(int argc, char **argv)
 		struct game_msg m;
 		int r;
 
-		poll(&pfd, 1, kind == MEDIA_IMAGE && pic.held ? PAN_MS : 50);
-		while ((r = game_link_recv(&m)) > 0)
+		poll(&pfd, 1, kind == MEDIA_IMAGE && sticks_held() ? STICK_MS :
+			 kind == MEDIA_IMAGE && pic.held ? PAN_MS : 50);
+		while ((r = game_link_recv(&m)) > 0) {
 			if (m.type == GAME_MSG_BUTTON)
 				on_button(m.code, m.pressed);
+			else if (m.type == GAME_MSG_AXIS && m.code < GP_AXIS_COUNT)
+				pic.axes[m.code] = (float)m.value / GAME_AXIS_MAX;
+		}
 		if (r < 0)
 			break;	/* bare_app is gone */
 		tick();

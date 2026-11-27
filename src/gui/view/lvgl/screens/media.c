@@ -98,7 +98,10 @@ static void set_hints(struct media *m)
 	else if (m->s.kind == MEDIA_IMAGE)
 		footer_set(m->hints, "A", tr(S_MEDIA_ZOOM_IN), "X", tr(S_MEDIA_ZOOM_OUT), "Y", tr(S_MEDIA_TURN),
 			   m->s.zoom_pct ? LV_SYMBOL_LEFT LV_SYMBOL_UP LV_SYMBOL_RIGHT : LV_SYMBOL_LEFT LV_SYMBOL_RIGHT,
-			   tr(m->s.zoom_pct ? S_MEDIA_MOVE : S_MEDIA_STEP), NULL);
+			   tr(m->s.zoom_pct ? S_MEDIA_MOVE : S_MEDIA_STEP),
+			   /* the sticks: where the device has a right one, it zooms */
+			   input_axes_present() & GP_BIT(GP_AXIS_RY) ? "R" LV_SYMBOL_UP LV_SYMBOL_DOWN : NULL,
+			   tr(S_BATT_ZOOM), NULL);
 	else
 		footer_set(m->hints, "A",
 			   tr(m->s.state == MEDIA_PAUSED ? S_MEDIA_PLAY
@@ -205,6 +208,17 @@ static void on_input(const struct gp_event *ev, void *ud)
 {
 	struct media *m = ud;
 
+	if (ev->type == GP_EV_AXIS) {
+		/* the sticks are the player's (a picture: the right one zooms,
+		 * the left one moves it; view_input.c lists this screen as one
+		 * whose sticks are no D-pad); pushed, the bars come back */
+		if (ev->value > 0.3f || ev->value < -0.3f) {
+			m->input_ms = now_ms();
+			show(m);
+		}
+		view_video_input(ev);
+		return;
+	}
 	if (ev->type != GP_EV_BUTTON)
 		return;
 	if (ev->code == GP_B) {
