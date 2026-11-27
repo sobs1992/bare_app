@@ -49,7 +49,11 @@ static struct {
 	struct input_stick_tune tune_default;
 	char cal_path[256];
 	uint32_t buttons_present, axes_present;
-	int stick_x, stick_y;	/* -1/0/+1 */
+	struct {
+		int x, y;	/* -1/0/+1, the hysteresis of joy_direction() */
+		bool armed;	/* back in the middle since it was turned on */
+	} dir[INPUT_STICKS];
+	unsigned dpad_sticks;	/* 1 << stick: its directions are the D-pad's */
 	struct ml_timer *repeat;
 	enum gp_button repeat_btn;
 	bool (*raw_query)(bool mouse);
@@ -150,6 +154,9 @@ void input_init(struct mainloop *ml, const struct input_config *cfg, input_cb cb
 	in.cfg = cfg ? *cfg : def;
 	in.cb = cb;
 	in.ud = ud;
+	in.dpad_sticks = 1;	/* the left stick: games get its directions too */
+	for (int s = 0; s < INPUT_STICKS; s++)
+		in.dir[s].armed = true;
 	input_set_stick_tune_default(NULL);
 	motion_init(&in.motion.m);
 	input_set_motion_tune(NULL);
@@ -182,18 +189,60 @@ void input_report_button(enum gp_button b, bool pressed)
 	sync_state();
 }
 
-static void stick_to_dpad(void)
+/* The directions of the sticks that make the D-pad (input_set_dpad_sticks()) */
+static void dpad_update(void)
 {
-	int x = joy_direction(in.stick_x, in.axes[GP_AXIS_LX], in.cfg.stick_press, in.cfg.stick_release);
-	int y = joy_direction(in.stick_y, in.axes[GP_AXIS_LY], in.cfg.stick_press, in.cfg.stick_release);
+	uint32_t v = 0;
+	int s;
 
-	if (x == in.stick_x && y == in.stick_y)
+	for (s = 0; s < INPUT_STICKS; s++) {
+		int x = in.dir[s].x, y = in.dir[s].y;
+
+		if (!(in.dpad_sticks & 1u << s) || !in.dir[s].armed)
+			continue;
+		v |= (x < 0 ? GP_BIT(GP_LEFT) : 0) | (x > 0 ? GP_BIT(GP_RIGHT) : 0) |
+		     (y < 0 ? GP_BIT(GP_UP) : 0) | (y > 0 ? GP_BIT(GP_DOWN) : 0);
+	}
+	if (v == in.virt)
 		return;
-	in.stick_x = x;
-	in.stick_y = y;
-	in.virt = (x < 0 ? GP_BIT(GP_LEFT) : 0) | (x > 0 ? GP_BIT(GP_RIGHT) : 0) |
-		  (y < 0 ? GP_BIT(GP_UP) : 0) | (y > 0 ? GP_BIT(GP_DOWN) : 0);
+	in.virt = v;
 	sync_state();
+}
+
+/* A stick's position as directions, with hysteresis; a stick of the D-pad
+ * that came back to the middle counts from now on */
+static void stick_to_dpad(int s)
+{
+	int x = joy_direction(in.dir[s].x, in.axes[2 * s], in.cfg.stick_press, in.cfg.stick_release);
+	int y = joy_direction(in.dir[s].y, in.axes[2 * s + 1], in.cfg.stick_press, in.cfg.stick_release);
+
+	in.dir[s].x = x;
+	in.dir[s].y = y;
+	if (!x && !y)
+		in.dir[s].armed = true;
+	dpad_update();
+}
+
+void input_set_dpad_sticks(unsigned mask)
+{
+	int s;
+
+	mask &= (1u << INPUT_STICKS) - 1;
+	if (mask == in.dpad_sticks)
+		return;
+	/* one turned on while pushed: not a press until it has been let go */
+	for (s = 0; s < INPUT_STICKS; s++)
+		if ((mask & ~in.dpad_sticks) & 1u << s)
+			in.dir[s].armed = !in.dir[s].x && !in.dir[s].y;
+	in.dpad_sticks = mask;
+	LOGD(TAG, "D-pad sticks: %s%s%s", mask & 1 ? "left" : "", mask == 3 ? ", " : "",
+	     mask & 2 ? "right" : mask ? "" : "none");
+	dpad_update();
+}
+
+unsigned input_dpad_sticks(void)
+{
+	return in.dpad_sticks;
 }
 
 static void set_axis(enum gp_axis a, float value)
@@ -258,8 +307,7 @@ static void publish_stick(int s)
 	}
 	set_axis(2 * s, x);
 	set_axis(2 * s + 1, y);
-	if (s == 0)
-		stick_to_dpad();
+	stick_to_dpad(s);
 }
 
 /* Both axes of a stick move together: the edge and the dead zone are round */

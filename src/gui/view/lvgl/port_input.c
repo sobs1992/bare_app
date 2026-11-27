@@ -30,6 +30,47 @@ static struct {
 	bool back_taken;	/* port_input_take_back() during this key */
 } pi;
 
+/* The first text in obj or under it (the focus in the debug log) */
+static const char *first_text(lv_obj_t *obj)
+{
+	uint32_t i, n;
+
+	if (lv_obj_check_type(obj, &lv_label_class))
+		return lv_label_get_text(obj);
+	n = lv_obj_get_child_count(obj);
+	for (i = 0; i < n; i++) {
+		const char *t = first_text(lv_obj_get_child(obj, (int32_t)i));
+
+		if (t && *t)
+			return t;
+	}
+	return NULL;
+}
+
+static lv_obj_t *focused(void)
+{
+	lv_group_t *g = lv_indev_get_group(pi.indev);
+
+	return g ? lv_group_get_focused(g) : NULL;
+}
+
+/* The focus after a key that moved it: "focus 3/7 Wi-Fi" (tests compare
+ * where the D-pad and the sticks take it) */
+static void log_focus(lv_obj_t *was)
+{
+	lv_group_t *g = lv_indev_get_group(pi.indev);
+	lv_obj_t *f = g ? lv_group_get_focused(g) : NULL;
+	uint32_t i, n = g ? lv_group_get_obj_count(g) : 0;
+	const char *t;
+
+	if (f == was || log_get_level() < LOG_DEBUG)
+		return;
+	for (i = 0; f && i < n && lv_group_get_obj_by_index(g, i) != f; i++)
+		;
+	t = f ? first_text(f) : NULL;
+	LOGD("focus", "%u/%u %s", f ? i + 1 : 0, n, t ? t : "-");
+}
+
 static void read_cb(lv_indev_t *indev, lv_indev_data_t *data)
 {
 	(void)indev;
@@ -76,6 +117,7 @@ static uint32_t to_lv_key(enum ui_key key)
 bool port_input_key(enum ui_key key, bool pressed, bool repeat)
 {
 	uint32_t k = to_lv_key(key);
+	lv_obj_t *was = focused();
 
 	if (!k)
 		return false;
@@ -85,6 +127,7 @@ bool port_input_key(enum ui_key key, bool pressed, bool repeat)
 	pi.back_taken = false;
 	while (pi.count)
 		lv_indev_read(pi.indev);
+	log_focus(was);
 	/* BACK is left to the view core (it closes the screen) unless taken */
 	return key != UI_KEY_BACK || pi.back_taken;
 }

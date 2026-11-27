@@ -110,6 +110,9 @@ void view_notify_backend(enum notify_kind kind, int value);
 void view_on_gamepad(const struct gp_event *ev, void *ud);
 /* Its timers (auto sleep), once the loop is there */
 void view_input_start(void);
+/* The sticks that are the D-pad now: both in menus, what the screen in
+ * front says otherwise (view_input.c, the one list of such screens) */
+void view_sticks_follow(void);
 void view_screen_on(void);
 
 /* view_ctl.c: commands for tests and tools in a FIFO */

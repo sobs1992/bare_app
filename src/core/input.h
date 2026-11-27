@@ -2,9 +2,9 @@
  * Logical gamepad (view thread). Drivers report physical buttons and
  * axes over their whole range (joy_linear()); this module calibrates the
  * sticks (joystick.h: rest position, reach of each half axis, the edge
- * made round, a round dead zone), keeps the state, turns the left stick
- * into a virtual D-pad, adds auto-repeat to directions and hands every
- * change to one listener (the view core).
+ * made round, a round dead zone), keeps the state, turns the sticks into
+ * a virtual D-pad (input_set_dpad_sticks()), adds auto-repeat to directions
+ * and hands every change to one listener (the view core).
  */
 #pragma once
 
@@ -42,7 +42,7 @@ struct gp_event {
 				 * mouse button: 0 left, 1 right, 2 middle */
 	bool pressed;		/* buttons, keys */
 	bool repeat;		/* auto-repeat of a held direction */
-	bool stick;		/* a direction made by the left stick, not the D-pad */
+	bool stick;		/* a direction made by a stick, not the D-pad (input_set_dpad_sticks()) */
 	float value;		/* axes: -1..1 */
 	int dx, dy, wheel;	/* GP_EV_MOUSE_MOVE: counts, wheel clicks (up +) */
 	float mx, my;		/* GP_EV_MOTION: degrees turned, right and down + */
@@ -109,7 +109,7 @@ void input_report_mouse_move(int dx, int dy, int wheel);
 enum gp_button input_key_button(unsigned code);	/* GP_NONE: no button */
 
 uint32_t input_buttons(void);		/* GP_BIT() mask of pressed buttons */
-uint32_t input_buttons_physical(void);	/* ...less the left stick's directions */
+uint32_t input_buttons_physical(void);	/* ...less the sticks' directions */
 float input_axis(enum gp_axis a);	/* calibrated, -1..1 */
 
 /*
@@ -119,6 +119,17 @@ float input_axis(enum gp_axis a);	/* calibrated, -1..1 */
  * and its dead zone and sensitivity (input_set_stick_tune()).
  */
 #define INPUT_STICKS 2
+/*
+ * The sticks whose directions are the D-pad's (bit 1 << stick): presses of
+ * GP_UP... with 'stick' set, with hysteresis (stick_press, stick_release)
+ * and the same auto-repeat as the D-pad's. The left one only from the
+ * start: games get its directions (GAME_BTN_STICK); the view core sets
+ * which in menus and on the screens that take a stick for themselves. A
+ * stick turned on while pushed makes no press until it is let go to the
+ * middle (a game's right stick held when a menu comes).
+ */
+void input_set_dpad_sticks(unsigned mask);
+unsigned input_dpad_sticks(void);
 void input_raw_stick(int stick, float *x, float *y);	/* before calibration */
 bool input_calibration(int stick, struct joy_stick_cal *c);	/* false: none, c the default */
 void input_set_calibration(int stick, const struct joy_stick_cal *c);

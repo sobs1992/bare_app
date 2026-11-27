@@ -140,6 +140,7 @@ static void on_notify(int fd, short revents, void *ud)
 static int prepare(void *ud)
 {
 	uint32_t changed;
+	int next;
 
 	(void)ud;
 	changed = ctx_snapshot(&vcore.snap);
@@ -152,7 +153,10 @@ static int prepare(void *ud)
 		view_route_follow();
 	if (changed)
 		dispatch(changed);
-	return vcore.be->process ? vcore.be->process() : -1;
+	view_sticks_follow();	/* the screen in front may have changed */
+	next = vcore.be->process ? vcore.be->process() : -1;
+	view_sticks_follow();	/* ...or a menu, by the toolkit's timers */
+	return next;
 }
 
 static void close_devices(void)

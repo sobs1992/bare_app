@@ -566,6 +566,36 @@ void view_on_gamepad(const struct gp_event *ev, void *ud)
 								 : -VIEW_VOLUME_STEP);
 	}
 	deliver(ev);
+	view_sticks_follow();	/* a menu shown or gone, a screen of its own sticks */
+}
+
+/* ---- the sticks in menus ------------------------------------------------ */
+
+/*
+ * In the menus the D-pad and both sticks are the same arrows, with the
+ * same auto-repeat: core/input makes the sticks' directions (with
+ * hysteresis, the stick flag set) and repeats them as the D-pad's. The
+ * screens that take a stick for themselves are listed here, and only here:
+ * on them a stick is not the D-pad. The quick menu and the power menu over
+ * them are menus again.
+ */
+#define STICKS_BOTH 3u
+static unsigned screen_sticks(enum screen_id id)
+{
+	switch (id) {
+	case SCREEN_GAME:		/* the game's: the left one's directions too (GAME_BTN_STICK) */
+		return 1u;
+	case SCREEN_INPUT_TEST:		/* under test, their tune and their calibration too */
+	case SCREEN_MEDIA:		/* a picture zoomed and moved by them */
+		return 0u;
+	default:
+		return STICKS_BOTH;
+	}
+}
+
+void view_sticks_follow(void)
+{
+	input_set_dpad_sticks(in_quick() || in_power() ? STICKS_BOTH : screen_sticks(ctx_screen(&vcore.snap)));
 }
 
 /* ---- the power menu ---------------------------------------------------- */

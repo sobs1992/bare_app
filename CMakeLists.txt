@@ -426,5 +426,15 @@ if(CONFIG_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
 				-DGAMES_DIR=${CMAKE_CURRENT_BINARY_DIR}/test-games
 				-DERRORS=${CMAKE_CURRENT_SOURCE_DIR}/data/errors.ini
 				-P ${CMAKE_CURRENT_SOURCE_DIR}/tests/game_log.cmake)
+		# the screens' invariants (ARCHITECTURE.md, "Сетка экранов"):
+		# the sticks as the D-pad in the menus
+		find_package(Python3 COMPONENTS Interpreter QUIET)
+		if(Python3_Interpreter_FOUND AND CONFIG_INPUT_SCRIPT)
+			add_test(NAME ui_nav
+				COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/ui_nav.py
+					$<TARGET_FILE:bare_app> $<TARGET_FILE:fake_game>
+					${CMAKE_CURRENT_BINARY_DIR}/ui_nav)
+			set_tests_properties(ui_nav PROPERTIES TIMEOUT 600)
+		endif()
 	endif()
 endif()
