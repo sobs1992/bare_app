@@ -29,6 +29,9 @@
 
 #define TAG "view"
 
+/* every run of a game a number of its own (view_game_run_id()) */
+static unsigned run_id;
+
 static const char *game_pcm(void);
 
 /* ---- video layer ------------------------------------------------------ */
@@ -484,6 +487,11 @@ void view_video_input(const struct gp_event *ev)
 
 static unsigned minimize_count;
 
+unsigned view_game_run_id(void)
+{
+	return view_game_running() ? run_id : 0;
+}
+
 unsigned view_video_minimize_count(void)
 {
 	return minimize_count;
@@ -726,6 +734,7 @@ int view_video_set(enum video_source src)
 			vcore.route_game = route_use(ROUTE_GAME, true);
 #endif
 		vcore.game = vcore.game_sel;
+		run_id++;	/* this run of a game: a question about closing it is about it */
 		game_active();
 		view_games_publish();
 		mainloop_add_fd(vcore.ml, game_proc_fd(vcore.video_game), POLLIN, on_game, NULL);

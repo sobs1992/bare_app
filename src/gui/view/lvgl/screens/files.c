@@ -23,8 +23,8 @@
  *
  * The editor takes a text file of up to EDIT_MAX bytes in UTF-8, or in
  * Windows-1251 (files_text_encoding(): the Russian games' files; the title
- * says "CP1251", it is saved in it again, a character it has no byte for
- * is refused); another one it does not open, saying why (B11: no letter
+ * always says the encoding, "UTF-8" or "CP1251"; it is saved in it again,
+ * a character it has no byte for is refused); another one it does not open, saying why (B11: no letter
  * lost without a word). The D-pad moves the
  * cursor, A a new line, X erases, Y shows the keyboard (the same keyboard,
  * its keys under the text: B puts them away), F1 saves, B closes
@@ -1290,9 +1290,10 @@ static void editor_title(struct files *f)
 	char t[FILES_NAME_MAX + 48];
 
 	snprintf(t, sizeof(t), "%s%s%s%s%s%s", f->ed_modified ? "*" : "", files_base(f->ed_path),
-		 f->ed_cp1251 ? "  (CP1251)" : "", f->ed_readonly ? "  (" : "",
+		 f->ed_cp1251 ? "  (CP1251)" : "  (UTF-8)", f->ed_readonly ? "  (" : "",
 		 f->ed_readonly ? tr(S_EDITOR_READ_ONLY) : "", f->ed_readonly ? ")" : "");
 	statusbar_set_title(f->bar, LV_SYMBOL_EDIT, t);
+	LOGD("files", "title: %s", t);	/* tests: the encoding said */
 }
 
 static void on_ta_changed(lv_event_t *e)

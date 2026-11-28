@@ -17,6 +17,12 @@ int action_init(void)
 
 void action_deinit(void)
 {
+	struct gui_action a;
+
+	/* actions never taken (posted as the program ends: a game's end, its
+	 * folder for the backup) free their data */
+	while (q && msgq_pop(q, &a))
+		free(a.data);
 	msgq_free(q);
 	q = NULL;
 }

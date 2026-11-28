@@ -141,9 +141,12 @@ static const char *hint_of(const struct controls *c, lv_obj_t *row)
 	for (int a = 0; a < GP_AXIS_COUNT; a++)
 		if (c->axis_rows[a] == row)
 			t = tr(S_CTL_HINT_INVERT);
+	/* a stick's sensitivity: what the stick does in the game, whole (B-1's
+	 * review: nowhere else is it whole); the invert rows say what they do */
 	for (int s = 0; s < INPUT_STICKS; s++)
 		if (c->stick_rows[s] == row)
-			t = tr(S_CTL_HINT_SENS);
+			t = *what(c, s ? GAME_STICK_RIGHT : GAME_STICK_LEFT) ? what(c, s ? GAME_STICK_RIGHT : GAME_STICK_LEFT)
+									  : tr(S_CTL_HINT_SENS);
 	if (row && row == c->gyro_row)
 		t = tr(S_CTL_HINT_GYRO);
 	if (row && row == c->sens_row)
@@ -405,7 +408,7 @@ static void *controls_init(lv_obj_t *parent, lv_obj_t **root)
 		/* the drawing at the left, the list at the right (B7) */
 		uint32_t axes = axes_listed(), present = input_buttons_present();
 		int32_t x = lv_obj_get_style_x(c->list, 0), w = lv_obj_get_style_width(c->list, 0);
-		int32_t pad_w = w * (ui_big() ? 61 : 36) / 100, gap = ui_cell() / 2;
+		int32_t pad_w = w * (ui_big() ? 57 : 36) / 100, gap = ui_cell() / 2;
 
 		c->pad = ui_padmap_create(scr, present ? present : GP_BIT(GP_COUNT) - 1,
 					  axes & (GP_BIT(GP_AXIS_LX) | GP_BIT(GP_AXIS_LY)),
@@ -447,8 +450,10 @@ static void *controls_init(lv_obj_t *parent, lv_obj_t **root)
 			r = c->axis_rows[b] = row_new(c, group);
 			lv_obj_add_event_cb(r, on_key, LV_EVENT_KEY, c);
 			label = name_label(r);
-			lv_label_set_text_fmt(label, "%s: %s", tr(st ? S_RIGHT_STICK : S_LEFT_STICK),
-					      tr(b == GP_AXIS_LX || b == GP_AXIS_RX ? S_INVERT_X : S_INVERT_Y));
+			/* short: the list is beside the drawing (B7); the hint line
+			 * says what the row does */
+			lv_label_set_text_fmt(label, "%s %s", tr(st ? S_CTL_RSTICK : S_CTL_LSTICK),
+					      b == GP_AXIS_LX || b == GP_AXIS_RX ? "X" : "Y");
 			c->axis_values[b] = lv_label_create(r);
 			lv_obj_set_style_text_font(c->axis_values[b], UI_FONT_MID, 0);
 		}
@@ -458,8 +463,7 @@ static void *controls_init(lv_obj_t *parent, lv_obj_t **root)
 		r = c->stick_rows[st] = row_new(c, group);
 		lv_obj_add_event_cb(r, on_key, LV_EVENT_KEY, c);
 		label = name_label(r);
-		lv_label_set_text_fmt(label, "%s: %s", tr(st ? S_RIGHT_STICK : S_LEFT_STICK),
-				      tr(S_STICK_SENS));
+		lv_label_set_text_fmt(label, "%s: %s", tr(st ? S_CTL_RSTICK : S_CTL_LSTICK), tr(S_CTL_SENS_SHORT));
 		c->stick_values[st] = lv_label_create(r);
 		lv_obj_set_style_text_font(c->stick_values[st], UI_FONT_MID, 0);
 	}

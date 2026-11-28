@@ -49,8 +49,8 @@ struct view_state {
 	struct ml_timer *quit_hold;	/* the quit combo is held: warns, then quits */
 	bool quit_down;			/* a press of the quit combo is going on */
 	bool quit_long;			/* ...and has gone past QUIT_TAP_MS: not a tap */
-	uint32_t quick_held;		/* GP_BIT()s down when the quick menu came: their
-					 * releases go where their presses went */
+	uint32_t quick_held;		/* GP_BIT()s down when a menu came: let go where
+					 * they were pressed then, nobody's until let go */
 	struct ml_timer *power_hold;	/* the power key is down: warns, then the power menu */
 	bool power_down;		/* a press of it that counts is going on */
 	bool power_warned;		/* ...and has gone past POWER_SHORT_MS */

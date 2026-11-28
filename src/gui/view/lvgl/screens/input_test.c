@@ -267,11 +267,12 @@ static void show_hint(struct input_test *t)
 	 * room the tuning panel leaves) */
 	lv_obj_set_hidden(t->hint, !*lv_label_get_text(t->hint));
 	if (t->mode == MODE_TUNE && tune_changed(t->sel / TUNE_FIELDS, t->sel % TUNE_FIELDS))
-		footer_set(t->footer, LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, tr(S_CHANGE), "X", tr(S_DEFAULT),
-			   "Y", tr(S_CONTROLS_RESET_ALL), "A", tr(S_SAVE), "B", tr(S_CANCEL), NULL);
+		/* the hints never cut (B-1's review): no arrows (the values
+		 * change by Left, Right as everywhere) */
+		footer_set(t->footer, "X", tr(S_DEFAULT), "Y", tr(S_CONTROLS_RESET_ALL), "A", tr(S_SAVE), "B",
+			   tr(S_CANCEL), NULL);
 	else if (t->mode == MODE_TUNE)
-		footer_set(t->footer, LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, tr(S_CHANGE), "Y", tr(S_CONTROLS_RESET_ALL),
-			   "A", tr(S_SAVE), "B", tr(S_CANCEL), NULL);
+		footer_set(t->footer, "Y", tr(S_CONTROLS_RESET_ALL), "A", tr(S_SAVE), "B", tr(S_CANCEL), NULL);
 	else if (t->mode != MODE_TEST)
 		footer_set(t->footer, "B", tr(S_CANCEL), NULL);
 	else if (t->dot[0] || t->dot[1])

@@ -265,21 +265,77 @@ bool files_utf8_valid(const char *s, size_t n)
 	return true;
 }
 
+/* Windows-1251: a Cyrillic letter (А..я, Ё, ё), its case, a vowel */
+static bool cp_letter(unsigned char c)
+{
+	return c >= 0xc0 || c == 0xa8 || c == 0xb8;
+}
+
+static bool cp_upper(unsigned char c)
+{
+	return (c >= 0xc0 && c <= 0xdf) || c == 0xa8;
+}
+
+static bool cp_vowel(unsigned char c)
+{
+	static const char vowels[] = "\xe0\xe5\xb8\xe8\xee\xf3\xfb\xfd\xfe\xff";	/* а е ё и о у ы э ю я */
+	unsigned char l = cp_upper(c) ? (c == 0xa8 ? 0xb8 : c + 0x20) : c;
+
+	return l && strchr(vowels, l) != NULL;
+}
+
+static bool ascii_letter(unsigned char c)
+{
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+/*
+ * A Russian word as Windows-1251 spells it: three letters or more in a row,
+ * not touching a Latin letter (Latin-1's accented letters sit inside Latin
+ * words: "caf\xe9\xe9\xe9"), with a vowel and a consonant, in one case or
+ * capitalised ("мир", "МИР", "Мир"; KOI8-R read so comes out "рТЙЧЕФ", the
+ * cases the other way round; CP866's letters are not in a row there)
+ */
+static bool russian_word(const unsigned char *p, size_t i, size_t j, size_t n)
+{
+	bool vowel = false, consonant = false, rest_upper = true, rest_lower = true;
+
+	if (j - i < 3 || (i > 0 && ascii_letter(p[i - 1])) || (j < n && ascii_letter(p[j])))
+		return false;
+	for (size_t k = i; k < j; k++) {
+		if (cp_vowel(p[k]))
+			vowel = true;
+		else
+			consonant = true;
+		if (k > i) {
+			rest_upper &= cp_upper(p[k]);
+			rest_lower &= !cp_upper(p[k]);
+		}
+	}
+	return vowel && consonant && (rest_lower || (rest_upper && cp_upper(p[i])));
+}
+
 enum files_text_enc files_text_encoding(const char *s, size_t n)
 {
 	const unsigned char *p = (const unsigned char *)s;
-	int run = 0;
 	bool word = false;
 
 	if (files_utf8_valid(s, n))
 		return FILES_TEXT_UTF8;
-	for (size_t i = 0; i < n; i++) {
+	for (size_t i = 0; i < n; i++)
 		if (!p[i] || p[i] == 0x98)
 			return FILES_TEXT_OTHER;
-		/* a Russian word: three Cyrillic letters in a row (Latin-1's
-		 * accented letters stand alone among Latin ones) */
-		run = p[i] >= 0xc0 || p[i] == 0xa8 || p[i] == 0xb8 ? run + 1 : 0;
-		word |= run >= 3;
+	for (size_t i = 0; i < n && !word;) {
+		size_t j = i;
+
+		while (j < n && cp_letter(p[j]))
+			j++;
+		if (j > i) {
+			word = russian_word(p, i, j, n);
+			i = j;
+		} else {
+			i++;
+		}
 	}
 	return word ? FILES_TEXT_CP1251 : FILES_TEXT_OTHER;
 }

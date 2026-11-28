@@ -35,7 +35,12 @@
  * under the last row drawn that the next one would fit in, a row the list
  * never shows whatever has the focus (reachable()), a bar missing or shown
  * for nothing, a scrolling container that is not a list (ui_list_exempt():
- * the library's tiles) is logged as "ui-check: ...".
+ * the library's tiles) is logged as "ui-check: ...". So is every text, on
+ * the screen and over it (rows, headers, the footer, the hint line, the
+ * notifications, the dialogs), drawn in less room than it needs without
+ * its dots: cut by height (a wrapped label one line high), by width (one
+ * that clips), or sticking out of what holds it (B-1's review: a value cut
+ * to its first line).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,6 +48,8 @@
 
 #include "../widget.h"
 #include "core/log.h"
+/* a label's recolor flag: LVGL's private API */
+#include "src/widgets/label/lv_label_private.h"
 
 #define TAG "ui-check"
 #define LISTS_MAX 32
@@ -762,6 +769,51 @@ static void check_list(struct list *l)
 	}
 }
 
+/* A text drawn whole, or ending in its dots (a name too long for its row) */
+static void check_label(lv_obj_t *obj)
+{
+	const char *t = lv_label_get_text(obj);
+	const lv_font_t *font = lv_obj_get_style_text_font(obj, LV_PART_MAIN);
+	lv_label_long_mode_t mode = lv_label_get_long_mode(obj);
+	int32_t w = lv_obj_get_content_width(obj), h = lv_obj_get_content_height(obj), lh;
+	lv_obj_t *parent = lv_obj_get_parent(obj);
+	lv_point_t need;
+	bool cut;
+
+	bool recolor = ((lv_label_t *)obj)->recolor;
+
+	if (!t || !*t || !font || mode == LV_LABEL_LONG_MODE_SCROLL || mode == LV_LABEL_LONG_MODE_SCROLL_CIRCULAR)
+		return;
+	lh = lv_font_get_line_height(font);
+	lv_text_get_size(&need, t, font, lv_obj_get_style_text_letter_space(obj, 0),
+			 lv_obj_get_style_text_line_space(obj, 0), mode == LV_LABEL_LONG_MODE_WRAP ? w : LV_COORD_MAX,
+			 recolor ? LV_TEXT_FLAG_RECOLOR : LV_TEXT_FLAG_NONE);
+	if (mode == LV_LABEL_LONG_MODE_DOTS)
+		cut = h + 1 < LV_MIN(need.y, lh);	/* dots say it, a line not shown does not */
+	else
+		cut = need.x > w + 1 || need.y > h + 1;
+	if (!cut && parent && !lv_obj_is_scrollable(parent) && lv_obj_get_style_clip_corner(parent, 0) == false) {
+		lv_area_t a, p;
+
+		/* what holds it draws only inside itself */
+		lv_obj_get_coords(obj, &a);
+		lv_obj_get_coords(parent, &p);
+		cut = a.y1 < p.y1 - 1 || a.y2 > p.y2 + 1 || a.x1 < p.x1 - 1 || a.x2 > p.x2 + 1;
+		if (cut) {
+			LOGW(TAG, "screen %d: a text out of what holds it (%d,%d-%d,%d in %d,%d-%d,%d): \"%s\"",
+			     screens_shown(), (int)a.x1, (int)a.y1, (int)a.x2, (int)a.y2, (int)p.x1, (int)p.y1,
+			     (int)p.x2, (int)p.y2, name_of(obj));
+			problems++;
+			return;
+		}
+	}
+	if (cut) {
+		LOGW(TAG, "screen %d: a text cut (%dx%d needs %dx%d): \"%s\"", screens_shown(), (int)w, (int)h,
+		     (int)need.x, (int)need.y, name_of(obj));
+		problems++;
+	}
+}
+
 static void check_tree(lv_obj_t *obj)
 {
 	struct list *l;
@@ -769,6 +821,8 @@ static void check_tree(lv_obj_t *obj)
 
 	if (lv_obj_is_hidden(obj) || lv_obj_get_style_opa(obj, 0) == LV_OPA_TRANSP)
 		return;
+	if (lv_obj_check_type(obj, &lv_label_class))
+		check_label(obj);
 	l = find(obj);
 	if (l && l->mode == M_ROWS) {
 		check_list(l);

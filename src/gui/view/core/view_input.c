@@ -260,21 +260,55 @@ void view_power_off(bool restart)
 	gui_action_post(restart ? ACT_REBOOT : ACT_POWER_OFF, 0);
 }
 
-void view_power_menu(void)
+/*
+ * A menu comes over what had the input (the quick menu, the power menu):
+ * what is held lets go there now, where it was pressed (a game, a screen),
+ * the sticks too, and none of it goes on to the menu as pressed: its
+ * repeats and its release are nobody's (B-1's review: Right held into the
+ * quick menu over a game changed the volume there, and the game never
+ * saw it let go).
+ */
+static void let_go(uint32_t held)
 {
 	static const enum gp_axis axes[] = { GP_AXIS_LX, GP_AXIS_LY, GP_AXIS_RX, GP_AXIS_RY };
 
-	if (!vcore.be->power_show || vcore.locked || vcore.screen_off || vcore.quit_sent || in_power())
-		return;
-	if (vcore.be->quick_show)
-		vcore.be->quick_show(false);
-	/* what is held lets go where it was pressed (a game), the sticks too */
-	vcore.quick_held = input_buttons() & ~GP_BIT(GP_POWER);
+	vcore.quick_held = held;
+	for (int b = 0; b < GP_COUNT; b++) {
+		struct gp_event up = { .type = GP_EV_BUTTON, .code = b, .pressed = false };
+		int key;
+
+		if (!(held & GP_BIT(b)))
+			continue;
+		if (vcore.grab) {
+			vcore.grab(&up, vcore.grab_ud);
+		} else if ((key = button_to_key((enum gp_button)b)) >= 0) {
+			vcore.be->on_key(key, false, false);
+		}
+	}
 	for (size_t i = 0; vcore.grab && i < sizeof(axes) / sizeof(axes[0]); i++) {
 		struct gp_event centre = { .type = GP_EV_AXIS, .code = axes[i] };
 
 		vcore.grab(&centre, vcore.grab_ud);
 	}
+}
+
+/* An event of a button held when a menu came: nobody's until it is let go */
+static bool held_before(const struct gp_event *ev)
+{
+	if (ev->type != GP_EV_BUTTON || !(vcore.quick_held & GP_BIT(ev->code)))
+		return false;
+	if (!ev->pressed)
+		vcore.quick_held &= ~GP_BIT(ev->code);
+	return true;
+}
+
+void view_power_menu(void)
+{
+	if (!vcore.be->power_show || vcore.locked || vcore.screen_off || vcore.quit_sent || in_power())
+		return;
+	if (vcore.be->quick_show)
+		vcore.be->quick_show(false);
+	let_go(input_buttons() & ~GP_BIT(GP_POWER));
 	vcore.be->power_show(true);
 }
 
@@ -542,7 +576,7 @@ void view_on_gamepad(const struct gp_event *ev, void *ud)
 	 * when the screen went off must not stay pressed in a game. */
 	if ((vcore.screen_off || vcore.asleep) && (ev->type == GP_EV_BUTTON ? ev->pressed : ev->value != 0))
 		return;
-	if (lock_input(ev) || power_input(ev))
+	if (lock_input(ev) || held_before(ev) || power_input(ev))
 		return;
 	if (ev->type == GP_EV_BUTTON && !(vcore.grab && vcore.grab_all)) {
 		if (combo && (GP_BIT(ev->code) & combo)) {
@@ -616,10 +650,6 @@ static bool power_input(const struct gp_event *ev)
 {
 	int key;
 
-	if (ev->type == GP_EV_BUTTON && !ev->pressed && (vcore.quick_held & GP_BIT(ev->code))) {
-		vcore.quick_held &= ~GP_BIT(ev->code);
-		return false;
-	}
 	if (!in_power())
 		return false;
 	if (ev->type != GP_EV_BUTTON)
@@ -648,24 +678,15 @@ static bool in_quick(void)
 	return vcore.be->quick_shown && vcore.be->quick_shown();
 }
 
-/* What was held when it came: the game lets go of it (its releases go
- * there later), and the sticks are let go too (the game's stick stays
- * where it was otherwise) */
+/* What was held when it came lets go where it was pressed (let_go()) */
 static void quick_toggle(void)
 {
-	static const enum gp_axis axes[] = { GP_AXIS_LX, GP_AXIS_LY, GP_AXIS_RX, GP_AXIS_RY };
 	bool show = !in_quick();
 
 	if (!vcore.be->quick_show)
 		return;
-	if (show) {
-		vcore.quick_held = input_buttons() & ~vcore.pf->quit_combo;
-		for (size_t i = 0; vcore.grab && i < sizeof(axes) / sizeof(axes[0]); i++) {
-			struct gp_event centre = { .type = GP_EV_AXIS, .code = axes[i] };
-
-			vcore.grab(&centre, vcore.grab_ud);
-		}
-	}
+	if (show)
+		let_go(input_buttons() & ~vcore.pf->quit_combo);
 	vcore.be->quick_show(show);
 }
 
@@ -675,10 +696,6 @@ static bool quick_input(const struct gp_event *ev)
 {
 	int key;
 
-	if (ev->type == GP_EV_BUTTON && !ev->pressed && (vcore.quick_held & GP_BIT(ev->code))) {
-		vcore.quick_held &= ~GP_BIT(ev->code);
-		return false;
-	}
 	if (!in_quick())
 		return false;
 	if (ev->type != GP_EV_BUTTON)

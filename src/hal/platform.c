@@ -1,6 +1,7 @@
 #include "platform.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "core/log.h"
@@ -57,6 +58,11 @@ const struct platform *platform_probe(const char *name)
 	size_t i;
 
 	read_text_file("/proc/device-tree/model", model, sizeof(model));
+#ifdef CONFIG_PLATFORM_PC
+	/* the PC's: a made-up model for the tests (a long one, B-1's review) */
+	if (name && !strncmp(name, "pc", 2) && getenv("BARE_APP_SIM_MODEL"))
+		snprintf(model, sizeof(model), "%s", getenv("BARE_APP_SIM_MODEL"));
+#endif
 	if (name) {
 		for (i = 0; i < ARRAY_SIZE(platforms); i++)
 			if (!strcmp(platforms[i]->name, name))

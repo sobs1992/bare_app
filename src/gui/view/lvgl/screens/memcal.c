@@ -121,10 +121,13 @@ static void ask_start(struct memcal *m, bool resume)
 
 	m->resume = resume;
 	if (view_video_minimized() != VIDEO_NONE) {
-		if (running.def)
+		if (running.def) {
+			/* the one question about closing a game, about this run */
 			snprintf(text, sizeof(text), tr(S_MC_GAME_FMT), game_title(running));
-		else
-			snprintf(text, sizeof(text), "%s", tr(S_MC_OTHER_MINIMISED));
+			ui_close_and_start_text(m->scr, text, do_start, m);
+			return;
+		}
+		snprintf(text, sizeof(text), "%s", tr(S_MC_OTHER_MINIMISED));
 		ui_confirm(m->scr, text, tr(S_CLOSE_AND_START), close_and_start, m);
 		return;
 	}

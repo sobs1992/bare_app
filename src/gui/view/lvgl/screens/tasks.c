@@ -380,29 +380,20 @@ static void set_footer(struct tasks_view *v)
 
 static void on_input(const struct gp_event *ev, void *ud);
 
-/* The question answered: the keys back to the screen */
-static void close_yes(void *ud)
+/* The question gone (answered, or the game ended under it): the keys back
+ * to the screen */
+static void asked(void *ud)
 {
-	view_game_close();
 	view_input_grab(on_input, ud);
 	set_footer(ud);
 }
 
-static void close_no(void *ud)
-{
-	view_input_grab(on_input, ud);
-}
-
 static void ask_close(struct tasks_view *v)
 {
-	char text[256];
-	struct game_ref g = view_game();
-
-	if (!g.def)
+	if (!view_game_run_id())
 		return;
-	snprintf(text, sizeof(text), tr(S_GAME_CLOSE_ASK_FMT), game_title(g));
 	view_input_release(v);	/* the question's keys */
-	ui_confirm_ex(v->scr, text, tr(S_CLOSE), close_yes, close_no, v);
+	ui_close_game(v->scr, false, asked, v);
 }
 
 static void show(struct tasks_view *v, const struct gui_ctx *c)

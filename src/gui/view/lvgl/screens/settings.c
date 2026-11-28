@@ -251,14 +251,66 @@ static void link_fit(struct row *r)
 	lv_point_t name, value, arrow;
 	bool own_line;
 
-	if (!r->obj || !r->arrow)
+	if (!r->obj || !r->value)
 		return;
 	lv_text_get_size(&name, lv_label_get_text(r->name), UI_FONT_MID, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-	lv_text_get_size(&value, lv_label_get_text(r->value), UI_FONT_MID, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-	lv_text_get_size(&arrow, LV_SYMBOL_RIGHT, UI_FONT_MID, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+	lv_text_get_size(&value, lv_label_get_text(r->value), UI_FONT_MID, 0, 0, LV_COORD_MAX,
+			 r->kind == ROW_CLOCK ? LV_TEXT_FLAG_RECOLOR : LV_TEXT_FLAG_NONE);
+	arrow.x = 0;
+	if (r->arrow)
+		lv_text_get_size(&arrow, LV_SYMBOL_RIGHT, UI_FONT_MID, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
 	own_line = name.x + arrow.x + LV_MIN(value.x, LINK_MIN_PX) > w;
 	if (own_line != lv_obj_is_flex_in_new_track(r->value))
 		lv_obj_set_flex_in_new_track(r->value, own_line);
+}
+
+/*
+ * The other values (B-1's review: no text cut by height): information and
+ * an action's own words are read, so they are whole: on the name's line if
+ * they fit there; longer, in the rest of that line over as many lines as
+ * they need (the label as wide as that rest: its height is its lines', the
+ * row as high), or on lines of their own under the name when that takes
+ * fewer lines (or the name leaves less than a third of the row). A choice is one line, as a link
+ * (link_fit(): dots if longer).
+ */
+static void value_fit(struct row *r)
+{
+	int32_t w = lv_obj_get_content_width(r->obj), rest;
+	lv_point_t name, value;
+
+	if (!r->obj || r->kind == ROW_LINK)
+		return;
+	if (r->kind == ROW_CHOICE || r->kind == ROW_SLIDER || r->kind == ROW_CLOCK) {
+		link_fit(r);
+		return;
+	}
+	if (w <= 0)
+		return;		/* not laid out yet: the next update */
+	lv_text_get_size(&name, lv_label_get_text(r->name), lv_obj_get_style_text_font(r->name, 0), 0, 0,
+			 LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+	lv_text_get_size(&value, lv_label_get_text(r->value), lv_obj_get_style_text_font(r->value, 0), 0, 0,
+			 LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+	rest = w - name.x - lv_obj_get_style_pad_column(r->obj, 0);
+	if (value.x <= rest) {
+		lv_obj_set_width(r->value, LV_SIZE_CONTENT);
+		lv_obj_set_flex_in_new_track(r->value, false);
+	} else if (rest >= w / 3 && (value.x + rest - 1) / rest < 1 + (value.x + w - 1) / w) {
+		/* fewer lines beside the name than under it */
+		lv_obj_set_width(r->value, rest);
+		lv_obj_set_flex_in_new_track(r->value, false);
+	} else {
+		lv_obj_set_width(r->value, w);
+		lv_obj_set_flex_in_new_track(r->value, true);
+	}
+	lv_obj_set_style_text_align(r->value, LV_TEXT_ALIGN_RIGHT, 0);
+}
+
+static void values_fit(struct settings *s)
+{
+	lv_obj_update_layout(s->panel);	/* the rows' widths (a category just built) */
+	for (int i = 0; i < R_COUNT; i++)
+		if (s->rows[i].obj && s->rows[i].value)
+			value_fit(&s->rows[i]);
 }
 
 static void set_link(struct row *r, const char *text)
@@ -334,18 +386,11 @@ static void bench_open(void *unused)
 	gui_action_post(ACT_OPEN_SCREEN, SCREEN_GAME);
 }
 
-static void bench_close_and_open(void *unused)
-{
-	view_game_close();	/* the minimised game */
-	bench_open(unused);
-}
-
 /* A game in the video layer: another one is closed first if the player
  * says so (as home asks); the test itself comes back */
 static void bench_start(struct settings *s)
 {
 	struct game_ref bench = { &game_bench, 0 }, running = view_game();
-	char text[256];
 
 	if (view_video_minimized() == VIDEO_NONE || !running.def || game_ref_eq(running, bench)) {
 		if (view_video_minimized() != VIDEO_NONE && !running.def)
@@ -353,9 +398,7 @@ static void bench_start(struct settings *s)
 		bench_open(NULL);
 		return;
 	}
-	snprintf(text, sizeof(text), tr(S_GAME_MINIMIZED_FMT), game_title(running), tr(S_BENCH));
-	ui_confirm(lv_obj_get_screen(s->panel), text, tr(S_CLOSE_AND_START), bench_close_and_open,
-		   NULL);
+	ui_close_and_start(lv_obj_get_screen(s->panel), tr(S_BENCH), bench_open, NULL);
 }
 #endif
 
@@ -604,13 +647,14 @@ static struct row *row_new(struct settings *s, enum row_id id, enum row_kind kin
 					       kind == ROW_LINK ? UI_ROW_LINK : UI_ROW_CHOICE));
 	if (kind == ROW_CLOCK)
 		lv_label_set_recolor(r->value, true);	/* the field edited */
-	if (kind == ROW_LINK) {
-		/* a name (a network's, a device's): cut with dots, the "›" after it */
+	if (kind == ROW_LINK || kind == ROW_CHOICE || kind == ROW_SLIDER || kind == ROW_CLOCK) {
+		/* a name (a network's, a device's), a choice: one line, cut with
+		 * dots (a link's "›" after it); on a line of its own if the name
+		 * leaves too little (link_fit()) */
 		ui_value_one_line(r->value);
 	} else {
 		/* our own words, information: read whole, under the name if
-		 * longer than its line */
-		lv_obj_set_style_max_width(r->value, LV_PCT(100), 0);
+		 * longer than its line (value_fit()) */
 		lv_label_set_long_mode(r->value, LV_LABEL_LONG_MODE_WRAP);
 	}
 	if (kind == ROW_LINK) {
@@ -637,8 +681,15 @@ static struct row *row_new(struct settings *s, enum row_id id, enum row_kind kin
 		lv_slider_set_range(sl, 0, 100 / STEP);
 		r->slider = sl;
 	}
-	if (kind == ROW_INFO)
-		console_row_info(o);	/* a caption, not an item */
+	if (kind == ROW_INFO) {
+		/* a caption, not an item: in the small font too (a long one, a
+		 * model's, takes fewer lines: the rows after the last item fit
+		 * with it in the window) */
+		lv_obj_set_style_text_font(r->name, UI_FONT_SMALL, 0);
+		lv_obj_set_style_text_font(r->value, UI_FONT_SMALL, 0);
+		lv_obj_set_style_min_height(o, 0, 0);
+		console_row_info(o);
+	}
 	else {
 		console_focus_box(o);
 		lv_group_add_obj(s->group, o);
@@ -1262,6 +1313,7 @@ static void settings_update(void *self, const struct gui_ctx *c, uint32_t change
 	if ((changed & (CTX_SETTINGS | CTX_WIFI)) && s->rows[R_STREAM].obj)
 		update_stream(s, c);
 #endif
+	values_fit(s);	/* whole, or one line with dots */
 	/* a row that went away: back to the categories */
 	f = lv_group_get_focused(s->group);
 	if (f && lv_obj_is_hidden(f))

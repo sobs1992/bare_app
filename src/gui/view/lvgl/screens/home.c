@@ -24,7 +24,8 @@
  * close it (invariant 13, as a console's home: "Close the game?", Cancel
  * focused; view_game_close(), the one way every close goes); X on any
  * other tile does nothing. The quick menu's "Close the game" over a game
- * minimises it and asks the same here (home_close_game_ask()), Cancel
+ * minimises it and asks the same over the screen shown then (home for a
+ * game of its tiles: widgets/close_ask.c, ui_close_game_later()), Cancel
  * going back to the game. Picking another entry that needs the video
  * layer (another game) or the games partition (the USB disk) first asks
  * whether to close the minimised one. Home built right after a game was
@@ -234,42 +235,11 @@ static const struct entry *running_entry(void)
 	return &other;
 }
 
-static void close_and_start(void *picked)
+/* "close it and start the other?" answered Close: the minimised one is
+ * closed (widgets/close_ask.c, that run only), then this */
+static void start_picked(void *picked)
 {
-	view_game_close();	/* the minimised game */
 	start(picked);
-}
-
-/* ---- "close the game?" (X on a minimised game's tile) ---------------------- */
-
-static bool close_pending;	/* home_close_game_ask(): asked once home is there */
-
-static void close_yes(void *unused)
-{
-	(void)unused;
-	view_game_close();	/* home is built again: NOTIFY_GAME_ENDED */
-}
-
-static void close_no_back(void *unused)
-{
-	(void)unused;
-	view_game_unminimize();	/* from the game's quick menu: back to it */
-}
-
-static void ask_close_game(lv_obj_t *scr, const struct entry *running, bool from_game)
-{
-	char text[256];
-
-	snprintf(text, sizeof(text), tr(S_GAME_CLOSE_ASK_FMT), entry_text(running));
-	ui_confirm_ex(scr, text, tr(S_CLOSE), close_yes, from_game ? close_no_back : NULL, NULL);
-}
-
-static void ask_close(lv_obj_t *scr, const struct entry *picked, const struct entry *running)
-{
-	char text[256];
-
-	snprintf(text, sizeof(text), tr(S_GAME_MINIMIZED_FMT), entry_text(running), entry_text(picked));
-	ui_confirm(scr, text, tr(S_CLOSE_AND_START), close_and_start, (void *)picked);
 }
 
 static void on_click(lv_event_t *e)
@@ -278,7 +248,8 @@ static void on_click(lv_event_t *e)
 	const struct entry *running = view_video_minimized() != VIDEO_NONE ? running_entry() : NULL;
 
 	if (running && (en->video != VIDEO_NONE || en->needs_games) && en != running) {
-		ask_close(lv_obj_get_screen(lv_event_get_target_obj(e)), en, running);
+		ui_close_and_start(lv_obj_get_screen(lv_event_get_target_obj(e)), entry_text(en), start_picked,
+				   (void *)en);
 		return;
 	}
 	start(en);	/* the same game comes back */
@@ -425,7 +396,7 @@ static void on_key(lv_event_t *e)
 		const struct entry *running = view_video_minimized() != VIDEO_NONE ? running_entry() : NULL;
 
 		if (t >= 0 && running && home->tile_entry[t] == running)
-			ask_close_game(home->scr, running, false);
+			ui_close_game(home->scr, false, NULL, NULL);
 		return;
 	}
 	if (home->library && t >= 0) {
@@ -666,26 +637,6 @@ void home_game_ended(void)
 }
 #endif
 
-/* The quick menu's "Close the game": asked once home is shown (after the
- * screen manager gave the keys to it) */
-static void ask_pending(void *unused)
-{
-	const struct entry *running;
-
-	(void)unused;
-	if (!close_pending || !home)
-		return;
-	close_pending = false;
-	running = view_video_minimized() != VIDEO_NONE ? running_entry() : NULL;
-	if (running)
-		ask_close_game(home->scr, running, true);
-}
-
-void home_close_game_ask(void)
-{
-	close_pending = true;
-}
-
 /* The tiles of the row (home) or of the grid (the library) */
 static lv_obj_t *tiles_area(lv_obj_t *scr, int32_t w, int32_t frame)
 {
@@ -847,10 +798,6 @@ static void *screen_init(lv_obj_t **root, bool library)
 	for (t = 0; !focus && t < home->n_buttons; t++)
 		if (focus_remembered(home->button_entry[t]))
 			focus = home->buttons[t];
-	if (close_pending && minimized_tile) {
-		focus = minimized_tile;	/* the question is about it */
-		lv_async_call(ask_pending, NULL);
-	}
 	{
 		/* a game minimised since home looked last: its tile, as a
 		 * console's home after its Home button (also for a game started

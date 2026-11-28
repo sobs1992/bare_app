@@ -636,9 +636,9 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_FILES_ERR_BIG]   = { "too big for the editor" RU("слишком большой для редактора") },
 	[S_FILES_ERR_BINARY] = { "not a text file" RU("не текстовый файл") },
 	[S_FILES_ERR_BUSY]  = { "busy" RU("занят") },
-	[S_EDITOR_NEWLINE]  = { "New line" RU("Перевод строки") },
+	[S_EDITOR_NEWLINE]  = { "Enter" RU("Ввод") },
 	[S_EDITOR_ERASE]    = { "Erase" RU("Стереть") },
-	[S_EDITOR_KEYBOARD] = { "Keyboard" RU("Клавиатура") },
+	[S_EDITOR_KEYBOARD] = { "Keys" RU("Клавиши") },
 	[S_EDITOR_SAVE]     = { "Save" RU("Сохранить") },
 	[S_EDITOR_CLOSE]    = { "Close" RU("Закрыть") },
 	[S_EDITOR_TYPE]     = { "Type" RU("Ввод") },
@@ -709,7 +709,7 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				     RU("Влево и вправо наоборот во всех играх") },
 	[S_MOTION_HINT_INVERT_Y] = { "Up and down swapped, in every game" RU("Вверх и вниз наоборот во всех играх") },
 	[S_MOTION_CENTRE]   = { "Centre" RU("В центр") },
-	[S_MOTION_CAL_CLEAR] = { "Clear calibration" RU("Сбросить калибровку") },
+	[S_MOTION_CAL_CLEAR] = { "Uncalibrate" RU("Обнулить") },
 	[S_FILES_CARD_ASK]  = { "The games card is read only. Allow writing to it? (while this screen is open)"
 				RU("Карта с играми открыта только для чтения. Разрешить запись на неё? (пока открыт этот экран)") },
 	[S_DOOM_MOVE]       = { "walk, step aside (all the way: run)" RU("ходьба, шаг в сторону (до упора — бег)") },
@@ -966,6 +966,9 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_NOTE_REFUSED]    = { "Pairing refused" RU("Сопряжение отклонено") },
 	[S_NOTE_PAIR_FAILED] = { "Could not pair" RU("Не удалось сопрячь") },
 	[S_NOTE_CONNECT_FAILED] = { "Could not connect" RU("Не удалось подключить") },
+	[S_CTL_LSTICK]      = { "L stick" RU("Л. стик") },
+	[S_CTL_RSTICK]      = { "R stick" RU("П. стик") },
+	[S_CTL_SENS_SHORT]  = { "speed" RU("скорость") },
 };
 
 static int lang = LANG_EN;

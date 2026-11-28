@@ -148,6 +148,9 @@ enum gp_button view_game_minimize_button(void);
 void view_game_close(void);
 /* A game in the layer, in front or minimised */
 bool view_game_running(void);
+/* The game running now, one number a run (started again: another), 0 none:
+ * a question about closing a game is about the run it was asked for */
+unsigned view_game_run_id(void);
 /* A game in front: it takes the gamepad (not minimised) */
 bool view_game_in_front(void);
 /* The minimised game back in front (its screen opened); nothing without one */

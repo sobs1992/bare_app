@@ -242,6 +242,7 @@ if(CONFIG_VIEW_LVGL)
 		src/gui/view/lvgl/widgets/keyboard.c
 		src/gui/view/lvgl/widgets/padmap.c
 		src/gui/view/lvgl/widgets/covers.c
+		src/gui/view/lvgl/widgets/close_ask.c
 		src/gui/view/lvgl/screens/home.c
 	)
 	if(CONFIG_UI_FONT_CYRILLIC)

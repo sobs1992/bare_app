@@ -106,6 +106,7 @@ static void show(enum screen_id id, bool keep_focus, bool keep_quick)
 	if (lv_group_get_focused(sm.group))
 		lv_obj_add_state(lv_group_get_focused(sm.group), LV_STATE_FOCUS_KEY);
 	sm.shown = id;
+	ui_close_game_screen(sm.screen);	/* the quick menu's "Close the game" asks here */
 	if (old)
 		lv_obj_delete(old);
 	if (old_group)

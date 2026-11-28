@@ -24,6 +24,7 @@ struct dialog {
 	void (*on_cancel)(void *ud);
 	void *ud;
 	bool answered;
+	struct dialog **owner;	/* NULLed when it goes (ui_confirm_owned()) */
 };
 
 static int open_dialogs;	/* ui_dialog_open() */
@@ -46,6 +47,8 @@ static void on_delete(lv_event_t *e)
 	struct dialog *d = lv_event_get_user_data(e);
 
 	/* also when the screen is rebuilt under it: its new group is set by then */
+	if (d->owner && *d->owner == d)
+		*d->owner = NULL;
 	lv_group_delete(d->group);
 	open_dialogs--;
 	free(d);
@@ -95,15 +98,15 @@ static void button(lv_obj_t *parent, const char *text, lv_event_cb_t cb, struct 
 	lv_obj_center(label);
 }
 
-void ui_confirm_ex(lv_obj_t *scr, const char *text, const char *ok, void (*on_ok_cb)(void *ud),
-		   void (*on_cancel_cb)(void *ud), void *ud)
+static struct dialog *confirm(lv_obj_t *scr, const char *text, const char *ok, void (*on_ok_cb)(void *ud),
+			      void (*on_cancel_cb)(void *ud), void *ud)
 {
 	struct dialog *d = calloc(1, sizeof(*d));
 	int32_t w = lv_obj_get_width(scr), h = lv_obj_get_height(scr);
 	lv_obj_t *box, *label, *strip, *footer;
 
 	if (!d)
-		return;
+		return NULL;
 	/* tests: the question asked (its first line) */
 	LOGD("dialog", "%.*s / %s", (int)strcspn(text, "\n"), text, ok);
 	open_dialogs++;
@@ -160,6 +163,34 @@ void ui_confirm_ex(lv_obj_t *scr, const char *text, const char *ok, void (*on_ok
 	port_input_set_group(d->group);
 	lv_group_focus_obj(lv_group_get_obj_by_index(d->group, 0));	/* Cancel */
 	lv_obj_add_state(lv_group_get_focused(d->group), LV_STATE_FOCUS_KEY);
+	return d;
+}
+
+void ui_confirm_ex(lv_obj_t *scr, const char *text, const char *ok, void (*on_ok_cb)(void *ud),
+		   void (*on_cancel_cb)(void *ud), void *ud)
+{
+	confirm(scr, text, ok, on_ok_cb, on_cancel_cb, ud);
+}
+
+void ui_confirm_owned(lv_obj_t *scr, const char *text, const char *ok, void (*on_ok_cb)(void *ud),
+		      void (*on_cancel_cb)(void *ud), void *ud, struct dialog **owner)
+{
+	struct dialog *d = confirm(scr, text, ok, on_ok_cb, on_cancel_cb, ud);
+
+	*owner = d;
+	if (d)
+		d->owner = owner;
+}
+
+/* Taken away as Cancel would (its on_cancel called): what it asked about is gone */
+void ui_dialog_cancel(struct dialog *d)
+{
+	if (!d || d->answered)
+		return;
+	LOGD("dialog", "taken away");
+	dialog_close(d);
+	if (d->on_cancel)
+		d->on_cancel(d->ud);
 }
 
 void ui_confirm(lv_obj_t *scr, const char *text, const char *ok, void (*on_ok_cb)(void *ud),

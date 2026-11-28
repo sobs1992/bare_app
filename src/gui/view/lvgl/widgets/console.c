@@ -565,6 +565,11 @@ static void footer_fit(lv_obj_t *footer)
 			continue;
 		lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
 		lv_obj_set_size(label, lo, lv_font_get_line_height(UI_FONT_SMALL));
+		/* B-1's review: the hints are never cut (shorter words, fewer
+		 * hints where too many): the check says which */
+		if (getenv("BARE_APP_UI_CHECK") && *getenv("BARE_APP_UI_CHECK") == '1')
+			LOGW("ui-check", "screen %d: a hint of the footer cut: \"%s\"", screens_shown(),
+			     lv_label_get_text(label));
 	}
 }
 

@@ -468,6 +468,7 @@ static void backend_notify(const struct gui_notify *n)
 		hold(S_POWER_HOLD, n->value);
 		return;
 	case NOTIFY_GAME_ENDED:
+		ui_close_game_ended();	/* a question about it goes */
 #ifdef CONFIG_GAMES
 		home_game_ended();
 #endif

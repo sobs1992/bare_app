@@ -170,10 +170,12 @@ static void change(struct quick *q, int id, int dir)
 	case Q_CLOSE:
 		if (dir || !view_game_in_front())
 			return;
-		/* home asks, on the game's tile: one question for every way */
+		/* asked over the screen under the game (home for a game of its
+		 * tiles, the settings for the stress test): one question for
+		 * every way, about this run of it */
 		quick_show(false);
+		ui_close_game_later();
 		view_video_minimize();
-		home_close_game_ask();
 		gui_action_post(ACT_BACK, 0);
 		break;
 	case Q_POWER:

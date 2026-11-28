@@ -49,6 +49,25 @@ void lock_show(int presses);
 void ui_confirm(lv_obj_t *scr, const char *text, const char *ok, void (*on_ok)(void *ud), void *ud);
 void ui_confirm_ex(lv_obj_t *scr, const char *text, const char *ok, void (*on_ok)(void *ud),
 		   void (*on_cancel)(void *ud), void *ud);
+/* The same, *owner its handle until it goes (NULL then); ui_dialog_cancel():
+ * taken away as Cancel would */
+struct dialog;
+void ui_confirm_owned(lv_obj_t *scr, const char *text, const char *ok, void (*on_ok)(void *ud),
+		      void (*on_cancel)(void *ud), void *ud, struct dialog **owner);
+void ui_dialog_cancel(struct dialog *d);
+/* widgets/close_ask.c: the one question about closing the running game
+ * (invariant 13, B-1's review): about the run it is asked for
+ * (view_game_run_id()), gone with it (ui_close_game_ended()). ui_close_game():
+ * "Close the game?" over scr; from_game: Cancel goes back to it; done(ud)
+ * whenever the question goes (answered or taken away). ui_close_and_start():
+ * "close it and start picked?". ui_close_game_later(): asked over the next
+ * screen shown (the quick menu over a game: the game minimised first) */
+void ui_close_game(lv_obj_t *scr, bool from_game, void (*done)(void *ud), void *ud);
+void ui_close_and_start(lv_obj_t *scr, const char *picked, void (*start)(void *ud), void *ud);
+void ui_close_and_start_text(lv_obj_t *scr, const char *text, void (*start)(void *ud), void *ud);
+void ui_close_game_later(void);
+void ui_close_game_screen(lv_obj_t *scr);
+void ui_close_game_ended(void);
 /* A dialog is up (home is not built again under it by the games' watch) */
 bool ui_dialog_open(void);
 /* widgets/battery.c: the battery as a frame with the percent inside */
@@ -72,9 +91,6 @@ void home_games_changed(void);
 /* NOTIFY_GAME_ENDED: the game in the layer has ended (closed, quit, crashed;
  * minimised too): home or the library built again, its tile as any other */
 void home_game_ended(void);
-/* The quick menu's "Close the game": the game minimised, home asks whether
- * to close it (on its tile, as X there); Cancel goes back to the game */
-void home_close_game_ask(void);
 
 /* widgets/keyboard.c: the one on-screen keyboard (invariant 9). The owner
  * gives it its gamepad input (ui_kb_input(): true if used); done(ud, text)

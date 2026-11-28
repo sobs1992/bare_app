@@ -6,8 +6,9 @@
  * (ctx settings.game_hint, off by default). Games that do not need the
  * triggers leave them for the volume (L2 down, R2 up). F5 (Heroes III
  * with the GO Ultra's keys: F1) minimises the game: it stops in the
- * background, and the same button or its menu entry brings it back. Holding the quit combo (F6) or Quit in the game ends it and comes
- * back here. When the game cannot start or ends with an error the screen
+ * background, and the same button or its menu entry brings it back. The
+ * player closes it from the quick menu (F6) or by X on its minimised
+ * tile (view_game_close()), or by Quit in the game; it comes back here. When the game cannot start or ends with an error the screen
  * says why: the explanation of its launch log's rule (games/game_errors.h)
  * or what its exit status or signal means, the status and where the log
  * is; A starts it again, X shows the end of its log (Up and Down scroll

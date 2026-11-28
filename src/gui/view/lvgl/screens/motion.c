@@ -113,7 +113,9 @@ static void show_step(struct motion_screen *m)
 	if (cal)
 		footer_set(m->footer, "B", tr(S_CANCEL), NULL);
 	else
-		footer_set(m->footer, LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, tr(S_CHANGE), "A", tr(S_CALIBRATE),
+		/* the hints never cut (B-1's review): one word each, no arrows
+		 * (the rows' values change by Left, Right as everywhere) */
+		footer_set(m->footer, "A", tr(S_CALIBRATE),
 			   "X", tr(tune_changed(m->sel) ? S_DEFAULT : S_MOTION_CENTRE), "Y",
 			   tr(S_MOTION_CAL_CLEAR), "B", tr(S_BACK), NULL);
 	ui_hint_set(m->hint, cal ? "" : tr(hints[m->sel]));
