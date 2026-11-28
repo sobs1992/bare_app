@@ -251,13 +251,23 @@ static void bt_action(const struct gui_action *a)
 		LOGI(TAG, "forget %s", a->str);
 		bt_forget(a->str);
 		break;
-	case ACT_BT_ANSWER:
+	case ACT_BT_ANSWER: {
+		bool same;
+
+		/* the answer is about one device's request (str): not another's
+		 * that came meanwhile (B-2's review 12) */
 		c = ctx_lock();
-		if (!a->arg)
+		same = c->bt.request.ask != BT_ASK_NONE && !strcmp(c->bt.request.addr, a->str);
+		if (same && !a->arg)
 			snprintf(cb.cancelled, sizeof(cb.cancelled), "%s", c->bt.request.addr);
 		ctx_unlock(0);
+		if (!same) {
+			LOGI(TAG, "answer for %s: no such request now, nothing said", a->str);
+			break;
+		}
 		bt_answer(a->arg != 0);
 		break;
+	}
 	default:
 		break;
 	}

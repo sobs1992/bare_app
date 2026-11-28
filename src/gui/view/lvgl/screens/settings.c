@@ -499,7 +499,7 @@ static void row_change(struct row *r, int dir)
 		break;
 	case R_REPORT:
 		gui_action_post_str(ACT_REPORT, "");
-		ui_toast(tr(S_REPORT_SAVING));
+		ui_note(LV_SYMBOL_SAVE, UI_NOTE_INFO, tr(S_REPORT_SAVING));
 		break;
 #ifdef CONFIG_GAME_BENCH
 	case R_BENCH:

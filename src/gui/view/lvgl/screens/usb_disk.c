@@ -50,7 +50,7 @@ static void on_input(const struct gp_event *ev, void *ud)
 	now = now_ms();
 	if (computer_has_it(d->state) && (!d->b_at || now - d->b_at > AGAIN_MS)) {
 		d->b_at = now;
-		ui_toast(tr(S_USB_DISK_AGAIN));
+		ui_note(LV_SYMBOL_WARNING, UI_NOTE_WARN, tr(S_USB_DISK_AGAIN));
 		return;
 	}
 	gui_action_post(ACT_BACK, 0);	/* control takes the partition back */

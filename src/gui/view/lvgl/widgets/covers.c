@@ -15,11 +15,19 @@
  * them before (4 MB).
  * ui_cover_make() does one (decoding a 240x240 PNG takes 4-5 ms there),
  * the screens one a timer tick, so that a frame waits for at most one.
+ *
+ * A cover is made again when its file changes (its time or size: a game
+ * installed anew), not when a screen is built again (B-2's review 15: home
+ * built twice at the start decoded every cover twice). One bigger than
+ * COVER_MAX_PX a side (or COVER_MAX_BYTES) is not decoded at all (3000 x
+ * 3000 takes 87 ms on a PC, a stop of the library's scrolling): its tile
+ * keeps its title. A path of any length (read here, decoded from memory).
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <sys/stat.h>
 
 #include "../widget.h"
 #include "core/log.h"
@@ -27,9 +35,13 @@
 #include "src/image/lv_image_decoder_private.h"
 
 #define COVERS_MAX 128
+#define COVER_MAX_PX 1024
+#define COVER_MAX_BYTES (4 * 1024 * 1024)
 
 struct cover {
-	char path[256];
+	char *path;
+	struct timespec mtime;	/* of the file made from */
+	off_t bytes;
 	int32_t size, radius;
 	bool failed;
 	uint32_t used;		/* a counter: the least used goes */
@@ -45,19 +57,31 @@ void ui_covers_screen(void)
 	screen_count++;
 }
 
-static struct cover *find(const char *path, int32_t size, int32_t radius)
-{
-	for (int i = 0; i < COVERS_MAX; i++)
-		if (covers[i].path[0] && covers[i].size == size && covers[i].radius == radius &&
-		    !strcmp(covers[i].path, path))
-			return &covers[i];
-	return NULL;
-}
-
 static void forget(struct cover *c)
 {
 	free((void *)c->img.data);
+	free(c->path);
 	memset(c, 0, sizeof(*c));
+}
+
+/* The one made of path as it is now: made of another file there before,
+ * it goes */
+static struct cover *find(const char *path, int32_t size, int32_t radius)
+{
+	struct stat st;
+
+	for (int i = 0; i < COVERS_MAX; i++)
+		if (covers[i].path && covers[i].size == size && covers[i].radius == radius &&
+		    !strcmp(covers[i].path, path)) {
+			if (stat(path, &st) < 0 || st.st_size != covers[i].bytes ||
+			    st.st_mtim.tv_sec != covers[i].mtime.tv_sec || st.st_mtim.tv_nsec != covers[i].mtime.tv_nsec) {
+				LOGD("covers", "%s changed: made again", path);
+				forget(&covers[i]);
+				return NULL;
+			}
+			return &covers[i];
+		}
+	return NULL;
 }
 
 /* A free place, else the least used one the screen does not show; NULL:
@@ -67,7 +91,7 @@ static struct cover *slot(void)
 	struct cover *least = NULL;
 
 	for (int i = 0; i < COVERS_MAX; i++) {
-		if (!covers[i].path[0])
+		if (!covers[i].path)
 			return &covers[i];
 		if (covers[i].screen != screen_count && (!least || covers[i].used < least->used))
 			least = &covers[i];
@@ -165,28 +189,81 @@ static void scale(uint8_t *out, int32_t size, const uint8_t *src, int32_t w, int
 	}
 }
 
+/* The PNG file whole (its size and sides within the limits): its bytes, NULL not */
+static uint8_t *png_read(const char *path, const struct stat *st, uint32_t *w, uint32_t *h)
+{
+	FILE *f;
+	uint8_t *buf;
+
+	if (st->st_size < 24 || st->st_size > COVER_MAX_BYTES) {
+		LOGW("covers", "%s: %lld bytes: not shown", path, (long long)st->st_size);
+		return NULL;
+	}
+	buf = malloc((size_t)st->st_size);
+	f = fopen(path, "rb");
+	if (!buf || !f || fread(buf, 1, (size_t)st->st_size, f) != (size_t)st->st_size ||
+	    memcmp(buf, "\x89PNG\r\n\x1a\n", 8)) {
+		if (f)
+			fclose(f);
+		free(buf);
+		LOGW("covers", "%s: not a PNG read", path);
+		return NULL;
+	}
+	fclose(f);
+	*w = (uint32_t)buf[16] << 24 | (uint32_t)buf[17] << 16 | (uint32_t)buf[18] << 8 | buf[19];
+	*h = (uint32_t)buf[20] << 24 | (uint32_t)buf[21] << 16 | (uint32_t)buf[22] << 8 | buf[23];
+	if (!*w || !*h || *w > COVER_MAX_PX || *h > COVER_MAX_PX) {
+		LOGW("covers", "%s: %ux%u, more than %d a side: not shown", path, (unsigned)*w, (unsigned)*h,
+		     COVER_MAX_PX);
+		free(buf);
+		return NULL;
+	}
+	return buf;
+}
+
 bool ui_cover_make(const char *path, int32_t size, int32_t radius)
 {
-	char src[sizeof(((struct cover *)0)->path) + 4];
 	lv_image_decoder_args_t args = { .no_cache = true, .stride_align = false };
-	lv_image_decoder_dsc_t dsc;
+	lv_image_decoder_dsc_t dsc = { 0 };
+	lv_image_dsc_t png = { 0 };
 	struct cover *c;
-	uint8_t *px;
+	struct stat st;
+	uint8_t *px, *file = NULL;
+	uint32_t w = 0, h = 0;
 
 	if (find(path, size, radius))
 		return true;
 	c = slot();
 	if (!c)
 		return false;	/* no room: the tile keeps its title */
-	snprintf(c->path, sizeof(c->path), "%s", path);
+	c->path = strdup(path);
+	if (!c->path) {
+		memset(c, 0, sizeof(*c));
+		return false;
+	}
 	c->size = size;
 	c->radius = radius;
 	c->used = ++use_count;
-	snprintf(src, sizeof(src), "A:%s", path);
-	if (lv_image_decoder_open(&dsc, src, &args) != LV_RESULT_OK || !dsc.decoded ||
+	if (stat(path, &st) == 0) {
+		c->mtime = st.st_mtim;
+		c->bytes = st.st_size;
+		file = png_read(path, &st, &w, &h);
+	}
+	if (!file) {
+		c->failed = true;
+		return true;
+	}
+	png.header.magic = LV_IMAGE_HEADER_MAGIC;
+	png.header.cf = LV_COLOR_FORMAT_RAW_ALPHA;
+	png.header.w = w;
+	png.header.h = h;
+	png.data = file;
+	png.data_size = (uint32_t)st.st_size;
+	if (lv_image_decoder_open(&dsc, &png, &args) != LV_RESULT_OK || !dsc.decoded ||
 	    dsc.decoded->header.cf != LV_COLOR_FORMAT_ARGB8888) {
 		if (dsc.decoded)
 			lv_image_decoder_close(&dsc);
+		free(file);
 		LOGW("covers", "%s: not decoded", path);
 		c->failed = true;
 		return true;
@@ -194,12 +271,15 @@ bool ui_cover_make(const char *path, int32_t size, int32_t radius)
 	px = malloc((size_t)size * size * 4);
 	if (!px) {
 		lv_image_decoder_close(&dsc);
+		free(file);
 		c->failed = true;
 		return true;
 	}
 	scale(px, size, dsc.decoded->data, dsc.decoded->header.w, dsc.decoded->header.h,
 	      dsc.decoded->header.stride, radius);
 	lv_image_decoder_close(&dsc);
+	free(file);
+	LOGD("covers", "made %s", path);
 	c->img.header.magic = LV_IMAGE_HEADER_MAGIC;
 	c->img.header.cf = LV_COLOR_FORMAT_ARGB8888;
 	c->img.header.w = (uint32_t)size;
@@ -208,11 +288,4 @@ bool ui_cover_make(const char *path, int32_t size, int32_t radius)
 	c->img.data_size = (uint32_t)size * size * 4;
 	c->img.data = px;
 	return true;
-}
-
-void ui_covers_drop(void)
-{
-	for (int i = 0; i < COVERS_MAX; i++)
-		if (covers[i].path[0])
-			forget(&covers[i]);
 }

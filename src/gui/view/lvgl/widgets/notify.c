@@ -8,9 +8,15 @@
  * UI_COLOR_BG: 17.8:1).
  *
  * Three kinds:
- *   a message   an icon and one line (the middle font; longer: the small
- *               one; longer still: cut with dots), or a line and a detail
- *               under it in the small font (a path to read: the report's)
+ *   a message   an icon and the text. The application's own words are
+ *               never cut (B-2's review 3): one line in the middle font,
+ *               else up to two lines in the small one ("\n" in the text
+ *               breaks it there); a text that does not fit even so is a
+ *               fault of the text ("ui-check: a notification cut"). A name
+ *               of somebody else's (a network, a device, a file, a path)
+ *               goes where the text says "%s", else on a line under it,
+ *               and it is the only thing ever shortened: in its middle,
+ *               "abc…xyz", until the whole fits in two lines
  *   a level     the volume: the output's icon (the loudspeaker as the
  *               status bar draws it, headphones, Bluetooth), a bar, the number
  *   a hold      a key held (the power menu): an icon, a line, a bar that
@@ -19,7 +25,12 @@
  * changes the plate in place (the volume key held), a message shown is put
  * back at the head of the queue and comes again after it. Messages wait
  * in turn (QUEUE_MAX, the oldest dropped); one the same as the one shown
- * or waiting is not said twice.
+ * or waiting is not said twice. While the on-screen keyboard is open
+ * (ui_note_keyboard()) messages wait (a plate would cover the field): one
+ * shown goes back to the queue, they come once it closes; a level and a
+ * hold come as ever (the player pressed for them). ui_note_drop(): a
+ * message taken back (shown or waiting), as "X again: forget ..." when
+ * what it asks about is gone.
  *
  * The game's hint (the controls when a game starts) is not a notification:
  * a card of several lines at the bottom, with the same look.
@@ -28,6 +39,7 @@
  * is said ("ui-check: a notification ..."); every plate shown is logged at
  * the debug level ("note: ...") for the tests.
  */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -39,6 +51,7 @@
 #define QUEUE_MAX 4
 #define WIDTH_CELLS 20
 #define CARD_MS 2500
+#define NAME_MIN 4		/* a name shortened keeps at least so many characters */
 #define NOTE_BORDER lv_color_hex(0x3d4451)
 
 enum note_kind { NOTE_NONE, NOTE_MSG, NOTE_LEVEL, NOTE_HOLD };
@@ -47,8 +60,8 @@ struct note {
 	enum note_kind kind;
 	enum ui_note_tone tone;
 	char symbol[8];
-	char text[192];
-	char detail[160];
+	char text[320];		/* the application's words, "%s" where the name goes */
+	char name[256];		/* somebody else's, "" none */
 	int ms;
 	int percent;		/* level */
 	int sink;		/* level: enum audio_sink */
@@ -60,6 +73,7 @@ static struct {
 	lv_timer_t *timer;
 	struct note queue[QUEUE_MAX];
 	int queued;
+	int keyboards;		/* open: messages wait */
 	lv_obj_t *card;
 	lv_timer_t *card_timer;
 	int check;	/* BARE_APP_UI_CHECK: -1 not read yet */
@@ -95,14 +109,166 @@ static int32_t text_w(const char *text, const lv_font_t *font)
 	return size.x;
 }
 
-/* A line in the room left: the middle font, else the small one, else cut */
-static lv_obj_t *line(lv_obj_t *parent, const char *text, int32_t room, bool small_only)
+/* Lines text takes in w pixels of font (wrapped at words, "\n" too) */
+static int lines_in(const char *text, const lv_font_t *font, int32_t w)
+{
+	lv_point_t size;
+	int32_t lh = lv_font_get_line_height(font);
+
+	lv_text_get_size(&size, text, font, 0, 0, w, LV_TEXT_FLAG_NONE);
+	return (int)((size.y + lh / 2) / lh);
+}
+
+/* UTF-8 characters of s */
+static int chars(const char *s)
+{
+	int c = 0;
+
+	for (; *s; s++)
+		c += ((unsigned char)*s & 0xc0) != 0x80;
+	return c;
+}
+
+/* Byte offset of character k of s */
+static size_t at_char(const char *s, int k)
+{
+	size_t i = 0;
+
+	for (; s[i] && k > 0; k--)
+		do
+			i++;
+		while (s[i] && ((unsigned char)s[i] & 0xc0) == 0x80);
+	return i;
+}
+
+/* The name as shown: keep < 0 whole, else that many of its characters,
+ * half from its start and half from its end around "…" */
+static void shorten(char *out, size_t size, const char *name, int keep)
+{
+	int all = chars(name);
+	size_t head, tail;
+
+	if (keep < 0 || keep >= all) {
+		snprintf(out, size, "%s", name);
+		return;
+	}
+	head = at_char(name, (keep + 1) / 2);
+	tail = at_char(name, all - keep / 2);
+	snprintf(out, size, "%.*s\xe2\x80\xa6%s", (int)head, name, name + tail);
+}
+
+/* The text with the name (shortened to keep characters, < 0 whole) in it:
+ * where it says "%s", else on a line of its own under it */
+static void compose(char *out, size_t size, const struct note *m, int keep)
+{
+	char nm[sizeof(m->name) + 4];
+	const char *slot = strstr(m->text, "%s");
+
+	if (!m->name[0]) {
+		snprintf(out, size, "%s", m->text);
+		return;
+	}
+	shorten(nm, sizeof(nm), m->name, keep);
+	if (slot)
+		snprintf(out, size, "%.*s%s%s", (int)(slot - m->text), m->text, nm, slot + 2);
+	else
+		snprintf(out, size, "%s\n%s", m->text, nm);
+}
+
+/* The message's text as it is shown in room: its font, its lines (1, 2;
+ * 3 = it did not fit even with the name at its shortest), the text */
+struct laid {
+	const lv_font_t *font;
+	int lines;
+	int32_t w;
+	char text[sizeof(((struct note *)0)->text) + sizeof(((struct note *)0)->name) + 8];
+};
+
+static void lay_out(const struct note *m, int32_t room, struct laid *l)
+{
+	int lo, hi;
+
+	compose(l->text, sizeof(l->text), m, -1);
+	if (!strchr(l->text, '\n') && text_w(l->text, UI_FONT_MID) <= room) {
+		l->font = UI_FONT_MID;
+		l->lines = 1;
+		l->w = text_w(l->text, UI_FONT_MID);
+		return;
+	}
+	l->font = UI_FONT_SMALL;
+	if (lines_in(l->text, l->font, room) > 2 && m->name[0]) {
+		/* the name shorter, in its middle: the most of it that fits */
+		lo = NAME_MIN;
+		hi = chars(m->name) - 1;
+		compose(l->text, sizeof(l->text), m, lo);
+		if (lines_in(l->text, l->font, room) <= 2) {
+			while (lo < hi) {
+				int mid = (lo + hi + 1) / 2;
+
+				compose(l->text, sizeof(l->text), m, mid);
+				if (lines_in(l->text, l->font, room) <= 2)
+					lo = mid;
+				else
+					hi = mid - 1;
+			}
+			compose(l->text, sizeof(l->text), m, lo);
+		}
+	}
+	l->lines = lines_in(l->text, l->font, room);
+	if (l->lines == 1) {
+		l->w = text_w(l->text, l->font);
+		return;
+	}
+	/* two lines as even as they go: the narrowest width that keeps them two */
+	lo = room / 2;
+	hi = room;
+	if (l->lines == 2)
+		while (lo < hi) {
+			int32_t mid = (lo + hi) / 2;
+
+			if (lines_in(l->text, l->font, mid) <= 2)
+				hi = mid;
+			else
+				lo = mid + 1;
+		}
+	l->w = l->lines == 2 ? hi : room;
+	if (l->lines > 2)
+		l->lines = 3;
+}
+
+/* The message's label in the room left */
+static lv_obj_t *message(lv_obj_t *parent, const struct note *m, int32_t room)
+{
+	lv_obj_t *label = lv_label_create(parent);
+	struct laid l;
+	int32_t lh;
+
+	lay_out(m, room, &l);
+	lh = lv_font_get_line_height(l.font);
+	lv_obj_set_style_text_font(label, l.font, 0);
+	lv_obj_set_style_text_color(label, lv_color_white(), 0);
+	lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
+	lv_label_set_long_mode(label, l.lines > 2 ? LV_LABEL_LONG_MODE_DOTS : LV_LABEL_LONG_MODE_WRAP);
+	lv_obj_set_size(label, l.w, LV_MIN(l.lines, 2) * lh);
+	lv_label_set_text(label, l.text);
+	if (l.lines > 2 && checking())
+		LOGW("ui-check", "screen %d: a notification cut (more than two lines of %d px): \"%s\"",
+		     screens_shown(), (int)room, l.text);
+	for (char *c = l.text; *c; c++)
+		if (*c == '\n')
+			*c = '/';
+	LOGI("note", "message: %s%s", l.text, l.font == UI_FONT_MID ? "" : l.lines == 1 ? " [small]" : " [small, 2]");
+	return label;
+}
+
+/* A line of a hold (the application's: never cut) */
+static lv_obj_t *line(lv_obj_t *parent, const char *text, int32_t room)
 {
 	lv_obj_t *l = lv_label_create(parent);
-	const lv_font_t *font = small_only ? UI_FONT_SMALL : UI_FONT_MID;
+	const lv_font_t *font = UI_FONT_MID;
 	int32_t w = text_w(text, font);
 
-	if (w > room && !small_only) {
+	if (w > room) {
 		font = UI_FONT_SMALL;
 		w = text_w(text, font);
 	}
@@ -214,7 +380,7 @@ static void level_set(void)
 	lv_bar_set_value(n.bar, n.cur.percent, LV_ANIM_OFF);
 	lv_snprintf(num, sizeof(num), "%d", n.cur.percent);
 	ui_set_text(n.value, num);
-	LOGD("note", "level %d sink %d", n.cur.percent, n.cur.sink);
+	LOGI("note", "level %d sink %d", n.cur.percent, n.cur.sink);
 }
 
 static void bar_style(lv_obj_t *bar)
@@ -247,12 +413,10 @@ static void show(const struct note *what)
 		level_set();
 		break;
 	case NOTE_HOLD: {
-		lv_obj_t *l;
 		int32_t bar_w = 5 * ui_cell();
 
 		n.icon = ui_icon_slot_create(n.box, UI_FONT_MID, n.cur.symbol);
-		l = line(n.box, n.cur.text, room - bar_w - ui_icon_gap(), false);
-		(void)l;
+		line(n.box, n.cur.text, room - bar_w - ui_icon_gap());
 		n.bar = lv_bar_create(n.box);
 		bar_style(n.bar);
 		lv_obj_set_size(n.bar, bar_w, ui_px(8));
@@ -264,19 +428,7 @@ static void show(const struct note *what)
 	default:
 		n.icon = ui_icon_slot_create(n.box, UI_FONT_MID, n.cur.symbol);
 		lv_obj_set_style_text_color(n.icon, tone_color(n.cur.tone), 0);
-		if (n.cur.detail[0]) {
-			lv_obj_t *col = lv_obj_create(n.box);
-
-			lv_obj_remove_style_all(col);
-			lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-			lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
-			lv_obj_set_scrollable(col, false);
-			line(col, n.cur.text, room, true);
-			line(col, n.cur.detail, room, true);
-		} else {
-			line(n.box, n.cur.text, room, false);
-		}
-		LOGD("note", "message: %s%s%s", n.cur.text, n.cur.detail[0] ? " / " : "", n.cur.detail);
+		message(n.box, &n.cur, room);
 		break;
 	}
 	place();
@@ -291,7 +443,7 @@ static void show_next(void)
 {
 	struct note next;
 
-	if (!n.queued)
+	if (!n.queued || n.keyboards)
 		return;
 	next = n.queue[0];
 	memmove(n.queue, n.queue + 1, (size_t)(n.queued - 1) * sizeof(n.queue[0]));
@@ -300,7 +452,7 @@ static void show_next(void)
 }
 
 /* A message shown goes back to the head of the queue (a level or a hold
- * comes in front of it) */
+ * comes in front of it, the keyboard opens) */
 static void put_back(void)
 {
 	if (n.cur.kind != NOTE_MSG)
@@ -314,16 +466,16 @@ static void put_back(void)
 
 static bool same(const struct note *a, const struct note *b)
 {
-	return a->kind == b->kind && !strcmp(a->text, b->text) && !strcmp(a->detail, b->detail);
+	return a->kind == b->kind && !strcmp(a->text, b->text) && !strcmp(a->name, b->name);
 }
 
-void ui_note_full(const char *symbol, enum ui_note_tone tone, const char *text, const char *detail, int ms)
+void ui_note_ex(const char *symbol, enum ui_note_tone tone, const char *text, const char *name, int ms)
 {
 	struct note m = { .kind = NOTE_MSG, .tone = tone, .ms = ms > 0 ? ms : MSG_MS };
 
 	lv_snprintf(m.symbol, sizeof(m.symbol), "%s", symbol ? symbol : LV_SYMBOL_BELL);
 	lv_snprintf(m.text, sizeof(m.text), "%s", text ? text : "");
-	lv_snprintf(m.detail, sizeof(m.detail), "%s", detail ? detail : "");
+	lv_snprintf(m.name, sizeof(m.name), "%s", name ? name : "");
 	if (n.cur.kind == NOTE_MSG && same(&n.cur, &m)) {
 		lv_timer_reset(n.timer);	/* said again: for its time again */
 		return;
@@ -331,10 +483,12 @@ void ui_note_full(const char *symbol, enum ui_note_tone tone, const char *text, 
 	for (int i = 0; i < n.queued; i++)
 		if (same(&n.queue[i], &m))
 			return;
-	if (n.cur.kind == NOTE_NONE) {
+	if (n.cur.kind == NOTE_NONE && !n.keyboards) {
 		show(&m);
 		return;
 	}
+	if (n.keyboards)
+		LOGD("note", "waits for the keyboard: %s", m.text);
 	if (n.queued == QUEUE_MAX) {
 		memmove(n.queue, n.queue + 1, (QUEUE_MAX - 1) * sizeof(n.queue[0]));
 		n.queued--;
@@ -344,7 +498,39 @@ void ui_note_full(const char *symbol, enum ui_note_tone tone, const char *text, 
 
 void ui_note(const char *symbol, enum ui_note_tone tone, const char *text)
 {
-	ui_note_full(symbol, tone, text, NULL, 0);
+	ui_note_ex(symbol, tone, text, NULL, 0);
+}
+
+void ui_note_drop(const char *text, const char *name)
+{
+	struct note m = { .kind = NOTE_MSG };
+
+	lv_snprintf(m.text, sizeof(m.text), "%s", text ? text : "");
+	lv_snprintf(m.name, sizeof(m.name), "%s", name ? name : "");
+	for (int i = 0; i < n.queued; i++)
+		if (same(&n.queue[i], &m)) {
+			memmove(n.queue + i, n.queue + i + 1, (size_t)(n.queued - i - 1) * sizeof(n.queue[0]));
+			n.queued--;
+			i--;
+		}
+	if (n.cur.kind == NOTE_MSG && same(&n.cur, &m)) {
+		LOGD("note", "taken back: %s", m.text);
+		box_delete();
+		show_next();
+	}
+}
+
+void ui_note_keyboard(bool open)
+{
+	if (open) {
+		if (!n.keyboards++ && n.cur.kind == NOTE_MSG) {
+			put_back();
+			box_delete();
+		}
+		return;
+	}
+	if (n.keyboards && !--n.keyboards && n.cur.kind == NOTE_NONE)
+		show_next();
 }
 
 void ui_note_volume(int percent, enum audio_sink sink)
@@ -379,30 +565,6 @@ void ui_note_hold(const char *symbol, const char *text, int ms)
 	lv_snprintf(m.text, sizeof(m.text), "%s", text);
 	put_back();
 	show(&m);
-}
-
-/* "<symbol>  text\ndetail": the symbol (a private-use character, U+F000..)
- * as the icon, a second line as the detail */
-void ui_toast(const char *text)
-{
-	const unsigned char *u = (const unsigned char *)text;
-	char sym[8] = "", buf[192], *nl;
-	enum ui_note_tone tone = UI_NOTE_INFO;
-
-	if (u[0] == 0xEF && u[1] && u[2]) {
-		memcpy(sym, text, 3);
-		sym[3] = '\0';
-		text += 3;
-		while (*text == ' ')
-			text++;
-		tone = !strcmp(sym, LV_SYMBOL_WARNING) ? UI_NOTE_WARN : !strcmp(sym, LV_SYMBOL_OK) ? UI_NOTE_OK
-											     : UI_NOTE_INFO;
-	}
-	lv_snprintf(buf, sizeof(buf), "%s", text);
-	nl = strchr(buf, '\n');
-	if (nl)
-		*nl++ = '\0';
-	ui_note_full(sym[0] ? sym : NULL, tone, buf, nl, 0);
 }
 
 /* ---- the game's hint: a card at the bottom ------------------------------- */
@@ -457,4 +619,5 @@ void ui_note_deinit(void)
 	box_delete();
 	card_delete();
 	n.queued = 0;
+	n.keyboards = 0;
 }

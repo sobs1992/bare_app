@@ -36,8 +36,12 @@ static const char *first_text(lv_obj_t *obj)
 {
 	uint32_t i, n;
 
-	if (lv_obj_check_type(obj, &lv_label_class))
-		return lv_label_get_text(obj);
+	if (lv_obj_check_type(obj, &lv_label_class)) {
+		const char *t = lv_label_get_text(obj);
+
+		/* an icon (a symbol of U+F000.., its slot): the words after it */
+		return t && (unsigned char)t[0] == 0xEF && strlen(t) <= 4 ? NULL : t;
+	}
 	n = lv_obj_get_child_count(obj);
 	for (i = 0; i < n; i++) {
 		const char *t = first_text(lv_obj_get_child(obj, (int32_t)i));
@@ -70,6 +74,22 @@ static void log_focus(lv_obj_t *was)
 		;
 	t = f ? first_text(f) : NULL;
 	LOGD("focus", "%u/%u %s", f ? i + 1 : 0, n, t ? t : "-");
+}
+
+/* "where: screen 3, focus 2/9 "Wi-Fi", dialog 0, quick menu 0" at the info
+ * level (the FIFO's "where": a tool checks where it got) */
+void port_input_where(void)
+{
+	lv_group_t *g = lv_indev_get_group(pi.indev);
+	lv_obj_t *f = g ? lv_group_get_focused(g) : NULL;
+	uint32_t i, n = g ? lv_group_get_obj_count(g) : 0;
+	const char *t;
+
+	for (i = 0; f && i < n && lv_group_get_obj_by_index(g, i) != f; i++)
+		;
+	t = ui_where_text() ? ui_where_text() : f ? first_text(f) : NULL;
+	LOGI("where", "screen %d, focus %u/%u \"%s\", dialog %d, quick menu %d", screens_shown(), f ? i + 1 : 0, n,
+	     t ? t : "-", ui_dialog_open(), quick_shown());
 }
 
 static void read_cb(lv_indev_t *indev, lv_indev_data_t *data)

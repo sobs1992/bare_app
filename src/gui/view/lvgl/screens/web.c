@@ -141,10 +141,11 @@ static void web_update(void *self, const struct gui_ctx *c, uint32_t changed)
 	if (w->made_wait && c->web.made >= w->made_wait) {
 		w->made_wait = 0;
 		if (c->web.made_ok) {
-			ui_toast(tr(S_WEB_PIN_MADE));
+			ui_note(LV_SYMBOL_OK, UI_NOTE_OK, tr(S_WEB_PIN_MADE));
 		} else {
-			snprintf(why, sizeof(why), "%s: %s", tr(S_WEB_PIN_FAILED), c->web.why);
-			ui_toast(why);
+			/* the system's words: shortened if long */
+			snprintf(why, sizeof(why), "%s: %%s", tr(S_WEB_PIN_FAILED));
+			ui_note_ex(LV_SYMBOL_WARNING, UI_NOTE_WARN, why, c->web.why, 0);
 		}
 	}
 	/* the server's state where the platform runs it */

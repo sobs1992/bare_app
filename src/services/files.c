@@ -292,13 +292,11 @@ static bool ascii_letter(unsigned char c)
 /*
  * A Russian word as Windows-1251 spells it: three letters or more in a row,
  * not touching a Latin letter (Latin-1's accented letters sit inside Latin
- * words: "caf\xe9\xe9\xe9"), with a vowel and a consonant, in one case or
- * capitalised ("мир", "МИР", "Мир"; KOI8-R read so comes out "рТЙЧЕФ", the
- * cases the other way round; CP866's letters are not in a row there)
+ * words: "caf\xe9\xe9\xe9"), with a vowel and a consonant
  */
 static bool russian_word(const unsigned char *p, size_t i, size_t j, size_t n)
 {
-	bool vowel = false, consonant = false, rest_upper = true, rest_lower = true;
+	bool vowel = false, consonant = false;
 
 	if (j - i < 3 || (i > 0 && ascii_letter(p[i - 1])) || (j < n && ascii_letter(p[j])))
 		return false;
@@ -307,37 +305,133 @@ static bool russian_word(const unsigned char *p, size_t i, size_t j, size_t n)
 			vowel = true;
 		else
 			consonant = true;
-		if (k > i) {
-			rest_upper &= cp_upper(p[k]);
-			rest_lower &= !cp_upper(p[k]);
-		}
 	}
-	return vowel && consonant && (rest_lower || (rest_upper && cp_upper(p[i])));
+	return vowel && consonant;
 }
 
+/* Windows-1251's Cyrillic letters that are not Russian (Ukrainian,
+ * Belarusian, Serbian, Macedonian): 0x80..0xBF less Ё ё and the signs */
+static bool cp_other_letter(unsigned char c)
+{
+	static const unsigned char other[] = {
+		0x80, 0x81, 0x83, 0x8a, 0x8c, 0x8d, 0x8e, 0x8f, 0x90, 0x9a, 0x9c, 0x9d, 0x9e, 0x9f,
+		0xa1, 0xa2, 0xa3, 0xa5, 0xaa, 0xaf, 0xb2, 0xb3, 0xb4, 0xbc, 0xbd, 0xbe, 0xbf,
+	};
+
+	return memchr(other, c, sizeof(other)) != NULL;
+}
+
+/* How often a Russian letter is (per 10 000 letters, Ё as Е): of а..я */
+static const uint16_t ru_freq[32] = {
+	801, 159, 454, 170, 298, 845, 94, 165, 735, 121, 349, 440, 321, 670, 1097, 281,
+	473, 547, 626, 262, 26, 97, 48, 144, 73, 36, 4, 190, 174, 32, 64, 201,
+};
+
+/* а..я as 0..31 of a byte read as Windows-1251 / as KOI8-R; -1 not one */
+static int cp_index(unsigned char c)
+{
+	if (c >= 0xc0)
+		return (c - 0xc0) & 31;
+	return c == 0xa8 || c == 0xb8 ? 5 : -1;
+}
+
+static int koi_index(unsigned char c)
+{
+	/* KOI8-R 0xC0..0xDF: ю а б ц д е ф г х и й к л м н о п я р с т у ж в ь ы з ш э щ ч ъ */
+	static const int8_t order[32] = { 30, 0, 1, 22, 4, 5, 20, 3, 21, 8, 9, 10, 11, 12, 13, 14,
+					  15, 31, 16, 17, 18, 19, 6, 2, 28, 27, 7, 24, 29, 25, 23, 26 };
+
+	if (c >= 0xc0)
+		return order[c & 31];
+	return c == 0xa3 || c == 0xb3 ? 5 : -1;
+}
+
+/* How Russian the letters of the text are read one way: the mean of their
+ * frequencies' logarithms (whole bits, times 1000), INT32_MIN none */
+static int32_t russianness(const unsigned char *p, size_t n, int (*index)(unsigned char))
+{
+	int64_t sum = 0;
+	size_t letters = 0;
+
+	for (size_t i = 0; i < n; i++) {
+		int k = index(p[i]);
+
+		if (k < 0)
+			continue;
+		/* log2 by its bits: enough to tell the readings apart */
+		for (unsigned f = ru_freq[k] + 1u; f > 1; f >>= 1)
+			sum += 1000;
+		letters++;
+	}
+	return letters ? (int32_t)(sum / (int64_t)letters) : INT32_MIN;
+}
+
+/*
+ * Windows-1251 or not (B-2's review 5). Every Cyrillic word of a Russian
+ * text read as Windows-1251 is in lower case or capitalised; KOI8-R read so
+ * has its cases the other way round ("ьФП ФЕЛУФ": a word with its first
+ * letter small and the rest capital, more capitals than small letters),
+ * CP866 splits its letters, MacCyrillic's capitals are signs or letters of
+ * other languages there. So it is Windows-1251 if
+ *   - no NUL, no 0x98 (the one byte it leaves out), no letter of another
+ *     language touching a Russian one, no capital of MacCyrillic (a byte
+ *     0x80..0x9F starting a word of small letters) while no word of it is
+ *     capitalised, and
+ *   - a Russian word (russian_word()) is there, no word is the other way
+ *     round (three letters or more, the first small, the rest capitals),
+ *     at most a tenth of its words in no case of Russian's ("МГц" is one),
+ *     and at most half of its Cyrillic letters are capitals, or none is
+ *     small (a title); a text in one case only reads more Russian so than
+ *     as KOI8-R, whose other case it would be ("УПИТБОЕОЙЕ ЙЗТЩ" is
+ *     "сохранение игры" in KOI8-R; letters by their frequency in Russian).
+ */
 enum files_text_enc files_text_encoding(const char *s, size_t n)
 {
 	const unsigned char *p = (const unsigned char *)s;
-	bool word = false;
+	bool word = false, inverted = false;
+	size_t upper = 0, lower = 0, words = 0, mixed = 0, mac_capitals = 0, capitalised = 0;
 
 	if (files_utf8_valid(s, n))
 		return FILES_TEXT_UTF8;
-	for (size_t i = 0; i < n; i++)
+	for (size_t i = 0; i < n; i++) {
 		if (!p[i] || p[i] == 0x98)
 			return FILES_TEXT_OTHER;
-	for (size_t i = 0; i < n && !word;) {
-		size_t j = i;
-
-		while (j < n && cp_letter(p[j]))
-			j++;
-		if (j > i) {
-			word = russian_word(p, i, j, n);
-			i = j;
-		} else {
-			i++;
-		}
+		if (cp_other_letter(p[i]) && ((i > 0 && cp_letter(p[i - 1])) || (i + 1 < n && cp_letter(p[i + 1]))))
+			return FILES_TEXT_OTHER;
+		if (p[i] >= 0x80 && p[i] <= 0x9f && i + 1 < n && cp_letter(p[i + 1]) && !cp_upper(p[i + 1]) &&
+		    (i == 0 || !cp_letter(p[i - 1])))
+			mac_capitals++;
 	}
-	return word ? FILES_TEXT_CP1251 : FILES_TEXT_OTHER;
+	for (size_t i = 0; i < n;) {
+		size_t j = i, up = 0;
+
+		while (j < n && cp_letter(p[j])) {
+			up += cp_upper(p[j]);
+			j++;
+		}
+		if (j == i) {
+			i++;
+			continue;
+		}
+		upper += up;
+		lower += (j - i) - up;
+		capitalised += j - i >= 2 && up == 1 && cp_upper(p[i]);
+		/* the other way round (KOI8-R's "ьФП"): never in Russian; in no case
+		 * of Russian's at all (ISO-8859-5's "вХЪбв"): rarely ("МГц") */
+		words++;
+		if (j - i >= 3 && !cp_upper(p[i]) && up == j - i - 1)
+			inverted = true;
+		else if (up && up != j - i && !(up == 1 && cp_upper(p[i])))
+			mixed++;
+		word |= russian_word(p, i, j, n);
+		i = j;
+	}
+	if (!word || inverted || mixed * 10 > words || (mac_capitals && !capitalised))
+		return FILES_TEXT_OTHER;
+	/* one case only: KOI8-R's other case reads so too; the letters say */
+	if ((!lower || !upper) && russianness(p, n, cp_index) <= russianness(p, n, koi_index))
+		return FILES_TEXT_OTHER;
+	return 2 * upper <= upper + lower || !lower ? FILES_TEXT_CP1251 : FILES_TEXT_OTHER;
 }
 
 char *files_cp1251_to_utf8(const char *s, size_t n, size_t *out)

@@ -351,6 +351,23 @@ if(CONFIG_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
 	target_link_libraries(test_core PRIVATE bare_app_core m)
 	target_compile_definitions(test_core PRIVATE BARE_APP_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 	add_test(NAME core COMMAND test_core)
+	find_package(Python3 COMPONENTS Interpreter QUIET)
+	# the UI fonts as tools/gen_fonts.sh makes them (every icon kept)
+	if(CONFIG_UI_FONT_CYRILLIC AND Python3_FOUND AND EXISTS /usr/share/fonts/truetype/noto/NotoSans-Regular.ttf
+	   AND EXISTS /usr/share/fonts/truetype/font-awesome/fontawesome-webfont.ttf)
+		add_test(NAME fonts COMMAND sh -c "rm -rf fonts && mkdir fonts && \"$0\" fonts && \
+for f in fonts/*.c; do cmp \"$f\" \"$1/$(basename $f)\" || exit 1; done && echo ok"
+			${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_fonts.sh ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/view/lvgl/fonts
+			WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+	endif()
+	if(CONFIG_SCREEN_FILES AND Python3_FOUND)	# the editor's encodings on a corpus (tests/text_enc.py)
+		add_executable(text_enc tests/text_enc.c)
+		target_compile_options(text_enc PRIVATE ${WARN})
+		target_link_libraries(text_enc PRIVATE bare_app_core m)
+		add_test(NAME text_enc
+			COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/text_enc.py
+				$<TARGET_FILE:text_enc> ${CMAKE_CURRENT_BINARY_DIR}/text_enc)
+	endif()
 	if(MP2_HEADERS)	# the Layer II encoder is there to test (the machine's libavcodec)
 		target_compile_definitions(test_core PRIVATE HAVE_MP2_TEST=1)
 	endif()

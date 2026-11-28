@@ -32,6 +32,9 @@ enum notify_kind {
 	NOTIFY_UPDATE_FAILED,	/* this start went back from an updated slot that did not come up */
 	NOTIFY_GAME_HEAL,	/* ACT_GAME_HEAL done: value = enum game_heal_result, str = what
 				   was put in place (the library's path, writable's value), cut */
+	NOTIFY_WHERE,		/* tools (the FIFO's "where"): the screen and the focus said in the log */
+	NOTIFY_NOTE,		/* tests (the FIFO's "note"): a message as the screens say one,
+				   value = enum ui_note_tone, str = "text\tname" ("\n" a break) */
 };
 
 /* NOTIFY_VOLUME: which sink, its level */
@@ -47,7 +50,7 @@ enum notify_kind {
 struct gui_notify {
 	enum notify_kind kind;
 	int value;
-	char str[48];		/* a name, "" none */
+	char str[512];		/* a name or a path (a report's: its whole length, B-2's review 13), "" none */
 };
 
 int notify_init(void);

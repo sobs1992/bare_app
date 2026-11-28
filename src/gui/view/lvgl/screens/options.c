@@ -95,6 +95,8 @@ struct options {
 	lv_obj_t *copy_row[SAVES_COPIES_MAX];
 	struct saves_copy copies[SAVES_COPIES_MAX];
 	int n_copies, picked;
+	char picked_path[200];		/* the copy the question is about (B-2's review 1) */
+	struct dialog *copy_dialog;
 	/* the command of the screen (SAVES_LISTING, SAVES_RESTORING; SAVES_IDLE
 	 * none): asked for, or this game's one running when the screen opened */
 	struct saves_wait wait;
@@ -429,7 +431,6 @@ static void data_rows(struct options *o)
 static void job_done(struct options *o, const struct files_progress *p)
 {
 	enum part part = o->job_part;
-	char text[160];
 
 	o->job_part = -1;
 	if (o->job_op == FILES_SIZE) {
@@ -445,7 +446,10 @@ static void job_done(struct options *o, const struct files_progress *p)
 		ui_set_text(o->delete_value[part], "");
 		/* the game's ini without what is gone of it, all of it or not */
 		view_games_reload(o->folder);
-		ui_toast(tr(p->state == FILES_DONE ? S_OPT_LAYER_DONE : S_OPT_DELETE_FAILED));
+		if (p->state == FILES_DONE)
+			ui_note(LV_SYMBOL_OK, UI_NOTE_OK, tr(S_OPT_LAYER_DONE));
+		else
+			ui_note(LV_SYMBOL_WARNING, UI_NOTE_WARN, tr(S_OPT_DELETE_FAILED));
 		find_paths(o);
 		if (!o->n_paths[PART_LAYER]) {
 			lv_obj_set_hidden(o->delete_row[PART_LAYER], true);
@@ -454,20 +458,19 @@ static void job_done(struct options *o, const struct files_progress *p)
 		return;
 	}
 	if (part == PART_FILES && p->state == FILES_DONE) {
-		snprintf(text, sizeof(text), tr(S_OPT_GAME_DELETED_FMT), game_title(o->game));
-		ui_toast(text);
+		ui_note_ex(LV_SYMBOL_TRASH, UI_NOTE_OK, tr(S_OPT_GAME_DELETED_FMT), game_title(o->game), 0);
 		gui_action_post(ACT_BACK, 0);	/* its tile goes with its files */
 		return;
 	}
 	ui_set_text(o->delete_value[part], "");
 	if (part == PART_FILES && p->state == FILES_FAILED && p->err == EBUSY && !p->files_done) {
-		ui_toast(tr(S_OPT_DEL_BUSY));	/* game-install's lock: nothing deleted */
+		ui_note(LV_SYMBOL_WARNING, UI_NOTE_WARN, tr(S_OPT_DEL_BUSY));	/* game-install's lock: nothing deleted */
 		return;
 	}
 	if (p->state == FILES_DONE)
-		ui_toast(tr(S_OPT_DATA_DELETED));
+		ui_note(LV_SYMBOL_TRASH, UI_NOTE_OK, tr(S_OPT_DATA_DELETED));
 	else
-		ui_toast(tr(S_OPT_DELETE_FAILED));
+		ui_note(LV_SYMBOL_WARNING, UI_NOTE_WARN, tr(S_OPT_DELETE_FAILED));
 	/* what is left of it */
 	find_paths(o);
 	o->sized[part] = false;
@@ -521,10 +524,11 @@ static void on_copy_yes(void *ud)
 	struct options *o = ud;
 	const struct gui_ctx *c = view_ctx();
 
-	if (o->wait.want || o->picked < 0 || o->picked >= o->n_copies || !c)
+	if (o->wait.want || o->picked < 0 || o->picked >= o->n_copies || !c ||
+	    strcmp(o->copies[o->picked].path, o->picked_path))
 		return;
 	snprintf(o->again.folder, sizeof(o->again.folder), "%s", o->folder);
-	snprintf(o->again.path, sizeof(o->again.path), "%s", o->copies[o->picked].path);
+	snprintf(o->again.path, sizeof(o->again.path), "%s", o->picked_path);
 	/* bare-backup refuses while the game runs: this one minimised is closed */
 	if (minimised_here(o))
 		view_game_close();
@@ -544,11 +548,12 @@ static void on_copy(lv_event_t *e)
 		;
 	if (o->picked == o->n_copies)
 		return;
+	snprintf(o->picked_path, sizeof(o->picked_path), "%s", o->copies[o->picked].path);
 	date_text(date, sizeof(date), o->copies[o->picked].date);
 	n = snprintf(text, sizeof(text), tr(S_OPT_RESTORE_ASK_FMT), game_title(o->game), date);
 	if (minimised_here(o) && n > 0 && (size_t)n < sizeof(text))
 		snprintf(text + n, sizeof(text) - (size_t)n, "\n\n%s", tr(S_OPT_CLOSES_GAME));
-	ui_confirm(o->scr, text, tr(S_OPT_RESTORE), on_copy_yes, o);
+	ui_confirm_owned(o->scr, text, tr(S_OPT_RESTORE), on_copy_yes, NULL, o, &o->copy_dialog);
 }
 
 static void on_restore(lv_event_t *e)
@@ -588,6 +593,10 @@ static void copies_show(struct options *o, const struct gui_ctx *c)
 		o->n_copies++;
 	}
 	ui_set_text(o->restore_value, o->n_copies ? "" : tr(S_OPT_NO_COPIES));
+	/* the question about a copy the new list has not where it was: taken away */
+	if (o->copy_dialog && (o->picked < 0 || o->picked >= o->n_copies ||
+			       strcmp(o->copies[o->picked].path, o->picked_path)))
+		ui_dialog_cancel(o->copy_dialog);
 	if (o->n_copies)
 		lv_group_focus_obj(o->copy_row[0]);
 }
@@ -603,7 +612,7 @@ static void saves_done(struct options *o, const struct gui_ctx *c)
 	}
 	if (c->saves.state == SAVES_RESTORED) {
 		ui_set_text(o->restore_value, "");
-		ui_toast(tr(S_OPT_RESTORED));
+		ui_note(LV_SYMBOL_OK, UI_NOTE_OK, tr(S_OPT_RESTORED));
 		/* what is there now */
 		if (o->st && o->size_value[PART_DATA]) {
 			find_paths(o);
@@ -616,7 +625,7 @@ static void saves_done(struct options *o, const struct gui_ctx *c)
 		return;
 	}
 	ui_set_text(o->restore_value, "");
-	ui_toast(tr(c->saves.restore ? S_OPT_RESTORE_FAILED : S_OPT_LIST_FAILED));
+	ui_note(LV_SYMBOL_WARNING, UI_NOTE_WARN, tr(c->saves.restore ? S_OPT_RESTORE_FAILED : S_OPT_LIST_FAILED));
 	if (c->saves.result[0] || !c->saves.restore) {
 		const char *why = c->saves.result;
 
@@ -827,6 +836,7 @@ static void options_deinit(void *self)
 {
 	struct options *o = self;
 
+	ui_dialog_forget(o->copy_dialog);
 	/* LVGL deletes the rows after this: none may take the focus and call us */
 	lv_group_remove_all_objs(o->group);
 	free(o->st);

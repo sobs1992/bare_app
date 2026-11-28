@@ -172,7 +172,7 @@ static void do_clear(void *ud)
 {
 	(void)ud;
 	gui_action_post(ACT_MEMCAL_CLEAR, 0);
-	ui_toast(tr(S_MC_CLEARED));
+	ui_note(LV_SYMBOL_OK, UI_NOTE_OK, tr(S_MC_CLEARED));
 }
 
 static void on_clear(lv_event_t *e)

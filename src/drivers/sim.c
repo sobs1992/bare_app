@@ -68,6 +68,11 @@ const struct hal_mixer_ops mixer_sim = {
  * BARE_APP_SIM_WIFI_LONG=1 names too long for a row; with
  * BARE_APP_SIM_WIFI_CHURN=1 every scan changes the list while it is shown
  * (the signals move, a network goes and the one gone before comes back).
+ * BARE_APP_SIM_WIFI_SAVED=SSID,...: those saved too.
+ * BARE_APP_SIM_WIFI_DROP=SSID: that network out of range while the file
+ * $BARE_APP_SIM_WIFI_DROP_FILE is there (a test's switch), the list
+ * scanned again and again meanwhile (the tests of rows that show another
+ * network than when a button went down: B-2's review 1).
  */
 #define SIM_NETS 7	/* more than a screen holds */
 #define SIM_NETS_MAX 30
@@ -92,6 +97,7 @@ struct wsim {
 	int count;
 	bool saved[SIM_NETS_MAX];
 	bool churn;
+	const char *drop, *drop_file;	/* BARE_APP_SIM_WIFI_DROP{,_FILE}, NULL none */
 	int gone;		/* churn: the network out of range now, -1 none */
 	unsigned scans;
 	enum { IDLE, SCANNING, JOINING } pending;
@@ -137,6 +143,10 @@ static void *wsim_open(const void *params)
 	s->on = true;
 	s->gone = -1;
 	s->churn = getenv("BARE_APP_SIM_WIFI_CHURN") && *getenv("BARE_APP_SIM_WIFI_CHURN") == '1';
+	s->drop = getenv("BARE_APP_SIM_WIFI_DROP");
+	s->drop_file = getenv("BARE_APP_SIM_WIFI_DROP_FILE");
+	if (!s->drop || !*s->drop || !s->drop_file || !*s->drop_file)
+		s->drop = s->drop_file = NULL;
 	if (n) {
 		s->count = CLAMP(atoi(n), 0, SIM_NETS_MAX);
 		for (i = 0; i < s->count; i++) {
@@ -151,6 +161,15 @@ static void *wsim_open(const void *params)
 		s->count = SIM_NETS;
 		memcpy(s->nets, sim_nets, sizeof(sim_nets));
 	}
+	/* BARE_APP_SIM_WIFI_SAVED=SSID,SSID: saved too (the tests of forgetting) */
+	if (getenv("BARE_APP_SIM_WIFI_SAVED"))
+		for (i = 0; i < s->count; i++) {
+			const char *l = getenv("BARE_APP_SIM_WIFI_SAVED"), *hit = strstr(l, s->nets[i].ssid);
+			size_t len = strlen(s->nets[i].ssid);
+
+			if (hit && (hit == l || hit[-1] == ',') && (hit[len] == ',' || !hit[len]))
+				s->saved[i] = true;
+		}
 	if (s->count) {
 		s->saved[0] = true;
 		s->st = (struct hal_wifi_status){ HAL_WIFI_CONNECTED, "", "192.168.1.23" };
@@ -190,9 +209,10 @@ static uint32_t wsim_process(void *h)
 		return 0;
 	if (s->pending == SCANNING) {
 		s->events |= HAL_WIFI_EV_SCAN;
-		if (s->churn) {
+		if (s->churn || s->drop) {
 			/* and again, as a supplicant scanning by itself */
-			churn(s);
+			if (s->churn)
+				churn(s);
 			s->pending = IDLE;
 			wsim_scan(s);
 			ev = s->events;
@@ -247,7 +267,7 @@ static int wsim_networks(void *h, struct hal_wifi_net *nets, int max)
 	if (!s->on)
 		return 0;
 	for (i = 0; i < s->count && n < max; i++) {
-		if (i == s->gone)
+		if (i == s->gone || (s->drop && !strcmp(s->nets[i].ssid, s->drop) && access(s->drop_file, F_OK) == 0))
 			continue;
 		nets[n] = s->nets[i];
 		nets[n++].saved = s->saved[i];
@@ -361,7 +381,18 @@ struct bsim {
 	bool has_res;
 	uint32_t events;
 	bool incoming;
+	/* BARE_APP_SIM_BT_DROP=ADDR: that device gone from the list while the
+	 * file $BARE_APP_SIM_BT_DROP_FILE is there (a test's switch), looked
+	 * at every BT_POLL_MS (B-2's review 1, 12) */
+	const char *drop, *drop_file;
+	bool dropped;
 };
+#define BT_POLL_MS 200
+
+static bool bsim_dropped(const struct bsim *s, const char *addr)
+{
+	return s->drop && !strcmp(addr, s->drop) && access(s->drop_file, F_OK) == 0;
+}
 
 static void bsim_arm(struct bsim *s, int ms)
 {
@@ -397,6 +428,12 @@ static void *bsim_open(const void *params)
 		return NULL;
 	}
 	s->adapter = !getenv("BARE_APP_SIM_BT_NO_ADAPTER");
+	s->drop = getenv("BARE_APP_SIM_BT_DROP");
+	s->drop_file = getenv("BARE_APP_SIM_BT_DROP_FILE");
+	if (!s->drop || !*s->drop || !s->drop_file || !*s->drop_file)
+		s->drop = s->drop_file = NULL;
+	if (s->drop)
+		bsim_arm(s, BT_POLL_MS);
 	s->powered = true;
 	s->busy = -1;
 	/* BARE_APP_SIM_BT_DEVS=N: the first N only; BARE_APP_SIM_BT_LONG=1:
@@ -507,12 +544,21 @@ static uint32_t bsim_process(void *h)
 	uint32_t ev;
 
 	if (read(s->tfd, &n, sizeof(n)) == sizeof(n)) {
-		if (s->busy >= 0)
+		bool waits = s->busy >= 0 && s->req.ask == HAL_BT_ASK_CONFIRM;
+
+		if (s->busy >= 0 && !waits)
 			bsim_step(s);
 		else if (s->discovering && !s->found) {
 			s->found = true;
 			s->events |= HAL_BT_EV_DEVICES;
 		}
+		if (s->drop && s->dropped != bsim_dropped(s, s->drop)) {
+			s->dropped = !s->dropped;
+			s->events |= HAL_BT_EV_DEVICES;
+		}
+		/* the drop's switch looked at again, unless a step comes */
+		if (s->drop && (s->busy < 0 || (s->req.ask == HAL_BT_ASK_CONFIRM)))
+			bsim_arm(s, BT_POLL_MS);
 	}
 	ev = s->events;
 	s->events = 0;
@@ -547,6 +593,8 @@ static int bsim_devices(void *h, struct hal_bt_dev *out, int max)
 			const struct hal_bt_dev *d = &s->devs[i];
 			bool heard = s->powered && s->found && (s->discovering || d->busy != HAL_BT_IDLE);
 
+			if (bsim_dropped(s, d->addr))
+				continue;
 			if ((pass == 0 && d->paired && d->connected) || (pass == 1 && d->paired && !d->connected) ||
 			    (pass == 2 && !d->paired && (heard || d->busy != HAL_BT_IDLE))) {
 				out[n] = *d;

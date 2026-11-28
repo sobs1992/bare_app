@@ -18,7 +18,7 @@
 #define DIALOG_W 20	/* cells */
 
 struct dialog {
-	lv_obj_t *backdrop;
+	lv_obj_t *backdrop, *text, *code;
 	lv_group_t *group, *menu_group;
 	void (*on_ok)(void *ud);
 	void (*on_cancel)(void *ud);
@@ -75,7 +75,8 @@ static void on_ok(lv_event_t *e)
 	if (d->answered)
 		return;
 	dialog_close(d);
-	d->on_ok(d->ud);	/* d is freed later, by on_delete */
+	if (d->on_ok)
+		d->on_ok(d->ud);	/* d is freed later, by on_delete */
 }
 
 static void button(lv_obj_t *parent, const char *text, lv_event_cb_t cb, struct dialog *d)
@@ -98,8 +99,11 @@ static void button(lv_obj_t *parent, const char *text, lv_event_cb_t cb, struct 
 	lv_obj_center(label);
 }
 
-static struct dialog *confirm(lv_obj_t *scr, const char *text, const char *ok, void (*on_ok_cb)(void *ud),
-			      void (*on_cancel_cb)(void *ud), void *ud)
+/* no: the first button's (focused; B), NULL "Cancel"; ok NULL: that one
+ * alone. code: a line in the accent's middle font under the text (a PIN to
+ * read), NULL none */
+static struct dialog *confirm(lv_obj_t *scr, const char *text, const char *code, const char *no, const char *ok,
+			      void (*on_ok_cb)(void *ud), void (*on_cancel_cb)(void *ud), void *ud)
 {
 	struct dialog *d = calloc(1, sizeof(*d));
 	int32_t w = lv_obj_get_width(scr), h = lv_obj_get_height(scr);
@@ -108,7 +112,7 @@ static struct dialog *confirm(lv_obj_t *scr, const char *text, const char *ok, v
 	if (!d)
 		return NULL;
 	/* tests: the question asked (its first line) */
-	LOGD("dialog", "%.*s / %s", (int)strcspn(text, "\n"), text, ok);
+	LOGD("dialog", "%.*s / %s", (int)strcspn(text, "\n"), text, ok ? ok : no ? no : tr(S_CANCEL));
 	open_dialogs++;
 	d->on_ok = on_ok_cb;
 	d->on_cancel = on_cancel_cb;
@@ -146,8 +150,18 @@ static struct dialog *confirm(lv_obj_t *scr, const char *text, const char *ok, v
 	lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
 	lv_obj_set_style_text_font(label, UI_FONT_SMALL, 0);
 	lv_label_set_text(label, text);
-	button(box, tr(S_CANCEL), on_cancel, d);
-	button(box, ok, on_ok, d);
+	d->text = label;
+	d->code = lv_label_create(box);
+	lv_obj_set_width(d->code, LV_PCT(100));
+	lv_obj_set_style_text_font(d->code, UI_FONT_MID, 0);
+	lv_obj_set_style_text_color(d->code, UI_COLOR_ACCENT, 0);
+	lv_obj_set_style_text_align(d->code, LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_set_style_text_letter_space(d->code, ui_px(4), 0);
+	lv_label_set_text(d->code, code ? code : "");
+	lv_obj_set_hidden(d->code, !code);
+	button(box, no ? no : tr(S_CANCEL), on_cancel, d);
+	if (ok)
+		button(box, ok, on_ok, d);
 
 	/* the dialog's footer over the screen's, on the screen's colour */
 	strip = lv_obj_create(d->backdrop);
@@ -158,7 +172,10 @@ static struct dialog *confirm(lv_obj_t *scr, const char *text, const char *ok, v
 	lv_obj_set_style_bg_color(strip, UI_COLOR_BG2, 0);
 	footer = footer_create(d->backdrop);
 	lv_obj_set_style_text_color(footer, lv_color_white(), 0);
-	footer_set(footer, "B", tr(S_CANCEL), "A", tr(S_OK), NULL);
+	if (ok)
+		footer_set(footer, "B", no ? no : tr(S_CANCEL), "A", tr(S_OK), NULL);
+	else	/* the one button: A on it, B too */
+		footer_set(footer, "A", no ? no : tr(S_CANCEL), NULL);
 
 	port_input_set_group(d->group);
 	lv_group_focus_obj(lv_group_get_obj_by_index(d->group, 0));	/* Cancel */
@@ -169,17 +186,58 @@ static struct dialog *confirm(lv_obj_t *scr, const char *text, const char *ok, v
 void ui_confirm_ex(lv_obj_t *scr, const char *text, const char *ok, void (*on_ok_cb)(void *ud),
 		   void (*on_cancel_cb)(void *ud), void *ud)
 {
-	confirm(scr, text, ok, on_ok_cb, on_cancel_cb, ud);
+	confirm(scr, text, NULL, NULL, ok, on_ok_cb, on_cancel_cb, ud);
 }
 
 void ui_confirm_owned(lv_obj_t *scr, const char *text, const char *ok, void (*on_ok_cb)(void *ud),
 		      void (*on_cancel_cb)(void *ud), void *ud, struct dialog **owner)
 {
-	struct dialog *d = confirm(scr, text, ok, on_ok_cb, on_cancel_cb, ud);
+	struct dialog *d = confirm(scr, text, NULL, NULL, ok, on_ok_cb, on_cancel_cb, ud);
 
 	*owner = d;
 	if (d)
 		d->owner = owner;
+}
+
+void ui_ask_owned(lv_obj_t *scr, const char *text, const char *code, const char *no, const char *yes,
+		  void (*on_yes)(void *ud), void (*on_no)(void *ud), void *ud, struct dialog **owner)
+{
+	struct dialog *d = confirm(scr, text, code, no, yes, on_yes, on_no, ud);
+
+	*owner = d;
+	if (d)
+		d->owner = owner;
+}
+
+/* Its owner goes (a screen's deinit: the dialog goes with the screen's
+ * objects after it): nothing of the owner's is called or written to */
+void ui_dialog_forget(struct dialog *d)
+{
+	if (!d)
+		return;
+	d->owner = NULL;
+	d->on_ok = NULL;
+	d->on_cancel = NULL;
+	d->answered = true;
+}
+
+void ui_dialog_text(struct dialog *d, const char *text, const char *code)
+{
+	if (!d || d->answered)
+		return;
+	ui_set_text(d->text, text);
+	ui_set_text(d->code, code ? code : "");
+	lv_obj_set_hidden(d->code, !code);
+}
+
+static void info_ok(void *ud)
+{
+	(void)ud;
+}
+
+void ui_info(lv_obj_t *scr, const char *text)
+{
+	confirm(scr, text, NULL, tr(S_OK), NULL, info_ok, NULL, NULL);
 }
 
 /* Taken away as Cancel would (its on_cancel called): what it asked about is gone */

@@ -13,14 +13,26 @@
  * A on a device nearby pairs it (then connects), on a paired one connects
  * or disconnects it; X twice forgets a paired one.
  *
- * Pairing that needs the user (bt.request) puts a box over the list with
- * the code: to type on the keyboard being paired (B cancels), or to
- * compare with the one the device shows (A yes, B no). It has the keys
- * while it is up and goes when the request does.
+ * Pairing that needs the user (bt.request) asks in the one dialog
+ * (widgets/dialog.c: buttons as rows, its own footer, the focus on No):
+ * whether the device shows the code (No / Yes), or the code to type on the
+ * keyboard being paired, how many digits are typed (Cancel). The question
+ * is about that device (B-2's review 12): it goes when the request does or
+ * is for another one, and when the device is gone from the list (then
+ * answered No); the answer names the device (control answers only the
+ * request of that one).
  *
  * Rows are made once and reused, put in the groups' order each time; the
- * focus stays on the device it was on when the list changes.
+ * focus stays on the device it was on when the list changes (gone: the
+ * same place). A row shows a device: what is done is done to a device, by
+ * its address (B-2's review 1), the one the row showed when A went down
+ * (pressed and let go on the same row showing the same device, else
+ * nothing), the one X was first pressed on ("X again: forget" taken back
+ * once the row in focus shows another). A group's caption only above rows
+ * of it; while devices are looked for, a spinner after "Devices nearby",
+ * or after the switch's name when none is nearby (B-2's review 11).
  */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -41,12 +53,17 @@ struct bt_screen {
 	struct bt_dev devs[BT_MAX_DEVS];	/* what the rows show, in their order */
 	int count;
 	bool on;
-	int forget_row;		/* X pressed once on it, -1 none */
+	lv_obj_t *head_spinner;
+	char pressed[BT_ADDR_MAX + 1];	/* A went down on it, in pressed_row */
+	lv_obj_t *pressed_row;
+	char forget[BT_ADDR_MAX + 1];	/* X pressed once on it, "" none */
+	char forget_name[BT_NAME_MAX + 1];
 	uint32_t forget_at;
-	/* the pairing box */
-	lv_obj_t *backdrop, *box, *ask_text, *ask_code, *ask_typed, *ask_hint;
-	lv_group_t *ask_group, *menu_group;
+	/* the pairing question: about ask_addr */
+	struct dialog *dialog;
 	enum bt_ask ask;
+	char ask_addr[BT_ADDR_MAX + 1];
+	bool taking_away;	/* the question goes without an answer of the player's */
 };
 
 static enum group group_of(const struct bt_dev *d)
@@ -103,15 +120,55 @@ static void on_head_click(lv_event_t *e)
 		gui_action_post(ACT_BT_ENABLE, !lv_obj_has_state(b->sw, LV_STATE_CHECKED));
 }
 
+/* "X again" taken back */
+static void forget_disarm(struct bt_screen *b)
+{
+	if (!b->forget[0])
+		return;
+	ui_note_drop(tr(S_BT_FORGET_AGAIN_FMT), b->forget_name);
+	LOGD("bt", "forget %s: asked no more", b->forget);
+	b->forget[0] = '\0';
+}
+
+/* "X again" only while the row in focus shows the device it asks about */
+static void forget_check(struct bt_screen *b)
+{
+	lv_group_t *g = lv_obj_get_group(b->head);
+	int f;
+
+	if (!b->forget[0])
+		return;
+	f = row_index(b, g ? lv_group_get_focused(g) : NULL);
+	if (f < 0 || strcmp(b->devs[f].addr, b->forget) || !b->devs[f].paired || b->devs[f].busy != BT_IDLE)
+		forget_disarm(b);
+}
+
+static void on_press(lv_event_t *e)
+{
+	struct bt_screen *b = lv_event_get_user_data(e);
+	lv_obj_t *row = lv_event_get_current_target(e);
+	int i = row_index(b, row);
+
+	b->pressed_row = i >= 0 ? row : NULL;
+	snprintf(b->pressed, sizeof(b->pressed), "%s", i >= 0 ? b->devs[i].addr : "");
+}
+
 static void on_click(lv_event_t *e)
 {
 	struct bt_screen *b = lv_event_get_user_data(e);
-	int i = row_index(b, lv_event_get_current_target(e));
+	lv_obj_t *row = lv_event_get_current_target(e);
+	int i = row_index(b, row);
 	const struct bt_dev *d;
 
 	if (i < 0)
 		return;
 	d = &b->devs[i];
+	if (b->pressed_row != row || strcmp(d->addr, b->pressed)) {
+		LOGD("bt", "A: the row changed under it (%s), nothing done", d->addr);
+		b->pressed_row = NULL;
+		return;
+	}
+	b->pressed_row = NULL;
 	if (d->busy != BT_IDLE)
 		return;
 	if (!d->paired)
@@ -124,121 +181,92 @@ static void on_key(lv_event_t *e)
 {
 	struct bt_screen *b = lv_event_get_user_data(e);
 	int i = row_index(b, lv_event_get_current_target(e));
-	char text[96];
 
 	if (lv_event_get_key(e) != UI_LV_KEY_ALT || i < 0 || !b->devs[i].paired || b->devs[i].busy != BT_IDLE)
 		return;
-	if (b->forget_row == i && lv_tick_elaps(b->forget_at) < FORGET_MS) {
-		gui_action_post_str(ACT_BT_FORGET, b->devs[i].addr);
-		b->forget_row = -1;
+	if (b->forget[0] && !strcmp(b->forget, b->devs[i].addr) && lv_tick_elaps(b->forget_at) < FORGET_MS) {
+		LOGD("bt", "forget %s", b->forget);
+		gui_action_post_str(ACT_BT_FORGET, b->forget);
+		forget_disarm(b);
 		return;
 	}
-	b->forget_row = i;
+	forget_disarm(b);
+	snprintf(b->forget, sizeof(b->forget), "%s", b->devs[i].addr);
+	snprintf(b->forget_name, sizeof(b->forget_name), "%s", b->devs[i].name);
 	b->forget_at = lv_tick_get();
-	lv_snprintf(text, sizeof(text), tr(S_BT_FORGET_AGAIN_FMT), b->devs[i].name);
-	ui_note(LV_SYMBOL_TRASH, UI_NOTE_INFO, text);
+	ui_note_ex(LV_SYMBOL_TRASH, UI_NOTE_INFO, tr(S_BT_FORGET_AGAIN_FMT), b->forget_name, 0);
 }
 
 /* The body is a list: it brings the row in whole itself */
 static void on_focused(lv_event_t *e)
 {
-	update_footer(lv_event_get_user_data(e));
-}
-
-static lv_obj_t *dim_label(lv_obj_t *parent, bool wrap)
-{
-	lv_obj_t *l = lv_label_create(parent);
-
-	lv_obj_set_width(l, LV_PCT(100));
-	lv_obj_set_style_text_color(l, UI_COLOR_DIM, 0);
-	if (wrap)
-		lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
-	return l;
-}
-
-/* ---- the pairing box ------------------------------------------------------ */
-
-static void on_ask_yes(lv_event_t *e)
-{
 	struct bt_screen *b = lv_event_get_user_data(e);
 
+	forget_check(b);
+	update_footer(b);
+}
+
+/* ---- the pairing question ------------------------------------------------- */
+
+static void on_ask_yes(void *ud)
+{
+	struct bt_screen *b = ud;
+
 	if (b->ask == BT_ASK_CONFIRM)
-		gui_action_post(ACT_BT_ANSWER, 1);
-}
-
-static void on_ask_no(lv_event_t *e)
-{
-	(void)e;
-	port_input_take_back();		/* B: the box's, the screen stays */
-	gui_action_post(ACT_BT_ANSWER, 0);
-}
-
-static void ask_close(struct bt_screen *b)
-{
-	if (!b->backdrop)
-		return;
-	port_input_set_group(b->menu_group);
-	lv_obj_delete(b->backdrop);
-	lv_group_delete(b->ask_group);
-	b->backdrop = NULL;
+		gui_action_post_str_arg(ACT_BT_ANSWER, b->ask_addr, 1);
 	b->ask = BT_ASK_NONE;
 }
 
-static void ask_open(struct bt_screen *b)
+static void on_ask_no(void *ud)
 {
-	lv_obj_t *box;
+	struct bt_screen *b = ud;
 
-	b->menu_group = port_input_group();
-	b->ask_group = lv_group_create();
-	b->backdrop = lv_obj_create(b->scr);
-	lv_obj_remove_style_all(b->backdrop);
-	lv_obj_set_floating(b->backdrop, true);
-	lv_obj_set_size(b->backdrop, LV_PCT(100), LV_PCT(100));
-	lv_obj_set_style_bg_color(b->backdrop, lv_color_black(), 0);
-	lv_obj_set_style_bg_opa(b->backdrop, LV_OPA_60, 0);
+	if (!b->taking_away)	/* the player's No (or Cancel) */
+		gui_action_post_str_arg(ACT_BT_ANSWER, b->ask_addr, 0);
+	b->ask = BT_ASK_NONE;
+}
 
-	box = b->box = lv_obj_create(b->backdrop);
-	lv_obj_set_size(box, LV_MIN(24 * ui_cell(), lv_obj_get_width(b->scr) - 2 * ui_margin()), LV_SIZE_CONTENT);
-	lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_all(box, ui_cell(), 0);
-	lv_obj_set_style_pad_row(box, ui_cell() / 2, 0);
-	lv_obj_set_scrollable(box, false);
-	lv_obj_set_clickable(box, true);
-	lv_obj_center(box);
-	b->ask_text = lv_label_create(box);
-	lv_obj_set_width(b->ask_text, LV_PCT(100));
-	lv_label_set_long_mode(b->ask_text, LV_LABEL_LONG_MODE_WRAP);
-	b->ask_code = lv_label_create(box);
-	lv_obj_set_style_text_font(b->ask_code, UI_FONT_MID, 0);
-	lv_obj_set_style_text_color(b->ask_code, UI_COLOR_ACCENT, 0);
-	lv_obj_set_style_text_letter_space(b->ask_code, ui_px(4), 0);
-	b->ask_typed = dim_label(box, false);
-	lv_obj_set_style_text_align(b->ask_typed, LV_TEXT_ALIGN_CENTER, 0);
-	b->ask_hint = dim_label(box, false);
-	lv_obj_set_style_text_align(b->ask_hint, LV_TEXT_ALIGN_CENTER, 0);
-	lv_group_add_obj(b->ask_group, box);
-	lv_obj_add_event_cb(box, on_ask_yes, LV_EVENT_CLICKED, b);
-	lv_obj_add_event_cb(box, on_ask_no, LV_EVENT_CANCEL, b);
-	port_input_set_group(b->ask_group);
+/* The question taken away: answer says No for the player (its device gone) */
+static void ask_close(struct bt_screen *b, bool answer_no)
+{
+	if (!b->dialog)
+		return;
+	LOGD("bt", "the question about %s goes%s", b->ask_addr, answer_no ? ": answered No" : "");
+	b->taking_away = !answer_no;
+	ui_dialog_cancel(b->dialog);
+	b->taking_away = false;
+	b->ask = BT_ASK_NONE;
+}
+
+static bool listed(const struct gui_ctx *c, const char *addr)
+{
+	for (int i = 0; i < c->bt.count; i++)
+		if (!strcmp(c->bt.devs[i].addr, addr))
+			return true;
+	return false;
 }
 
 static void ask_update(struct bt_screen *b, const struct gui_ctx *c)
 {
-	char text[128], code[2 * BT_CODE_MAX + 2];
+	char text[256], code[2 * BT_CODE_MAX + 2], typed[64];
 	const char *s;
 	size_t n, i, j = 0;
 
-	if (c->bt.request.ask == BT_ASK_NONE) {
-		ask_close(b);
+	/* about one device: gone with its request, another's, the device gone */
+	if (b->dialog && (c->bt.request.ask == BT_ASK_NONE || c->bt.request.ask != b->ask ||
+			  strcmp(c->bt.request.addr, b->ask_addr)))
+		ask_close(b, false);
+	if (b->dialog && !listed(c, b->ask_addr))
+		ask_close(b, true);
+	if (c->bt.request.ask == BT_ASK_NONE || !listed(c, c->bt.request.addr))
 		return;
-	}
-	if (!b->backdrop)
-		ask_open(b);
-	b->ask = c->bt.request.ask;
-	lv_snprintf(text, sizeof(text), tr(b->ask == BT_ASK_TYPE ? S_BT_TYPE_FMT : S_BT_CONFIRM_FMT),
+	lv_snprintf(text, sizeof(text), tr(c->bt.request.ask == BT_ASK_TYPE ? S_BT_TYPE_FMT : S_BT_CONFIRM_FMT),
 		    c->bt.request.name);
-	ui_set_text(b->ask_text, text);
+	if (c->bt.request.ask == BT_ASK_TYPE && c->bt.request.typed >= 0) {
+		lv_snprintf(typed, sizeof(typed), tr(S_BT_TYPED_FMT), c->bt.request.typed,
+			    (int)strlen(c->bt.request.code));
+		lv_snprintf(text + strlen(text), sizeof(text) - strlen(text), "\n%s", typed);
+	}
 	/* six digits read as two groups of three */
 	s = c->bt.request.code;
 	n = strlen(s);
@@ -248,17 +276,17 @@ static void ask_update(struct bt_screen *b, const struct gui_ctx *c)
 		code[j++] = s[i];
 	}
 	code[j] = '\0';
-	ui_set_text(b->ask_code, code);
-	if (b->ask == BT_ASK_TYPE && c->bt.request.typed >= 0) {
-		lv_snprintf(text, sizeof(text), tr(S_BT_TYPED_FMT), c->bt.request.typed, (int)n);
-		ui_set_text(b->ask_typed, text);
+	if (b->dialog) {
+		ui_dialog_text(b->dialog, text, code);
+		return;
 	}
-	lv_obj_set_hidden(b->ask_typed, b->ask != BT_ASK_TYPE || c->bt.request.typed < 0);
+	b->ask = c->bt.request.ask;
+	snprintf(b->ask_addr, sizeof(b->ask_addr), "%s", c->bt.request.addr);
+	LOGD("bt", "asks about %s", b->ask_addr);
 	if (b->ask == BT_ASK_CONFIRM)
-		lv_snprintf(text, sizeof(text), "B  %s      A  %s", tr(S_BT_NO), tr(S_BT_YES));
+		ui_ask_owned(b->scr, text, code, tr(S_BT_NO), tr(S_BT_YES), on_ask_yes, on_ask_no, b, &b->dialog);
 	else
-		lv_snprintf(text, sizeof(text), "B  %s", tr(S_CANCEL));
-	ui_set_text(b->ask_hint, text);
+		ui_ask_owned(b->scr, text, code, tr(S_CANCEL), NULL, NULL, on_ask_no, b, &b->dialog);
 }
 
 /* ---- the screen ----------------------------------------------------------- */
@@ -271,7 +299,6 @@ static void *bt_init(lv_obj_t *parent, lv_obj_t **root)
 	(void)parent;
 	if (!b)
 		return NULL;
-	b->forget_row = -1;
 	b->scr = console_screen(LV_SYMBOL_BLUETOOTH, tr(S_BT));
 	body = b->body = screen_body(b->scr);
 	lv_obj_set_style_pad_row(body, 0, 0);
@@ -291,6 +318,7 @@ static void *bt_init(lv_obj_t *parent, lv_obj_t **root)
 	lv_obj_set_flex_grow(label, 1);
 	lv_obj_set_style_text_font(label, UI_FONT_MID, 0);
 	lv_label_set_text(label, tr(S_BT));
+	b->head_spinner = ui_spinner_create(r, lv_font_get_line_height(UI_FONT_SMALL) * 3 / 4);
 	b->sw = lv_switch_create(r);
 	lv_group_remove_obj(b->sw);
 	lv_obj_set_clickable(b->sw, false);
@@ -305,6 +333,7 @@ static void *bt_init(lv_obj_t *parent, lv_obj_t **root)
 	for (int i = 0; i < BT_MAX_DEVS; i++) {
 		r = b->rows[i] = console_row(body);
 		lv_group_add_obj(lv_group_get_default(), r);
+		lv_obj_add_event_cb(r, on_press, LV_EVENT_PRESSED, b);
 		lv_obj_add_event_cb(r, on_click, LV_EVENT_CLICKED, b);
 		lv_obj_add_event_cb(r, on_key, LV_EVENT_KEY, b);
 		lv_obj_add_event_cb(r, on_focused, LV_EVENT_FOCUSED, b);
@@ -374,7 +403,7 @@ static void update_list(struct bt_screen *b, const struct gui_ctx *c)
 		for (i = 0; i < total; i++)
 			if (group_of(&c->bt.devs[i]) == (enum group)gr)
 				n[gr]++;
-		lv_obj_set_hidden(b->group[gr], !n[gr] && !(gr == G_NEARBY && c->bt.discovering && total));
+		lv_obj_set_hidden(b->group[gr], !n[gr]);	/* a caption over rows only */
 		put_at(b->group[gr], at++);
 		for (i = 0; i < total && k < BT_MAX_DEVS; i++) {
 			if (group_of(&c->bt.devs[i]) != (enum group)gr)
@@ -387,7 +416,8 @@ static void update_list(struct bt_screen *b, const struct gui_ctx *c)
 	b->count = k;
 	for (i = k; i < BT_MAX_DEVS; i++)
 		lv_obj_set_hidden(b->rows[i], true);
-	lv_obj_set_hidden(b->spinner, !c->bt.discovering);
+	lv_obj_set_hidden(b->spinner, !c->bt.discovering || !n[G_NEARBY]);
+	lv_obj_set_hidden(b->head_spinner, !c->bt.discovering || !b->on || n[G_NEARBY] || !total);
 	if (was >= 0) {
 		/* stay on the same device (it may have moved to another group);
 		 * if it is gone, on the same place */
@@ -401,9 +431,9 @@ static void update_list(struct bt_screen *b, const struct gui_ctx *c)
 		if (want != focused) {
 			lv_group_focus_obj(want);
 			lv_obj_add_state(want, LV_STATE_FOCUS_KEY);
-			b->forget_row = -1;
 		}
 	}
+	forget_check(b);
 
 	/* nothing to list: what is so, in the middle */
 	lv_obj_set_hidden(b->empty, total > 0);
@@ -415,8 +445,12 @@ static void update_list(struct bt_screen *b, const struct gui_ctx *c)
 		ui_set_text(b->empty_detail, "");
 	}
 	lv_obj_set_hidden(b->empty_detail, !*lv_label_get_text(b->empty_detail));
-	LOGD("bt", "%d devices: %d connected, %d paired, %d nearby%s", total, n[G_CONNECTED], n[G_PAIRED],
-	     n[G_NEARBY], c->bt.discovering ? ", looking" : "");
+	LOGD("bt", "%d devices: %d connected, %d paired, %d nearby%s; captions %c%c%c, spinner %s", total,
+	     n[G_CONNECTED], n[G_PAIRED], n[G_NEARBY], c->bt.discovering ? ", looking" : "",
+	     lv_obj_is_hidden(b->group[G_CONNECTED]) ? '-' : 'C', lv_obj_is_hidden(b->group[G_PAIRED]) ? '-' : 'P',
+	     lv_obj_is_hidden(b->group[G_NEARBY]) ? '-' : 'N',
+	     !lv_obj_is_hidden(b->spinner) ? "after Devices nearby" : !lv_obj_is_hidden(b->head_spinner) ? "at the switch"
+											     : "none");
 	update_footer(b);
 }
 
@@ -439,10 +473,9 @@ static void bt_deinit(void *self)
 	struct bt_screen *b = self;
 
 	gui_action_post(ACT_BT_DISCOVER, 0);
-	/* the objects go with the screen; the box's group does not (deleting
-	 * it takes it off the input too) */
-	if (b->backdrop)
-		lv_group_delete(b->ask_group);
+	/* the question goes with the screen (its objects are the screen's):
+	 * nothing said for the player, nothing of ours called after this */
+	ui_dialog_forget(b->dialog);
 	/* LVGL deletes the rows after this: none of them may take the focus
 	 * (and call us) as the one focused goes */
 	if (lv_obj_get_group(b->head))

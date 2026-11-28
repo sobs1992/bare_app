@@ -11,12 +11,16 @@
  * then the stick's sensitivity for the game (50..200 %, Left and Right by
  * 5 %, X back to 100 %; ACT_SET_STICK_SENS; on top of the device's own of
  * the input test).
- * The device drawn at the left (widgets/padmap.c, B7): on a big screen
- * each of its controls says what it does in the game beside it
- * (game_control_label() of the button it gives the game, the stick's
- * own), what bare_app keeps (the minimise button, the quick menu, the
- * volume) in grey; a change of a row changes its label at once. The
- * control of the row in focus is lit. The hint line at the bottom
+ * The device drawn at the left (widgets/padmap.c, B7; B-2's review 4: the
+ * list a narrow column at the right, LIST_PART of the body, the drawing
+ * and its labels the rest): on a big screen each of its controls says
+ * what it does in the game beside it (game_control_label() of the button
+ * it gives the game, the stick's own), what bare_app keeps (the minimise
+ * button, the quick menu, the volume) in grey; a change of a row changes
+ * its label at once. The control of the row in focus is lit. The rows'
+ * names are short and never cut (a stick's and the gyro's under a caption
+ * of their group: "Left stick" / "X inverted", "Y inverted", "Speed"), a
+ * value may end in dots. The hint line at the bottom
  * (invariant 11) says what the row in focus is for, whole (on a small
  * screen the drawing has no labels: there it says the action). A value other than the default (the device's button for
  * itself, not inverted, 100 %, the game's gyro) has a dot before it, and X
@@ -39,7 +43,7 @@
 #include "gui/action.h"
 
 #define NAME_CELLS 3		/* the device's button */
-#define VALUE_CELLS 4		/* the game's */
+#define LIST_PART 38		/* percent of the body's width: the list, with labels */
 
 struct controls {
 	struct game_ref game;
@@ -323,12 +327,24 @@ static const char *what(const struct controls *c, int ctl)
 	return l ? l : "";
 }
 
-/* A row's name: the rest of it, one line, cut */
+/* A row's name: the rest of it, one line, never cut (B-2's review 4: a cut
+ * would show in the check, BARE_APP_UI_CHECK, as "a text cut") */
 static lv_obj_t *name_label(lv_obj_t *row)
 {
 	lv_obj_t *l = lv_label_create(row);
 
 	lv_obj_set_flex_grow(l, 1);
+	lv_obj_set_style_text_font(l, UI_FONT_MID, 0);
+	lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_CLIP);
+	lv_obj_set_height(l, lv_font_get_line_height(UI_FONT_MID));
+	return l;
+}
+
+/* A value at the right of a row: what is left of it, cut with dots */
+static lv_obj_t *value_label(lv_obj_t *row)
+{
+	lv_obj_t *l = lv_label_create(row);
+
 	lv_obj_set_style_text_font(l, UI_FONT_MID, 0);
 	lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
 	lv_obj_set_height(l, lv_font_get_line_height(UI_FONT_MID));
@@ -408,7 +424,8 @@ static void *controls_init(lv_obj_t *parent, lv_obj_t **root)
 		/* the drawing at the left, the list at the right (B7) */
 		uint32_t axes = axes_listed(), present = input_buttons_present();
 		int32_t x = lv_obj_get_style_x(c->list, 0), w = lv_obj_get_style_width(c->list, 0);
-		int32_t pad_w = w * (ui_big() ? 57 : 36) / 100, gap = ui_cell() / 2;
+		int32_t gap = ui_cell() / 2;
+		int32_t pad_w = ui_big() ? w - w * LIST_PART / 100 - gap : w * 36 / 100;
 
 		c->pad = ui_padmap_create(scr, present ? present : GP_BIT(GP_COUNT) - 1,
 					  axes & (GP_BIT(GP_AXIS_LX) | GP_BIT(GP_AXIS_LY)),
@@ -431,31 +448,34 @@ static void *controls_init(lv_obj_t *parent, lv_obj_t **root)
 		label = lv_label_create(r);
 		lv_obj_set_width(label, NAME_CELLS * ui_cell());
 		lv_obj_set_style_text_font(label, UI_FONT_MID, 0);
+		lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_CLIP);
 		lv_label_set_text(label, ui_button_name(b));
 		label = lv_label_create(r);
 		lv_obj_set_style_text_color(label, UI_COLOR_DIM, 0);
 		lv_label_set_text(label, "\xc2\xbb");	/* » */
-		c->values[b] = lv_label_create(r);
+		c->values[b] = value_label(r);
 		lv_obj_set_style_pad_left(c->values[b], ui_cell() / 2, 0);
-		lv_obj_set_width(c->values[b], VALUE_CELLS * ui_cell());
-		lv_obj_set_style_text_font(c->values[b], UI_FONT_MID, 0);
-		lv_label_set_long_mode(c->values[b], LV_LABEL_LONG_MODE_DOTS);
+		lv_obj_set_flex_grow(c->values[b], 1);
 	}
 	listed = axes_listed();
 	for (b = 0; b < GP_AXIS_COUNT; b++) {
 		int st = b / 2;
 		lv_obj_t *r;
 
+		/* a stick's rows under its group's caption: short names (B-2's
+		 * review 4); the hint line says what the row does */
+		if (b % 2 == 0 && (listed & (GP_BIT(b) | GP_BIT(b + 1)))) {
+			lv_obj_t *text;
+
+			ui_group_create(c->list, &text, NULL);
+			lv_label_set_text(text, tr(st ? S_CTL_RSTICK_GROUP : S_CTL_LSTICK_GROUP));
+		}
 		if (listed & GP_BIT(b)) {
 			r = c->axis_rows[b] = row_new(c, group);
 			lv_obj_add_event_cb(r, on_key, LV_EVENT_KEY, c);
 			label = name_label(r);
-			/* short: the list is beside the drawing (B7); the hint line
-			 * says what the row does */
-			lv_label_set_text_fmt(label, "%s %s", tr(st ? S_CTL_RSTICK : S_CTL_LSTICK),
-					      b == GP_AXIS_LX || b == GP_AXIS_RX ? "X" : "Y");
-			c->axis_values[b] = lv_label_create(r);
-			lv_obj_set_style_text_font(c->axis_values[b], UI_FONT_MID, 0);
+			lv_label_set_text(label, tr(b == GP_AXIS_LX || b == GP_AXIS_RX ? S_CTL_X_INVERTED : S_CTL_Y_INVERTED));
+			c->axis_values[b] = value_label(r);
 		}
 		/* after the stick's axes: its sensitivity */
 		if (b % 2 == 0 || !(listed & (GP_BIT(b - 1) | GP_BIT(b))))
@@ -463,9 +483,8 @@ static void *controls_init(lv_obj_t *parent, lv_obj_t **root)
 		r = c->stick_rows[st] = row_new(c, group);
 		lv_obj_add_event_cb(r, on_key, LV_EVENT_KEY, c);
 		label = name_label(r);
-		lv_label_set_text_fmt(label, "%s: %s", tr(st ? S_CTL_RSTICK : S_CTL_LSTICK), tr(S_CTL_SENS_SHORT));
-		c->stick_values[st] = lv_label_create(r);
-		lv_obj_set_style_text_font(c->stick_values[st], UI_FONT_MID, 0);
+		lv_label_set_text(label, tr(S_CTL_SPEED));
+		c->stick_values[st] = value_label(r);
 	}
 #ifdef CONFIG_INPUT_IMU
 	{
@@ -473,22 +492,25 @@ static void *controls_init(lv_obj_t *parent, lv_obj_t **root)
 
 		c->gyro_default = game_gyro(c->game, &counts);
 	}
+	{
+		lv_obj_t *text;
+
+		ui_group_create(c->list, &text, NULL);
+		lv_label_set_text(text, tr(S_CTL_GYRO_GROUP));
+	}
 	c->gyro_row = row_new(c, group);
 	lv_obj_add_event_cb(c->gyro_row, on_key, LV_EVENT_KEY, c);
 	label = name_label(c->gyro_row);
-	lv_label_set_text(label, tr(S_GYRO));
-	c->gyro_value = lv_label_create(c->gyro_row);
-	lv_obj_set_style_text_font(c->gyro_value, UI_FONT_MID, 0);
+	lv_label_set_text(label, tr(S_CTL_AIM));
+	c->gyro_value = value_label(c->gyro_row);
 	c->sens_row = row_new(c, group);
 	lv_obj_add_event_cb(c->sens_row, on_key, LV_EVENT_KEY, c);
 	label = name_label(c->sens_row);
-	lv_label_set_text(label, tr(S_GYRO_SENS));
-	c->sens_value = lv_label_create(c->sens_row);
-	lv_obj_set_style_text_font(c->sens_value, UI_FONT_MID, 0);
+	lv_label_set_text(label, tr(S_CTL_SPEED));
+	c->sens_value = value_label(c->sens_row);
 #endif
 	c->reset = row_new(c, group);
-	label = lv_label_create(c->reset);
-	lv_obj_set_style_text_font(label, UI_FONT_MID, 0);
+	label = name_label(c->reset);
 	lv_label_set_text(label, tr(S_CONTROLS_RESET_ALL));
 	return c;	/* the hints: when the first row takes the focus */
 }

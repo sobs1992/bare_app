@@ -55,6 +55,17 @@ struct dialog;
 void ui_confirm_owned(lv_obj_t *scr, const char *text, const char *ok, void (*on_ok)(void *ud),
 		      void (*on_cancel)(void *ud), void *ud, struct dialog **owner);
 void ui_dialog_cancel(struct dialog *d);
+/* A question in other words: no (focused; B; NULL "Cancel"), yes (NULL:
+ * no alone, e.g. "Cancel" while a code is typed elsewhere), code: a line in
+ * the accent colour under the text (a PIN), NULL none; ui_dialog_text():
+ * its text and code changed in place. ui_info(): a text and OK (a long
+ * explanation is not a notification: B-2's review 3) */
+void ui_ask_owned(lv_obj_t *scr, const char *text, const char *code, const char *no, const char *yes,
+		  void (*on_yes)(void *ud), void (*on_no)(void *ud), void *ud, struct dialog **owner);
+void ui_dialog_text(struct dialog *d, const char *text, const char *code);
+/* The owner goes first (its screen's deinit): the dialog calls nothing of it */
+void ui_dialog_forget(struct dialog *d);
+void ui_info(lv_obj_t *scr, const char *text);
 /* widgets/close_ask.c: the one question about closing the running game
  * (invariant 13, B-1's review): about the run it is asked for
  * (view_game_run_id()), gone with it (ui_close_game_ended()). ui_close_game():
@@ -115,12 +126,20 @@ struct ui_kb *ui_kb_open_for(lv_obj_t *scr, lv_obj_t *ta, const struct ui_kb_cfg
 bool ui_kb_input(struct ui_kb *kb, const struct gp_event *ev);
 lv_obj_t *ui_kb_textarea(struct ui_kb *kb);
 void ui_kb_close(struct ui_kb *kb);
+/* A text refused (done() did not take it): why, under the field */
+void ui_kb_error(struct ui_kb *kb, const char *text);
 /* its objects deleted with the screen already (a widget's deinit) */
 void ui_kb_forget(struct ui_kb *kb);
 int32_t ui_kb_height(void);
 int32_t ui_kb_row_h(void);
 int32_t ui_kb_keys_h(void);
 #define UI_KB_ROW_CELLS 1.75f	/* a row of keys at most this many cells high */
+
+/* The FIFO's "where" (port_input_where()): a screen that moves its own
+ * cursor (the file manager's panels, its menu) says what it is on; NULL
+ * none (the group's focus is said) */
+void ui_where_set(const char *(*fn)(void));
+const char *ui_where_text(void);
 
 /* widgets/padmap.c: the device drawn (B7) for the controls: its buttons
  * (GP_BIT), sticks; labels beside it or none (a small screen). A control:
@@ -133,15 +152,14 @@ void ui_padmap_focus(lv_obj_t *pm, int ctl);
 bool ui_padmap_where(lv_obj_t *pm, int ctl, lv_area_t *out);
 
 /* widgets/covers.c: covers made for a tile once (B9): size x size, round
- * corners of radius. ui_cover_make(): decodes and scales one now (false: no
- * room); ui_cover_get(): the picture, NULL not made (or not decoded);
- * ui_cover_known(): made or tried; ui_covers_screen(): a screen of tiles
- * is built (what it takes stays); ui_covers_drop(): all of them go */
+ * corners of radius, made again when the file changes (B-2's review 15).
+ * ui_cover_make(): decodes and scales one now (false: no room); ui_cover_get():
+ * the picture, NULL not made (or not decoded); ui_cover_known(): made or
+ * tried; ui_covers_screen(): a screen of tiles is built (what it takes stays) */
 bool ui_cover_make(const char *path, int32_t size, int32_t radius);
 const lv_image_dsc_t *ui_cover_get(const char *path, int32_t size, int32_t radius);
 bool ui_cover_known(const char *path, int32_t size, int32_t radius);
 void ui_covers_screen(void);
-void ui_covers_drop(void);
 
 /* widgets/console.c: what every screen shares (the grid: lvgl_view.h) */
 /* A new screen: the background, the header with symbol and title, a line under it */
@@ -209,6 +227,9 @@ const char *ui_bt_kind_symbol(enum bt_kind k);
 /* A group's caption in a list (a spinner after it, hidden), the empty
  * list's words in the middle of the body under its first row */
 lv_obj_t *ui_group_create(lv_obj_t *list, lv_obj_t **text, lv_obj_t **spinner);
+/* A small spinner, hidden, h high (the group's; the switch row's when the
+ * group it would follow has no rows to show: B-2's review 11) */
+lv_obj_t *ui_spinner_create(lv_obj_t *parent, int32_t h);
 lv_obj_t *ui_empty_create(lv_obj_t *screen, lv_obj_t **title, lv_obj_t **detail);
 void console_row_info(lv_obj_t *row);
 void console_row_disabled(lv_obj_t *row, bool off);
@@ -238,6 +259,11 @@ void ui_list_exempt(lv_obj_t *obj);
 void ui_list_init(lv_display_t *disp);
 void ui_list_deinit(void);
 void ui_list_check(void);
+/* obj draws texts of its own (an event of drawing): fn gives each of them
+ * to the check (BARE_APP_UI_CHECK), its room and font, wrapped or one line */
+void ui_list_texts(lv_obj_t *obj, void (*fn)(lv_obj_t *obj, void (*each)(lv_obj_t *obj, const lv_area_t *room,
+									  const char *text, const lv_font_t *font,
+									  bool wrap)));
 /* The bar's middle x pixels right of the list's right edge (the settings'
  * categories: on the line between the columns), not beside it */
 void ui_list_bar_at(lv_obj_t *obj, int32_t x);

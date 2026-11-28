@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include "../widget.h"
+#include "core/log.h"
 #include "gui/action.h"
 
 struct update {
@@ -28,6 +29,8 @@ struct update {
 	unsigned seq_shown;			/* scans shown, +1: none yet */
 	enum update_state state_shown;
 	int asked;				/* the file the dialog is about, -1 the rollback */
+	char asked_path[256];			/* ...its path (B-2's review 1) */
+	struct dialog *dialog;
 	struct update_file files[UPDATE_FILES_MAX];	/* those shown */
 	int n_files;
 };
@@ -74,9 +77,12 @@ static void on_yes(void *ud)
 {
 	struct update *u = ud;
 
-	if (u->asked >= 0)
-		gui_action_post(ACT_UPDATE_INSTALL, u->asked);
-	else
+	if (u->asked >= 0) {
+		char *path = strdup(u->asked_path);
+
+		if (path)
+			gui_action_post_data(ACT_UPDATE_INSTALL, u->asked, path);
+	} else
 		gui_action_post(ACT_UPDATE_ROLLBACK, 0);
 }
 
@@ -90,8 +96,9 @@ static void on_install(lv_event_t *e)
 	if (i < 0 || i >= u->n_files)
 		return;
 	u->asked = i;
+	snprintf(u->asked_path, sizeof(u->asked_path), "%s", u->files[i].path);
 	snprintf(text, sizeof(text), tr(S_UPD_ASK_FMT), u->files[i].version);
-	ui_confirm(u->scr, text, tr(S_UPD_INSTALL), on_yes, u);
+	ui_confirm_owned(u->scr, text, tr(S_UPD_INSTALL), on_yes, NULL, u, &u->dialog);
 }
 
 static void on_rollback(lv_event_t *e)
@@ -101,7 +108,7 @@ static void on_rollback(lv_event_t *e)
 
 	u->asked = -1;
 	snprintf(text, sizeof(text), tr(S_UPD_ROLLBACK_ASK_FMT), lv_label_get_text(u->other));
-	ui_confirm(u->scr, text, tr(S_UPD_RESTART), on_yes, u);
+	ui_confirm_owned(u->scr, text, tr(S_UPD_RESTART), on_yes, NULL, u, &u->dialog);
 }
 
 static void on_restart(lv_event_t *e)
@@ -166,6 +173,12 @@ static void build(struct update *u, const struct gui_ctx *c)
 	u->progress = NULL;
 	u->n_files = c->update.n_files;
 	memcpy(u->files, c->update.files, sizeof(u->files));
+	/* a question about a file no longer where it was: taken away */
+	if (u->dialog && u->asked >= 0 &&
+	    (u->asked >= u->n_files || strcmp(u->files[u->asked].path, u->asked_path))) {
+		LOGD("update", "the question's file is gone from its place: taken away");
+		ui_dialog_cancel(u->dialog);
+	}
 
 	switch (c->update.state) {
 	case UPDATE_RUNNING:
@@ -284,6 +297,7 @@ static void update_deinit(void *self)
 {
 	struct update *u = self;
 
+	ui_dialog_forget(u->dialog);
 	lv_group_remove_all_objs(u->group);
 	free(u);
 }

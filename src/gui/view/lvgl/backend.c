@@ -433,7 +433,7 @@ static bool backend_key(enum ui_key key, bool pressed, bool repeat)
 
 static void backend_notify(const struct gui_notify *n)
 {
-	char text[192];	/* Cyrillic is two bytes a letter, and a name in it */
+	char text[512];	/* Cyrillic is two bytes a letter */
 
 	switch (n->kind) {
 	case NOTIFY_BATTERY_LOW:
@@ -488,27 +488,43 @@ static void backend_notify(const struct gui_notify *n)
 	case NOTIFY_BT_PAIRED:
 	case NOTIFY_BT_CONNECTED:
 		/* what happened, the device under it (a name: never cut short) */
-		ui_note_full(LV_SYMBOL_BLUETOOTH, n->value || n->kind == NOTIFY_BT_PAIRED ? UI_NOTE_OK : UI_NOTE_INFO,
-			     tr(n->kind == NOTIFY_BT_PAIRED ? S_STATE_PAIRED : n->value ? S_STATE_CONNECTED
-											    : S_NOTE_DISCONNECTED),
-			     n->str, 0);
+		ui_note_ex(LV_SYMBOL_BLUETOOTH, n->value || n->kind == NOTIFY_BT_PAIRED ? UI_NOTE_OK : UI_NOTE_INFO,
+			   tr(n->kind == NOTIFY_BT_PAIRED ? S_STATE_PAIRED : n->value ? S_STATE_CONNECTED
+										  : S_NOTE_DISCONNECTED),
+			   n->str, 0);
 		return;
 	case NOTIFY_BT_FAILED: {
 		int err = NOTIFY_BT_FAIL_ERROR(n->value);
 		bool pairing = NOTIFY_BT_FAIL_PAIRING(n->value);
 
-		ui_note_full(LV_SYMBOL_WARNING, UI_NOTE_WARN,
-			     tr(err == BT_ERR_NO_ANSWER ? S_NOTE_NO_ANSWER : err == BT_ERR_REFUSED ? S_NOTE_REFUSED :
-				pairing ? S_NOTE_PAIR_FAILED : S_NOTE_CONNECT_FAILED), n->str, 0);
+		ui_note_ex(LV_SYMBOL_WARNING, UI_NOTE_WARN,
+			   tr(err == BT_ERR_NO_ANSWER ? S_NOTE_NO_ANSWER : err == BT_ERR_REFUSED ? S_NOTE_REFUSED :
+			      pairing ? S_NOTE_PAIR_FAILED : S_NOTE_CONNECT_FAILED), n->str, 0);
 		return;
 	}
 	case NOTIFY_UPDATE_FAILED:
-		ui_note_full(LV_SYMBOL_WARNING, UI_NOTE_WARN, tr(S_UPD_LAST_FAILED), tr(S_UPD_LAST_FAILED_WHY), 6000);
+		lv_snprintf(text, sizeof(text), "%s\n%s", tr(S_UPD_LAST_FAILED), tr(S_UPD_LAST_FAILED_WHY));
+		ui_note_ex(LV_SYMBOL_WARNING, UI_NOTE_WARN, text, NULL, 6000);
 		return;
+	case NOTIFY_WHERE:
+		port_input_where();
+		return;
+	case NOTIFY_NOTE: {
+		char *name;
+		enum ui_note_tone tone = (enum ui_note_tone)n->value;
+
+		lv_snprintf(text, sizeof(text), "%s", n->str);
+		name = strchr(text, '\t');
+		if (name)
+			*name++ = '\0';
+		ui_note_ex(tone == UI_NOTE_WARN ? LV_SYMBOL_WARNING : tone == UI_NOTE_OK ? LV_SYMBOL_OK : LV_SYMBOL_BELL,
+			   tone, text, name, 200);	/* the tests show one after another quickly */
+		return;
+	}
 	case NOTIFY_REPORT:
 		if (n->value)	/* where: a path to read, under it */
-			ui_note_full(LV_SYMBOL_OK, UI_NOTE_OK, tr(n->value == 1 ? S_REPORT_SAVED : S_REPORT_SAVED_DATA),
-				     n->str, 6000);
+			ui_note_ex(LV_SYMBOL_OK, UI_NOTE_OK, tr(n->value == 1 ? S_REPORT_SAVED : S_REPORT_SAVED_DATA),
+				   n->str, 6000);
 		else
 			ui_note(LV_SYMBOL_WARNING, UI_NOTE_WARN, tr(S_REPORT_FAILED));
 		return;

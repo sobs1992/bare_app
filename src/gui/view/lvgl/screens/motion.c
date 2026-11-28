@@ -254,7 +254,7 @@ static void cal_save(struct motion_screen *m, const float *up)
 	m->x = m->y = 0;
 	place_cross(m);
 	cal_stop(m, S_COUNT, UI_COLOR_DIM);	/* the rows again, no note */
-	ui_toast(tr(S_MOTION_CAL_DONE));
+	ui_note(LV_SYMBOL_OK, UI_NOTE_OK, tr(S_MOTION_CAL_DONE));
 }
 
 /* The tilt done: the right; without an accelerometer the turn comes next */
@@ -436,7 +436,7 @@ static void on_input(const struct gp_event *ev, void *ud)
 	case GP_Y:
 		input_set_motion_calibration(NULL);
 		input_save_calibration();
-		ui_toast(tr(S_MOTION_CAL_NONE));
+		ui_note(LV_SYMBOL_OK, UI_NOTE_OK, tr(S_MOTION_CAL_NONE));
 		break;
 	case GP_B:
 		gui_action_post(ACT_BACK, 0);

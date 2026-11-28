@@ -57,17 +57,17 @@ enum gui_action_type {
 	ACT_BT_CONNECT,		/* str = address of a paired device */
 	ACT_BT_DISCONNECT,	/* str = address */
 	ACT_BT_FORGET,		/* str = address: unpair */
-	ACT_BT_ANSWER,		/* arg = 1 yes, 0 no: to the pairing request (bt.request) */
+	ACT_BT_ANSWER,		/* arg = 1 yes, 0 no: to the pairing request (bt.request) of the device str */
 	ACT_REPORT,		/* str = a game (its launch logs' name, game_log_name()), "" none:
 				 * write a report for a bug report (ctl_report, NOTIFY_REPORT) */
 	ACT_GAME_HEAL,		/* data = struct game_heal (games/game_errors.h): the platform's
 				 * game-install heals the game (ctl_heal, NOTIFY_GAME_HEAL) */
 	ACT_UPDATE_SCAN,	/* the slots' versions and the update files again (ctl_update) */
-	ACT_UPDATE_INSTALL,	/* arg = update.files[] index: install it into the other slot */
+	ACT_UPDATE_INSTALL,	/* arg = update.files[] index, data = its path: install it into the other slot */
 	ACT_UPDATE_ROLLBACK,	/* the other slot from the next start, then restart */
 	ACT_INSTALL_SCAN,	/* what the card's install folder holds again (ctl_install) */
-	ACT_INSTALL_GAME,	/* arg = INSTALL_ARG(entry, program or -1, replace) */
-	ACT_INSTALL_REMOVE,	/* arg = install.entries[] index: deleted from the install folder */
+	ACT_INSTALL_GAME,	/* arg = INSTALL_ARG(entry, program or -1, replace), data = its path */
+	ACT_INSTALL_REMOVE,	/* arg = install.entries[] index, data = its path: deleted from the install folder */
 	ACT_MEMCAL_STATUS,	/* what is kept, an interrupted run (ctl_memcal) */
 	ACT_MEMCAL_START,	/* arg = 1: go on with the interrupted run, 0: a new one */
 	ACT_MEMCAL_STOP,	/* the run that goes on stopped (the memory as it was) */

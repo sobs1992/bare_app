@@ -39,6 +39,14 @@
  *                   wifi-joined, wifi-wrong-key, wifi-failed, bt-paired,
  *                   bt-connected, bt-failed, report, update-failed): the
  *                   tests and the screenshots of each kind
+ *   where           the screen shown and the focus said in the log at the
+ *                   info level ("where: screen 3, focus 2/9 \"Wi-Fi\", dialog
+ *                   0, quick menu 0"): a tool that takes screenshots of the
+ *                   device checks it reached what it wanted
+ *   note TONE TEXT[<TAB>NAME]  a message on the notification's plate as a
+ *                   screen says one (TONE: info, ok, warn; "\n" in TEXT a
+ *                   break; NAME somebody else's, where TEXT says %s, else
+ *                   under it): the tests of every message's words
  *   stream on|off   the stream (rtsp://, and /live.ts for the web
  *                   service) for a while without the setting `stream`
  *                   written: on starts it, it stops after a minute
@@ -68,7 +76,7 @@
 
 static int ctl_fd = -1;
 static char ctl_path[256];
-static char buf[256];
+static char buf[1024];
 static size_t len;
 
 static void launch(const char *what)
@@ -215,6 +223,28 @@ static void notify(char *arg)
 	LOGW(TAG, "notify %s?", arg);
 }
 
+/* "note TONE TEXT[\tNAME]" */
+static void note(char *arg)
+{
+	char *text = strchr(arg, ' ');
+	int tone;
+
+	if (!text)
+		return;
+	*text++ = '\0';
+	tone = !strcmp(arg, "warn") ? 2 : !strcmp(arg, "ok") ? 1 : 0;
+	/* "\n" written as two characters: the break */
+	for (char *r = text, *w = text;; r++) {
+		if (r[0] == '\\' && r[1] == 'n') {
+			*w++ = '\n';
+			r++;
+		} else if (!(*w++ = *r)) {
+			break;
+		}
+	}
+	gui_notify_post_str(NOTIFY_NOTE, tone, text);
+}
+
 static void line(char *l)
 {
 	char *arg = strchr(l, ' ');
@@ -238,6 +268,10 @@ static void line(char *l)
 		gui_action_post(ACT_OPEN_SCREEN, SCREEN_WIFI_KEY);
 	} else if (!strcmp(l, "notify") && arg && *arg) {
 		notify(arg);
+	} else if (!strcmp(l, "where")) {
+		gui_notify_post(NOTIFY_WHERE, 0);
+	} else if (!strcmp(l, "note") && arg && *arg) {
+		note(arg);
 	} else if (!strcmp(l, "back")) {
 		gui_action_post(ACT_BACK, 0);
 	} else if (!strcmp(l, "open") && arg && screen_by_name(arg) >= 0) {

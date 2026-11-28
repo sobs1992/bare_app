@@ -127,10 +127,13 @@ bool game_screen_battery(void)
 static void battery_warn_show(struct game_screen *g, int capacity)
 {
 	char text[160];
+	int n;
 
 	(void)g;
-	lv_snprintf(text, sizeof(text), tr(S_BATTERY_LOW_FMT), capacity);
-	ui_note_full(LV_SYMBOL_BATTERY_EMPTY, UI_NOTE_WARN, text, tr(S_BATTERY_PLUG_IN), BATTERY_WARN_MS);
+	n = lv_snprintf(text, sizeof(text), tr(S_BATTERY_LOW_FMT), capacity);
+	if (n > 0 && (size_t)n < sizeof(text))
+		lv_snprintf(text + n, sizeof(text) - (size_t)n, "\n%s", tr(S_BATTERY_PLUG_IN));
+	ui_note_ex(LV_SYMBOL_BATTERY_EMPTY, UI_NOTE_WARN, text, NULL, BATTERY_WARN_MS);
 }
 
 static void battery_corner(struct game_screen *g, int capacity)
@@ -298,7 +301,7 @@ static void on_error_key(lv_event_t *e)
 		char name[64];
 
 		gui_action_post_str(ACT_REPORT, game_log_name(g->game, name, sizeof(name)));
-		ui_toast(tr(S_REPORT_SAVING));
+		ui_note(LV_SYMBOL_SAVE, UI_NOTE_INFO, tr(S_REPORT_SAVING));
 	} else if (key == LV_KEY_UP || key == LV_KEY_DOWN) {
 		lv_obj_scroll_by_bounded(g->err_body, 0, key == LV_KEY_UP ? step : -step, LV_ANIM_OFF);
 	} else if (key == LV_KEY_ESC && g->log_shown) {
@@ -324,7 +327,7 @@ static void on_error_click(lv_event_t *e)
 	*job = g->heal;
 	g->healing = true;
 	gui_action_post_data(ACT_GAME_HEAL, 0, job);
-	ui_toast(tr(S_GAME_HEALING));
+	ui_note(LV_SYMBOL_SETTINGS, UI_NOTE_INFO, tr(S_GAME_HEALING));
 }
 
 /* NOTIFY_GAME_HEAL: fixed, the game starts again (a path made writable is in
@@ -332,26 +335,22 @@ static void on_error_click(lv_event_t *e)
 void game_screen_healed(int result, const char *what)
 {
 	struct game_screen *g = shown;
-	char text[256];
-
 	if (!g || !g->healing)
 		return;
 	g->healing = false;
 	g->heal_offer = false;
 	if (result == GAME_HEAL_DONE) {
-		lv_snprintf(text, sizeof(text), LV_SYMBOL_OK "  %s", tr(S_GAME_HEALED));
-		ui_toast(text);
+		ui_note(LV_SYMBOL_OK, UI_NOTE_OK, tr(S_GAME_HEALED));
 		if (g->heal.kind == GAME_HEAL_WRITABLE)
 			view_games_reload(g->heal.folder);
 		retry(g);
 		return;
 	}
-	lv_snprintf(text, sizeof(text), LV_SYMBOL_WARNING "  ");
-	lv_snprintf(text + strlen(text), sizeof(text) - strlen(text),
-		    tr(result == GAME_HEAL_NEED ? S_GAME_HEAL_NEED_FMT : result == GAME_HEAL_EXISTS ?
-		       S_GAME_HEAL_EXISTS_FMT : result == GAME_HEAL_BUSY ? S_GAME_HEAL_BUSY_FMT :
-		       S_GAME_HEAL_FAILED_FMT), g->heal.arg);
-	ui_toast(text);
+	/* the library or the path: its name in the words */
+	ui_note_ex(LV_SYMBOL_WARNING, UI_NOTE_WARN,
+		   tr(result == GAME_HEAL_NEED ? S_GAME_HEAL_NEED_FMT : result == GAME_HEAL_EXISTS ?
+		      S_GAME_HEAL_EXISTS_FMT : result == GAME_HEAL_BUSY ? S_GAME_HEAL_BUSY_FMT :
+		      S_GAME_HEAL_FAILED_FMT), g->heal.arg, 0);
 	/* the text no longer offers what A does not do now */
 	if (g->err_text) {
 		char *t = strdup(lv_label_get_text(g->err_text));

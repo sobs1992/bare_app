@@ -136,10 +136,8 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				       "next to its settings) and starts it again."
 				       RU("Приставка может исправить это сама: A разрешит игре запись в %s "
 					  "(своя копия рядом с настройками) и запустит её снова.") },
-	[S_GAME_HEAL_NEED_FMT] = { "%s is not in the redist folder of the games card: put it (32-bit) or "
-				   "the DirectX installer there and try again."
-				   RU("%s нет в папке redist на карте игр: положите туда её (32-битную) или "
-				      "установщик DirectX и повторите.") },
+	[S_GAME_HEAL_NEED_FMT] = { "%s is not in the games card's redist folder: put it (32-bit) there and try again"
+				   RU("%s нет в папке redist на карте игр: положите её (32-битную) туда и повторите") },
 	[S_GAME_HEAL_EXISTS_FMT] = { "%s is in the game's folder already: the reason is another one."
 				     RU("%s уже есть в папке игры: дело в другом.") },
 	[S_GAME_HEAL_BUSY_FMT] = { "A game is being installed: try %s again when it is done."
@@ -150,8 +148,7 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_REPORT_SAVE]     = { "Save a report" RU("Сохранить отчёт") },
 	[S_REPORT_SAVING]   = { "Saving the report..." RU("Сохраняю отчёт...") },
 	[S_REPORT_SAVED]    = { "Report saved on the games card:" RU("Отчёт сохранён на карте игр:") },
-	[S_REPORT_SAVED_DATA] = { "Report saved in the device's memory (the games card is not there):"
-				  RU("Отчёт сохранён в памяти приставки (карты игр сейчас нет):") },
+	[S_REPORT_SAVED_DATA] = { "Report saved in the device's memory:" RU("Отчёт сохранён в памяти приставки:") },
 	[S_GAME_ERR_REPORT] = { "To tell of the error, save a report (Y) and send it."
 				RU("Чтобы сообщить об ошибке, сохраните отчёт (Y) и отправьте его.") },
 	[S_OPT_DATA]        = { "The game's data" RU("Данные игры") },
@@ -478,8 +475,6 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_BATT_LEVEL]      = { "Level" RU("Заряд") },
 	[S_SET_DEVICES]     = { "Devices" RU("Устройства") },
 	[S_CLOSE]           = { "Close" RU("Закрыть") },
-	[S_GYRO]            = { "Gyro aiming" RU("Прицел гироскопом") },
-	[S_GYRO_SENS]       = { "Gyro sensitivity" RU("Чувствительность гироскопа") },
 	[S_STICK_SENS]      = { "sensitivity" RU("чувствительность") },
 	[S_MOTION]          = { "Motion sensor" RU("Датчик движения") },
 	[S_MOTION_NONE]     = { "Not connected: plug the motion sensor into the USB port"
@@ -647,8 +642,8 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_EDITOR_SAVE_ASK] = { "Save the changes?" RU("Сохранить изменения?") },
 	[S_EDITOR_DISCARD]  = { "Discard" RU("Не сохранять") },
 	[S_EDITOR_READ_ONLY_TOAST] = { "The file is read only" RU("Файл только для чтения") },
-	[S_EDITOR_NOT_UTF8] = { "not in UTF-8 nor CP1251: not opened, its letters would be lost"
-				RU("не в UTF-8 и не в CP1251: не открыт, буквы потерялись бы") },
+	[S_EDITOR_NOT_UTF8] = { "%s: not in UTF-8 nor CP1251, not opened (letters would be lost)"
+				RU("%s: не в UTF-8 и не в CP1251, не открыт (буквы потерялись бы)") },
 	[S_EDITOR_NOT_CP1251] = { "Not saved: a character has no place in CP1251, the file's encoding"
 				  RU("Не сохранено: символа нет в CP1251, кодировке файла") },
 	[S_MEDIA]           = { "Viewer" RU("Просмотр") },
@@ -961,14 +956,18 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_PAD_MINIMISE]    = { "minimise" RU("свернуть") },
 	[S_PAD_QUICK]       = { "quick menu" RU("быстрое меню") },
 	[S_PAD_VOLUME]      = { "volume" RU("громкость") },
+	[S_CTL_LSTICK_GROUP] = { "Left stick" RU("Левый стик") },
+	[S_CTL_RSTICK_GROUP] = { "Right stick" RU("Правый стик") },
+	[S_CTL_GYRO_GROUP]  = { "Gyro" RU("Гироскоп") },
+	[S_CTL_X_INVERTED]  = { "X inverted" RU("X наоборот") },
+	[S_CTL_Y_INVERTED]  = { "Y inverted" RU("Y наоборот") },
+	[S_CTL_SPEED]       = { "Speed" RU("Скорость") },
+	[S_CTL_AIM]         = { "Aiming" RU("Прицел") },
 	[S_NOTE_DISCONNECTED] = { "Disconnected" RU("Отключено") },
 	[S_NOTE_NO_ANSWER]  = { "No answer: is it in pairing mode?" RU("Нет ответа: оно в режиме сопряжения?") },
 	[S_NOTE_REFUSED]    = { "Pairing refused" RU("Сопряжение отклонено") },
 	[S_NOTE_PAIR_FAILED] = { "Could not pair" RU("Не удалось сопрячь") },
 	[S_NOTE_CONNECT_FAILED] = { "Could not connect" RU("Не удалось подключить") },
-	[S_CTL_LSTICK]      = { "L stick" RU("Л. стик") },
-	[S_CTL_RSTICK]      = { "R stick" RU("П. стик") },
-	[S_CTL_SENS_SHORT]  = { "speed" RU("скорость") },
 };
 
 static int lang = LANG_EN;

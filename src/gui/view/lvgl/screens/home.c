@@ -44,10 +44,8 @@
 #include <string.h>
 
 #include "../widget.h"
+#include "core/log.h"
 #include "games/game.h"
-/* lv_image_cache_drop(), lv_image_header_cache_drop(): LVGL's private API */
-#include "src/misc/cache/instance/lv_image_cache.h"
-#include "src/misc/cache/instance/lv_image_header_cache.h"
 #include "gui/action.h"
 
 #define MENU_MAX 64
@@ -271,6 +269,7 @@ struct home {
 	/* the covers (widgets/covers.c, B9): made one a tick, the focused
 	 * tile's nearest first, the title shown until then */
 	lv_obj_t *cover_img[MENU_MAX + 1];
+	lv_obj_t *cover_under[MENU_MAX + 1][2];	/* the title and the play sign: hidden under a cover */
 	const char *cover_path[MENU_MAX + 1];
 	lv_timer_t *covers;
 };
@@ -433,6 +432,16 @@ static int32_t focus_reach(void)
 	return 2 * ui_px(4);
 }
 
+/* Tests: the colour in the middle of the picture a tile shows (B-2's
+ * review: each tile its own game's cover) */
+static void cover_shown(const char *title, const lv_image_dsc_t *img, lv_obj_t *const under[2])
+{
+	const uint8_t *p = img->data + ((size_t)(img->header.h / 2) * img->header.stride + img->header.w / 2 * 4);
+
+	LOGD("home", "cover of %s: %02x%02x%02x, its title %s", title, p[2], p[1], p[0],
+	     lv_obj_is_hidden(under[0]) && lv_obj_is_hidden(under[1]) ? "hidden" : "shown");
+}
+
 /* One cover made a tick (B9), the one nearest the focused tile first: a
  * frame waits for one decoding at most; done, the timer goes */
 static void covers_tick(lv_timer_t *t)
@@ -453,6 +462,10 @@ static void covers_tick(lv_timer_t *t)
 		if (img) {
 			lv_image_set_src(home->cover_img[best], img);
 			lv_obj_set_hidden(home->cover_img[best], false);
+			/* a cover with see-through parts: nothing of the stand-in under it */
+			lv_obj_set_hidden(home->cover_under[best][0], true);
+			lv_obj_set_hidden(home->cover_under[best][1], true);
+			cover_shown(lv_label_get_text(home->cover_under[best][0]), img, home->cover_under[best]);
 		}
 	}
 	home->cover_path[best] = NULL;
@@ -502,24 +515,34 @@ static lv_obj_t *tile_new(lv_obj_t *parent, const struct entry *en, bool minimiz
 	} else {
 		/* the title on its colour: for good without a cover, until its
 		 * cover is made with one (then the picture over it) */
-		o = lv_label_create(t);
+		lv_obj_t *under[2];
+
+		o = under[0] = lv_label_create(t);
 		lv_obj_set_width(o, home->tile - ui_cell());
 		lv_label_set_long_mode(o, LV_LABEL_LONG_MODE_WRAP);
 		lv_obj_set_style_text_align(o, LV_TEXT_ALIGN_CENTER, 0);
 		lv_obj_set_style_text_font(o, home->tile < TILE_SMALL ? UI_FONT_SMALL : UI_FONT_MID, 0);
 		lv_label_set_text(o, title);
 		lv_obj_center(o);
-		o = lv_label_create(t);
+		o = under[1] = lv_label_create(t);
 		lv_obj_set_style_text_opa(o, LV_OPA_50, 0);
 		lv_label_set_text(o, LV_SYMBOL_PLAY);
 		lv_obj_align(o, LV_ALIGN_TOP_LEFT, ui_px(10), ui_px(8));
 		if (cover && home->n_tiles <= MENU_MAX) {
 			const lv_image_dsc_t *img = ui_cover_get(cover, home->tile, ui_px(12));
 
+			/* the title and the play sign while there is no cover (B-2's
+			 * review 10: a cover's see-through parts showed them) */
+			lv_obj_set_hidden(under[0], img != NULL);
+			lv_obj_set_hidden(under[1], img != NULL);
+			home->cover_under[home->n_tiles][0] = under[0];
+			home->cover_under[home->n_tiles][1] = under[1];
 			o = lv_image_create(t);
 			lv_obj_set_size(o, home->tile, home->tile);
-			if (img)
+			if (img) {
+				cover_shown(title, img, under);
 				lv_image_set_src(o, img);
+			}
 			else if (!ui_cover_known(cover, home->tile, ui_px(12)))
 				home->cover_path[home->n_tiles] = cover;	/* made by covers_tick() */
 			lv_obj_set_hidden(o, !img);
@@ -693,19 +716,8 @@ static void *screen_init(lv_obj_t **root, bool library)
 #ifdef CONFIG_GAMES
 	/* before the scan: a change while it reads shows up at the next look */
 	home->stamp = game_list_stamp();
-	{
-		/* the games' directories changed since the last home (a game
-		 * installed again: a new cover.png under the same name): the
-		 * decoded covers go, else a tile keeps the old picture */
-		static uint32_t covers_stamp;
-
-		if (home->stamp != covers_stamp) {
-			lv_image_cache_drop(NULL);
-			lv_image_header_cache_drop(NULL);
-			ui_covers_drop();
-			covers_stamp = home->stamp;
-		}
-	}
+	/* a cover changed on the card is made again by itself (its file's
+	 * time and size: widgets/covers.c), not every cover when home is built */
 #endif
 	build_menu();
 	ui_covers_screen();

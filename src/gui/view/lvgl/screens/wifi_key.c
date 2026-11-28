@@ -24,7 +24,7 @@ static void on_done(void *ud, const char *key)
 	size_t n = strlen(key);
 
 	if (n < 8 || n > 63) {
-		ui_note(LV_SYMBOL_WARNING, UI_NOTE_WARN, tr(S_WIFI_KEY_SHORT));
+		ui_kb_error(k->kb, tr(S_WIFI_KEY_SHORT));	/* under the field: the keyboard stays */
 		return;
 	}
 	gui_action_post_secret(ACT_WIFI_CONNECT, k->ssid, key);
@@ -51,7 +51,9 @@ static void open_kb(struct wifi_key *k)
 	char title[WIFI_SSID_MAX + 64];
 	struct ui_kb_cfg cfg = {
 		.symbol = LV_SYMBOL_WIFI, .title = title, .placeholder = tr(S_WIFI_KEY),
-		.done_text = tr(S_CONNECT), .max_len = 63, .secret = true,
+		/* F1 "OK", as every keyboard's: "Connect" cut the footer at 480
+		 * (B-2's review 2); the title says what the key is for */
+		.max_len = 63, .secret = true,
 		.done = on_done, .cancel = on_cancel, .ud = k,
 	};
 

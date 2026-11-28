@@ -27,7 +27,11 @@
  *
  * The owner gets its input (view_input_grab()) and gives it here
  * (ui_kb_input()); done() says whether the text is taken (the panel then
- * goes, the owner closes it).
+ * goes, the owner closes it). A text refused (a short key, a name that is
+ * there already) is said under the field (ui_kb_error(): not a
+ * notification, B-2's review 9), the keyboard stays with what was typed;
+ * the next key typed takes the words away. While a keyboard is open the
+ * notifications wait (ui_note_keyboard(): one would cover the field).
  */
 #include <linux/input-event-codes.h>
 #include <stdlib.h>
@@ -86,7 +90,7 @@ static const struct key bottom[] = {
 
 struct ui_kb {
 	struct ui_kb_cfg cfg;
-	lv_obj_t *panel, *ta, *keys, *footer;
+	lv_obj_t *panel, *ta, *keys, *footer, *error;
 	lv_obj_t *key[ROWS][KEYS_MAX], *label[ROWS][KEYS_MAX];
 	int count[ROWS];
 	enum page page;
@@ -301,14 +305,26 @@ struct ui_kb *ui_kb_open(lv_obj_t *scr, const struct ui_kb_cfg *cfg)
 	lv_obj_set_style_radius(kb->ta, ui_px(8), 0);
 	lv_obj_set_width(kb->ta, lv_area_get_width(&body));
 	lv_obj_set_pos(kb->ta, body.x1, body.y1);
+	/* one line scrolled sideways as the cursor goes: no bar under it */
+	lv_obj_set_scrollbar_mode(kb->ta, LV_SCROLLBAR_MODE_OFF);
 	lv_textarea_set_text(kb->ta, cfg->text ? cfg->text : "");
 	cursor_steady(kb->ta);
+	/* what was refused, under the field: one line, the warning's colour */
+	kb->error = lv_label_create(kb->panel);
+	lv_obj_set_style_text_font(kb->error, UI_FONT_SMALL, 0);
+	lv_obj_set_style_text_color(kb->error, UI_COLOR_WARN, 0);
+	lv_label_set_long_mode(kb->error, LV_LABEL_LONG_MODE_WRAP);
+	lv_obj_set_width(kb->error, lv_area_get_width(&body));
+	lv_obj_set_hidden(kb->error, true);
+	lv_obj_update_layout(kb->ta);
+	lv_obj_set_pos(kb->error, body.x1, body.y1 + lv_obj_get_height(kb->ta) + ui_px(4));
 
 	make_keys(kb, kb->panel, lv_area_get_width(&body));
 	lv_obj_set_pos(kb->keys, body.x1, body.y2 + 1 - ui_kb_keys_h());
 	kb->footer = footer_create(kb->panel);
 	hints(kb);
 	log_state(kb, "open");
+	ui_note_keyboard(true);
 	return kb;
 }
 
@@ -333,6 +349,7 @@ struct ui_kb *ui_kb_open_for(lv_obj_t *scr, lv_obj_t *ta, const struct ui_kb_cfg
 	kb->footer = footer_create(kb->panel);
 	hints(kb);
 	cursor_steady(ta);
+	ui_note_keyboard(true);
 	return kb;
 }
 
@@ -353,24 +370,47 @@ void ui_kb_close(struct ui_kb *kb)
 		return;
 	if (kb->panel)
 		lv_obj_delete(kb->panel);	/* our field, the keys, the footer */
+	ui_note_keyboard(false);
 	free(kb);
 }
 
 void ui_kb_forget(struct ui_kb *kb)
 {
+	if (kb)
+		ui_note_keyboard(false);
 	free(kb);
 }
 
 /* ---- typing ---------------------------------------------------------------- */
 
+static void error_clear(struct ui_kb *kb)
+{
+	if (kb->error && !lv_obj_is_hidden(kb->error))
+		lv_obj_set_hidden(kb->error, true);
+}
+
+void ui_kb_error(struct ui_kb *kb, const char *text)
+{
+	char t[256];
+
+	if (!kb || !kb->error)
+		return;
+	lv_snprintf(t, sizeof(t), LV_SYMBOL_WARNING "  %s", text);
+	ui_set_text(kb->error, t);
+	lv_obj_set_hidden(kb->error, false);
+	LOGD("kb", "refused: %s", text);
+}
+
 static void erase(struct ui_kb *kb)
 {
+	error_clear(kb);
 	lv_textarea_delete_char(kb->ta);
 	log_state(kb, "erase");
 }
 
 static void type(struct ui_kb *kb, const char *s)
 {
+	error_clear(kb);
 	lv_textarea_add_text(kb->ta, s);
 	log_state(kb, "type");
 }

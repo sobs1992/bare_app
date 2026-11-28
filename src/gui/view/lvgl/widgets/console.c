@@ -244,6 +244,21 @@ void ui_bt_state(const struct gui_ctx *c, char *buf, size_t size)
 
 /* A group's caption in a list (B4): small, dim, a spinner after it while
  * something is looked for (hidden until then) */
+/* A small spinner (something is looked for), hidden: h high */
+lv_obj_t *ui_spinner_create(lv_obj_t *parent, int32_t h)
+{
+	lv_obj_t *sp = lv_spinner_create(parent);
+
+	lv_obj_set_size(sp, h, h);
+	lv_spinner_set_anim_params(sp, 1000, 270);
+	lv_obj_set_style_arc_width(sp, LV_MAX(ui_px(2), 2), LV_PART_MAIN);
+	lv_obj_set_style_arc_width(sp, LV_MAX(ui_px(2), 2), LV_PART_INDICATOR);
+	lv_obj_set_style_arc_color(sp, UI_COLOR_LINE, LV_PART_MAIN);
+	lv_obj_set_style_arc_color(sp, UI_COLOR_ACCENT, LV_PART_INDICATOR);
+	lv_obj_set_hidden(sp, true);
+	return sp;
+}
+
 lv_obj_t *ui_group_create(lv_obj_t *list, lv_obj_t **text, lv_obj_t **spinner)
 {
 	lv_obj_t *g = lv_obj_create(list), *l, *sp;
@@ -262,14 +277,7 @@ lv_obj_t *ui_group_create(lv_obj_t *list, lv_obj_t **text, lv_obj_t **spinner)
 	lv_obj_set_style_text_font(l, UI_FONT_SMALL, 0);
 	lv_obj_set_style_text_color(l, UI_COLOR_DIM, 0);
 	lv_label_set_text(l, "");
-	sp = lv_spinner_create(g);
-	lv_obj_set_size(sp, h * 3 / 4, h * 3 / 4);
-	lv_spinner_set_anim_params(sp, 1000, 270);
-	lv_obj_set_style_arc_width(sp, LV_MAX(ui_px(2), 2), LV_PART_MAIN);
-	lv_obj_set_style_arc_width(sp, LV_MAX(ui_px(2), 2), LV_PART_INDICATOR);
-	lv_obj_set_style_arc_color(sp, UI_COLOR_LINE, LV_PART_MAIN);
-	lv_obj_set_style_arc_color(sp, UI_COLOR_ACCENT, LV_PART_INDICATOR);
-	lv_obj_set_hidden(sp, true);
+	sp = ui_spinner_create(g, h * 3 / 4);
 	if (text)
 		*text = l;
 	if (spinner)

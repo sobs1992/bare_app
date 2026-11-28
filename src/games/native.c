@@ -38,7 +38,7 @@ struct native_game {
 	char needs[MAX_NEEDS][STR];
 	int n_needs;
 	char hint[512], hint_ru[512];
-	char cover[STR];		/* "cover", relative to dir; "" the default */
+	char cover[PATH_MAX];		/* "cover", relative to dir; "" the default (any length: B-2's review 15) */
 	bool trigger_volume;
 	bool gyro_on;			/* "gyro = <counts a degree>", "on", "off" */
 	float gyro_counts;
@@ -174,7 +174,7 @@ static void add(const char *path, const char *dir, const char *id)
 	/* the cover: as the ini says (relative to its directory), else
 	 * <dir>/cover.png of a game in its directory, <root>/<id>.png */
 	{
-		char cover[STR];
+		char cover[PATH_MAX];
 		const char *base = strrchr(path, '/');
 		bool own_dir = base && !strcmp(base, "/game.ini");
 
@@ -270,13 +270,17 @@ static void native_info(int i, struct game_info *gi)
 	gi->cover = g->cover[0] ? g->cover : NULL;
 }
 
-/* [labels] of game.ini, [labels.ru] in Russian */
+/* [labels] of game.ini, [labels.ru] in Russian; a control [labels.ru]
+ * does not name: its [labels] (a recipe with [labels] only shows them in
+ * Russian too, B-2's review 16) */
 static const char *native_label(int i, int c, const struct platform *pf)
 {
+	int ru = !strncmp(i18n_lang(), "ru", 2);
+
 	(void)pf;
 	if (i < 0 || i >= count || c < 0 || c >= GAME_CONTROLS)
 		return NULL;
-	return found[i].labels[!strncmp(i18n_lang(), "ru", 2)][c];
+	return found[i].labels[ru][c][0] ? found[i].labels[ru][c] : found[i].labels[0][c];
 }
 
 /* path of the game: as it is if absolute, else in the ini's directory */

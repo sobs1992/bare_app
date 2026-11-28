@@ -48,3 +48,15 @@ void *widget_self(lv_obj_t *root)
 
 	return w ? w->self : NULL;
 }
+
+static const char *(*where_fn)(void);
+
+void ui_where_set(const char *(*fn)(void))
+{
+	where_fn = fn;
+}
+
+const char *ui_where_text(void)
+{
+	return where_fn ? where_fn() : NULL;
+}

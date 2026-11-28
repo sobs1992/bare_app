@@ -307,7 +307,9 @@ static void on_output(int fd, short revents, void *unused)
 	scan();	/* the other slot now */
 }
 
-static void install(int i)
+/* update file i; asked: its path as the player saw it (B-2's review 1):
+ * another file there now (a scan came meanwhile), nothing is done */
+static void install(int i, const char *asked)
 {
 	char path[sizeof(((struct update_file *)0)->path)];
 	const struct gui_ctx *c;
@@ -317,8 +319,9 @@ static void install(int i)
 	if (up.pid || !up.system_update)
 		return;
 	c = ctx_lock();
-	if (i < 0 || i >= c->update.n_files) {
+	if (i < 0 || i >= c->update.n_files || (asked && strcmp(c->update.files[i].path, asked))) {
 		ctx_unlock(0);
+		LOGI(TAG, "update file %d is not %s now: nothing done", i, asked ? asked : "?");
 		return;
 	}
 	snprintf(path, sizeof(path), "%s", c->update.files[i].path);
@@ -414,7 +417,7 @@ static void update_action(const struct gui_action *a)
 	if (a->type == ACT_UPDATE_SCAN)
 		scan();
 	else if (a->type == ACT_UPDATE_INSTALL)
-		install(a->arg);
+		install(a->arg, a->data);
 	else
 		rollback();
 }

@@ -328,8 +328,10 @@ static void on_output(int fd, short revents, void *unused)
 	scan();
 }
 
-/* game-install for entry i (install, or remove): its job in the context */
-static void run(int arg, bool removing)
+/* game-install for entry i (install, or remove): its job in the context.
+ * path: the entry the player asked about (B-2's review 1): another one in
+ * its place now (a scan came meanwhile), nothing is done */
+static void run(int arg, bool removing, const char *path)
 {
 	static struct install_entry e;	/* argv points into it while the job runs */
 	char *argv[8];
@@ -339,8 +341,10 @@ static void run(int arg, bool removing)
 	if (in.pid || !in.cmd)
 		return;
 	c = ctx_lock();
-	if (i < 0 || i >= c->install.n || exe >= c->install.entries[i].n_exes) {
+	if (i < 0 || i >= c->install.n || exe >= c->install.entries[i].n_exes ||
+	    (path && strcmp(c->install.entries[i].path, path))) {
 		ctx_unlock(0);
+		LOGI(TAG, "entry %d is not %s now: nothing done", i, path ? path : "?");
 		return;
 	}
 	e = c->install.entries[i];
@@ -402,9 +406,9 @@ static void install_action(const struct gui_action *a)
 		scan();
 	}
 	else if (a->type == ACT_INSTALL_GAME)
-		run(a->arg, false);
+		run(a->arg, false, a->data);
 	else if (a->type == ACT_INSTALL_REMOVE)
-		run(INSTALL_ARG(a->arg, -1, false), true);
+		run(INSTALL_ARG(a->arg, -1, false), true, a->data);
 }
 
 static void install_deinit(void)

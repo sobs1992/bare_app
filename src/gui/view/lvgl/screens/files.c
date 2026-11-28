@@ -112,6 +112,9 @@ struct files {
 	/* a name typed */
 	struct ui_kb *kb;		/* the keyboard: a name, or the editor's */
 	enum files_op name_op;		/* MKDIR, MKFILE, RENAME */
+	char name_src[PATH_MAX];	/* RENAME: the file it was asked for (B-2's review 1) */
+	char name_dir[PATH_MAX];	/* where the name goes */
+	bool name_job;			/* its job runs: the keyboard stays until it is done */
 	bool shift;			/* a USB keyboard's Shift, Ctrl */
 	bool ctrl;
 	/* the job */
@@ -192,12 +195,14 @@ static const char *err_text(int err)
 	}
 }
 
+/* "name: why", the error's sign: the why the application's words, the name
+ * a file's (shortened in its middle if the whole does not fit) */
 static void toast_err(const char *name, int err)
 {
-	char msg[160];
+	char fmt[160];
 
-	snprintf(msg, sizeof(msg), tr(S_FILES_FAILED_FMT), name, err_text(err));
-	ui_toast(msg);
+	snprintf(fmt, sizeof(fmt), "%%s: %s", err_text(err));
+	ui_note_ex(LV_SYMBOL_WARNING, UI_NOTE_WARN, fmt, name, 0);
 }
 
 /* A label of the screen's look */
@@ -628,7 +633,7 @@ static void post(struct files *f, struct files_job *j, const char *select_after)
 			char keep[FILES_NAME_MAX];
 
 			snprintf(keep, sizeof(keep), "%s", f->select_after);
-			ask(f, tr(S_FILES_CARD_ASK), j, f->ed ? M_EDITOR : M_PANELS);
+			ask(f, tr(S_FILES_CARD_ASK), j, f->ed ? M_EDITOR : f->kb && f->name_job ? M_NAME : M_PANELS);
 			snprintf(f->select_after, sizeof(f->select_after), "%s", keep);
 			f->ask_card = true;
 			return;
@@ -685,6 +690,8 @@ static void draw_busy(struct files *f, const struct files_progress *p)
 
 static void editor_close(struct files *f);
 static void size_done(struct files *f, const struct files_progress *p);
+static void name_hide(struct files *f);
+static void name_error(struct files *f, const char *name, int err);
 
 /* path with its directory's links resolved (the entry itself may be gone,
  * or be a link: kept as it is), else path */
@@ -782,14 +789,27 @@ static void job_end(struct files *f, const struct files_progress *p)
 		return;
 	}
 	stale_sizes(f);	/* whatever its end: it may have changed some */
+	if (f->name_job) {
+		f->name_job = false;
+		if (p->state != FILES_DONE) {
+			/* the keyboard stays with the name typed, the error under it */
+			for (int i = 0; i < 2; i++)
+				reload(&f->p[i]);
+			if (p->state == FILES_FAILED)
+				name_error(f, files_base(p->failed[0] ? p->failed : "?"), p->err);
+			set_mode(f, M_NAME);
+			return;
+		}
+		name_hide(f);
+	}
 	if (p->state == FILES_FAILED)
 		toast_err(p->failed[0] ? p->failed : "?", p->err);
 	else if (p->state == FILES_CANCELLED)
-		ui_toast(tr(S_FILES_CANCELLED));
+		ui_note(LV_SYMBOL_CLOSE, UI_NOTE_INFO, tr(S_FILES_CANCELLED));
 	if (saving) {
 		if (p->state == FILES_DONE) {
 			f->ed_modified = false;
-			ui_toast(tr(S_FILES_SAVED));
+			ui_note(LV_SYMBOL_OK, UI_NOTE_OK, tr(S_FILES_SAVED));
 			if (f->ed_close_after) {
 				editor_close(f);
 				return;
@@ -917,6 +937,7 @@ static void ask_answer(struct files *f, bool yes)
 		return;
 	}
 	free(j);
+	f->name_job = false;	/* a name not written after all: the keyboard still has it */
 	/* a text not saved after all stays in the editor */
 	f->ed_saving = f->ed_close_after = false;
 	set_mode(f, f->ask_back);
@@ -970,7 +991,7 @@ static void size_done(struct files *f, const struct files_progress *p)
 		if (p->state == FILES_FAILED)
 			toast_err(p->failed[0] ? p->failed : "?", p->err);
 		else
-			ui_toast(tr(S_FILES_CANCELLED));
+			ui_note(LV_SYMBOL_CLOSE, UI_NOTE_INFO, tr(S_FILES_CANCELLED));
 		set_mode(f, M_PANELS);
 		return;
 	}
@@ -1244,42 +1265,55 @@ static void name_ask(struct files *f, enum files_op op, const char *start)
 		.done = on_name_done, .cancel = on_name_cancel, .ud = f,
 	};
 
+	struct panel *p = &f->p[f->active];
+	const struct file_entry *e = entry_of(p, p->cur);
+
+	/* what the name is for, now: the panel may be read again meanwhile */
 	f->name_op = op;
+	snprintf(f->name_dir, sizeof(f->name_dir), "%s", p->dir);
+	if (op != FILES_RENAME || !e || !files_join(f->name_src, sizeof(f->name_src), p->dir, e->name))
+		f->name_src[0] = '\0';
 	ui_kb_close(f->kb);
 	f->kb = ui_kb_open(f->scr, &cfg);
 	view_input_keys(f, true);
 	set_mode(f, M_NAME);
 }
 
+/* A name refused: said under the field, the keyboard stays with what was
+ * typed (B-2's review 9: one way for every error of a name) */
+static void name_error(struct files *f, const char *name, int err)
+{
+	char msg[FILES_NAME_MAX + 96];
+
+	snprintf(msg, sizeof(msg), "%s: %s", name, err_text(err));
+	ui_kb_error(f->kb, msg);
+	LOGD("files", "name refused: %s", msg);
+}
+
 static void name_done(struct files *f, const char *typed)
 {
-	struct panel *p = &f->p[f->active];
-	const struct file_entry *e = entry_of(p, p->cur);
 	char name[FILES_NAME_MAX];
+	const char *src[] = { f->name_src };
 	struct files_job *j;
 
-	snprintf(name, sizeof(name), "%s", typed);	/* the field goes with the keyboard */
+	snprintf(name, sizeof(name), "%s", typed);	/* the field's text changes */
 	if (!*name || strchr(name, '/') || !strcmp(name, ".") || !strcmp(name, "..")) {
-		toast_err(*name ? name : "\"\"", EINVAL);
+		name_error(f, *name ? name : "\"\"", EINVAL);
 		return;
 	}
-	if (f->name_op == FILES_RENAME && e && !strcmp(name, e->name)) {
+	if (f->name_op == FILES_RENAME && !strcmp(name, files_base(f->name_src))) {
 		name_hide(f);
 		set_mode(f, M_PANELS);
 		return;
 	}
-	{
-		char old[PATH_MAX];
-		const char *src[] = { old };
-		bool rename = f->name_op == FILES_RENAME && e && files_join(old, sizeof(old), p->dir, e->name);
-
-		j = files_job_new(f->name_op, src, rename ? 1 : 0, NULL, 0);
-	}
+	if (f->name_op == FILES_RENAME && !f->name_src[0])
+		return;
+	j = files_job_new(f->name_op, src, f->name_op == FILES_RENAME ? 1 : 0, NULL, 0);
 	if (!j)
 		return;
 	snprintf(j->name, sizeof(j->name), "%s", name);
-	snprintf(j->dir, sizeof(j->dir), "%s", p->dir);
-	name_hide(f);
+	snprintf(j->dir, sizeof(j->dir), "%s", f->name_dir);
+	f->name_job = true;	/* the keyboard goes once it is done */
 	post(f, j, name);
 }
 
@@ -1306,14 +1340,24 @@ static void on_ta_changed(lv_event_t *e)
 	}
 }
 
+/* The text's window: whole lines of it, with the keys or without (B-2's
+ * review 8, invariant 1 for a text): as many lines as the room holds, its
+ * paddings and border around them */
 static void editor_layout(struct files *f)
 {
+	lv_obj_t *label = lv_textarea_get_label(f->ed);
+	int32_t pitch = lv_font_get_line_height(UI_FONT_SMALL) + lv_obj_get_style_text_line_space(label, 0);
+	int32_t frame = lv_obj_get_style_pad_top(f->ed, 0) + lv_obj_get_style_pad_bottom(f->ed, 0) +
+			2 * lv_obj_get_style_border_width(f->ed, 0);
+	int32_t lines;
 	lv_area_t a;
+
 	ui_body_area(&a);
 	if (f->ed_kb)	/* the keys and their footer under the text */
 		a.y2 = lv_display_get_vertical_resolution(lv_display_get_default()) - ui_kb_height() - ui_cell() / 4 - 1;
+	lines = LV_MAX((lv_area_get_height(&a) - frame) / pitch, 2);
 	lv_obj_set_pos(f->ed, a.x1, a.y1);
-	lv_obj_set_size(f->ed, lv_area_get_width(&a), LV_MAX(lv_area_get_height(&a), ui_cell() * 2));
+	lv_obj_set_size(f->ed, lv_area_get_width(&a), frame + lines * pitch);
 }
 
 static void editor_open(struct files *f, const char *path)
@@ -1330,10 +1374,7 @@ static void editor_open(struct files *f, const char *path)
 	enc = files_text_encoding(txt, len);
 	if (enc == FILES_TEXT_OTHER) {
 		/* not a text it can keep every letter of: not opened */
-		char msg[FILES_NAME_MAX + 128];
-
-		snprintf(msg, sizeof(msg), LV_SYMBOL_WARNING "  %s: %s", files_base(path), tr(S_EDITOR_NOT_UTF8));
-		ui_toast(msg);
+		ui_note_ex(LV_SYMBOL_WARNING, UI_NOTE_WARN, tr(S_EDITOR_NOT_UTF8), files_base(path), 0);
 		LOGI("files", "%s: not UTF-8 nor CP1251, not opened", path);
 		free(txt);
 		return;
@@ -1362,6 +1403,9 @@ static void editor_open(struct files *f, const char *path)
 	lv_obj_set_style_bg_color(f->ed_ta, UI_COLOR_BG2, 0);
 	lv_obj_set_style_text_color(f->ed_ta, lv_color_white(), 0);
 	lv_obj_set_style_border_color(f->ed_ta, UI_COLOR_LINE, 0);
+	/* the window is the lines (no padding above or under them: a line out
+	 * of it would show there cut, B-2's review 8) */
+	lv_obj_set_style_pad_ver(f->ed_ta, 0, 0);
 	lv_textarea_set_text(f->ed_ta, txt);
 	free(txt);
 	lv_textarea_set_cursor_pos(f->ed_ta, 0);
@@ -1413,10 +1457,7 @@ static void editor_save(struct files *f, bool close_after)
 		char *b = files_utf8_to_cp1251(t, strlen(t), &n);
 
 		if (!b) {
-			char msg[160];
-
-			snprintf(msg, sizeof(msg), LV_SYMBOL_WARNING "  %s", tr(S_EDITOR_NOT_CP1251));
-			ui_toast(msg);
+			ui_note(LV_SYMBOL_WARNING, UI_NOTE_WARN, tr(S_EDITOR_NOT_CP1251));
 			return;
 		}
 		j = files_job_new(FILES_SAVE, NULL, 0, b, n);
@@ -1673,7 +1714,7 @@ static void panels_button(struct files *f, enum gp_button b)
 static void editor_button(struct files *f, enum gp_button b)
 {
 	if (f->ed_readonly && (b == GP_A || b == GP_X || b == GP_Y || b == GP_F1 || b == GP_START)) {
-		ui_toast(tr(S_EDITOR_READ_ONLY_TOAST));	/* not silence */
+		ui_note(LV_SYMBOL_WARNING, UI_NOTE_WARN, tr(S_EDITOR_READ_ONLY_TOAST));	/* not silence */
 		return;
 	}
 	if (b == GP_F1 || b == GP_START) {
@@ -1855,6 +1896,33 @@ static void on_watch(lv_timer_t *t)
 		draw(f);
 }
 
+/* The FIFO's "where": the menu's item, else the entry under the cursor and,
+ * after a tab, the active panel's directory */
+static struct files *where_files;
+
+static const char *files_where(void)
+{
+	static char buf[FILES_NAME_MAX + PATH_MAX + 2];
+	struct files *f = where_files;
+	const struct file_entry *e;
+
+	if (!f)
+		return NULL;
+	if (f->mode == M_MENU && f->menu && f->menu_cur < f->menu_n)
+		return lv_label_get_text(f->menu_rows[f->menu_cur]);
+	if (f->mode == M_NAME)
+		return "(a name typed)";
+	if (f->mode == M_CONFIRM || f->mode == M_EDITOR_ASK)
+		return "(a question)";
+	if (f->mode == M_EDITOR)
+		return f->ed_kb ? "(the editor, its keys)" : "(the editor)";
+	if (f->mode == M_BUSY || f->mode == M_INFO)
+		return "(a box)";
+	e = entry_of(&f->p[f->active], f->p[f->active].cur);
+	snprintf(buf, sizeof(buf), "%s\t%s", e ? e->name : "..", f->p[f->active].dir);
+	return buf;
+}
+
 static void *files_init(lv_obj_t *parent, lv_obj_t **root)
 {
 	struct files *f = calloc(1, sizeof(*f));
@@ -1866,6 +1934,8 @@ static void *files_init(lv_obj_t *parent, lv_obj_t **root)
 		return NULL;
 	f->scr = lv_obj_create(NULL);
 	screen_console_style(f->scr);
+	where_files = f;
+	ui_where_set(files_where);
 	f->bar = console_header(f->scr, LV_SYMBOL_DIRECTORY, tr(S_FILES));
 	f->footer = footer_create(f->scr);
 	f->row_h = lv_font_get_line_height(UI_FONT_SMALL) + ui_px(3);
@@ -1912,6 +1982,10 @@ static void files_deinit(void *self)
 {
 	struct files *f = self;
 
+	if (where_files == f) {
+		where_files = NULL;
+		ui_where_set(NULL);
+	}
 	keep(f);
 	view_input_release(f);
 	ui_kb_forget(f->kb);	/* its panel goes with the screen */

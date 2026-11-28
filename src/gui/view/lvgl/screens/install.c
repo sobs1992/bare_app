@@ -11,6 +11,12 @@
  * While a game installs the screen shows the step; then that it is on the
  * home screen, and what its recipe could not get on the device; or what
  * went wrong. Y scans again (a folder copied while the screen is open).
+ *
+ * A row shows an entry: a question is about that entry (its path), and the
+ * action names it (control does nothing if its list has another there,
+ * B-2's review 1); a scan that comes while the question is up and has not
+ * that entry where it was takes the question away. An installer this device
+ * cannot unpack says why in a box with OK (not a notification: too long).
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -18,6 +24,7 @@
 #include <string.h>
 
 #include "../widget.h"
+#include "core/log.h"
 #include "gui/action.h"
 
 struct install {
@@ -28,8 +35,11 @@ struct install {
 	struct install_entry entries[INSTALL_ENTRIES_MAX];
 	int n;
 	int picking;		/* the unknown entry whose program is chosen, -1 none */
+	char picking_path[256];	/* ...its path */
 	int asked;		/* INSTALL_ARG the dialog is about */
-	int removing;		/* the entry the removal dialog is about */
+	int removing;		/* the entry the removal dialog is about, -1 an install's */
+	char asked_path[256];	/* the entry the dialog is about (both) */
+	struct dialog *dialog;
 };
 
 static void build(struct install *u, const struct gui_ctx *c);
@@ -85,9 +95,11 @@ static void show_focused(struct install *u)
 static void on_yes(void *ud)
 {
 	struct install *u = ud;
+	char *path = strdup(u->asked_path);
 
 	u->picking = -1;
-	gui_action_post(ACT_INSTALL_GAME, u->asked);
+	if (path)
+		gui_action_post_data(ACT_INSTALL_GAME, u->asked, path);
 }
 
 static void ask(struct install *u, int arg)
@@ -96,6 +108,7 @@ static void ask(struct install *u, int arg)
 	char text[1024];
 
 	u->asked = arg;
+	u->removing = -1;
 	if (INSTALL_ARG_REPLACE(arg))
 		snprintf(text, sizeof(text), tr(S_INST_REPLACE_FMT), e->title);
 	else if (INSTALL_ARG_EXE(arg) >= 0)
@@ -114,7 +127,8 @@ static void ask(struct install *u, int arg)
 
 		snprintf(text + have, sizeof(text) - have, tr(S_INST_NEEDS_FMT), e->needs);
 	}
-	ui_confirm(u->scr, text, tr(S_UPD_INSTALL), on_yes, u);
+	snprintf(u->asked_path, sizeof(u->asked_path), "%s", e->path);
+	ui_confirm_owned(u->scr, text, tr(S_UPD_INSTALL), on_yes, NULL, u, &u->dialog);
 }
 
 static void on_entry(lv_event_t *e)
@@ -134,15 +148,16 @@ static void on_entry(lv_event_t *e)
 		break;
 	case INSTALL_UNKNOWN:
 		if (!u->entries[i].n_exes) {
-			ui_toast(tr(S_INST_NO_PROGRAM));
+			ui_note(LV_SYMBOL_WARNING, UI_NOTE_WARN, tr(S_INST_NO_PROGRAM));
 			break;
 		}
 		u->picking = i;	/* the list of its programs */
+		snprintf(u->picking_path, sizeof(u->picking_path), "%s", u->entries[i].path);
 		if (c)
 			build(u, c);
 		break;
 	default:
-		ui_toast(tr(S_INST_INSTALLER));
+		ui_info(u->scr, tr(S_INST_INSTALLER));
 		break;
 	}
 }
@@ -159,8 +174,10 @@ static void on_program(lv_event_t *e)
 static void on_remove_yes(void *ud)
 {
 	struct install *u = ud;
+	char *path = strdup(u->asked_path);
 
-	gui_action_post(ACT_INSTALL_REMOVE, u->removing);
+	if (path)
+		gui_action_post_data(ACT_INSTALL_REMOVE, u->removing, path);
 }
 
 static void on_key(lv_event_t *e)
@@ -177,8 +194,9 @@ static void on_key(lv_event_t *e)
 		if (i < 0 || i >= u->n)
 			return;
 		u->removing = i;
+		snprintf(u->asked_path, sizeof(u->asked_path), "%s", u->entries[i].path);
 		snprintf(text, sizeof(text), tr(S_INST_REMOVE_ASK_FMT), u->entries[i].title);
-		ui_confirm(u->scr, text, tr(S_FILES_DELETE), on_remove_yes, u);
+		ui_confirm_owned(u->scr, text, tr(S_FILES_DELETE), on_remove_yes, NULL, u, &u->dialog);
 	} else if (key == LV_KEY_ESC && u->picking >= 0) {
 		u->picking = -1;	/* B: back to the entries, not out */
 		port_input_take_back();
@@ -246,8 +264,17 @@ static void build(struct install *u, const struct gui_ctx *c)
 	u->progress = NULL;
 	u->n = c->install.n;
 	memcpy(u->entries, c->install.entries, sizeof(u->entries));
-	if (u->picking >= u->n)
+	/* what the question and the programs are about is still where it was */
+	if (u->picking >= u->n || (u->picking >= 0 && strcmp(u->entries[u->picking].path, u->picking_path)))
 		u->picking = -1;
+	if (u->dialog) {
+		int i = u->removing >= 0 ? u->removing : INSTALL_ARG_ENTRY(u->asked);
+
+		if (i < 0 || i >= u->n || strcmp(u->entries[i].path, u->asked_path)) {
+			LOGD("install", "the question's entry is gone from its place: taken away");
+			ui_dialog_cancel(u->dialog);
+		}
+	}
 
 	if (c->install.state == INSTALL_RUNNING) {
 		u->progress = note(u->dyn, "", lv_color_white());
@@ -390,6 +417,7 @@ static void install_deinit(void *self)
 {
 	struct install *u = self;
 
+	ui_dialog_forget(u->dialog);
 	lv_group_remove_all_objs(u->group);
 	free(u);
 }

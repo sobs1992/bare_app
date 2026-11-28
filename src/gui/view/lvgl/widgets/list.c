@@ -112,6 +112,37 @@ static void mark(lv_obj_t *obj, enum mark m)
 	LOGW(TAG, "more than %d marks", MARKS_MAX);
 }
 
+/* Objects that draw texts themselves (the controls' drawing): their texts
+ * for the check, as the labels of LVGL are (ui_list_texts()) */
+#define DRAWERS_MAX 4
+typedef void (*texts_fn)(lv_obj_t *obj, void (*each)(lv_obj_t *obj, const lv_area_t *room, const char *text,
+						      const lv_font_t *font, bool wrap));
+static struct {
+	lv_obj_t *obj;
+	texts_fn fn;
+} drawers[DRAWERS_MAX];
+
+static void on_drawer_delete(lv_event_t *e)
+{
+	lv_obj_t *obj = lv_event_get_current_target_obj(e);
+
+	for (int i = 0; i < DRAWERS_MAX; i++)
+		if (drawers[i].obj == obj)
+			drawers[i].obj = NULL;
+}
+
+void ui_list_texts(lv_obj_t *obj, texts_fn fn)
+{
+	for (int i = 0; i < DRAWERS_MAX; i++)
+		if (!drawers[i].obj) {
+			drawers[i].obj = obj;
+			drawers[i].fn = fn;
+			lv_obj_add_event_cb(obj, on_drawer_delete, LV_EVENT_DELETE, NULL);
+			return;
+		}
+	LOGW(TAG, "more than %d objects drawing texts", DRAWERS_MAX);
+}
+
 static struct list *find(const lv_obj_t *obj)
 {
 	for (int i = 0; i < LISTS_MAX; i++)
@@ -534,9 +565,37 @@ void ui_list_section(lv_obj_t *obj)
 	mark(obj, MARK_SECTION);
 }
 
+/* A text area scrolled by whole lines (B-2's review 8): LVGL scrolls it to
+ * show the cursor by as little as it takes; the start of its window goes
+ * to the line next to where it was put, with the cursor's line in it */
+static void on_text_scroll(lv_event_t *e)
+{
+	static bool snapping;
+	lv_obj_t *ta = lv_event_get_current_target_obj(e), *label = lv_textarea_get_label(ta);
+	int32_t pitch = lv_font_get_line_height(lv_obj_get_style_text_font(label, 0)) +
+			lv_obj_get_style_text_line_space(label, 0);
+	int32_t y = lv_obj_get_scroll_y(ta), h = lv_obj_get_content_height(ta), lines, k, lo, hi, want;
+	lv_point_t c;
+
+	if (snapping || pitch <= 0 || y % pitch == 0)
+		return;
+	lines = LV_MAX(h / pitch, 1);
+	lv_label_get_letter_pos(label, lv_textarea_get_cursor_pos(ta), &c);
+	k = c.y / pitch;		/* the cursor's line */
+	lo = (k - lines + 1) * pitch;	/* the window's starts that show it */
+	hi = k * pitch;
+	want = (y + pitch / 2) / pitch * pitch;
+	want = LV_CLAMP(LV_MAX(lo, 0), want, hi);
+	snapping = true;
+	lv_obj_scroll_to_y(ta, want, LV_ANIM_OFF);
+	snapping = false;
+}
+
 void ui_list_text(lv_obj_t *obj)
 {
 	add(obj, M_TEXT);
+	if (lv_obj_check_type(obj, &lv_textarea_class))
+		lv_obj_add_event_cb(obj, on_text_scroll, LV_EVENT_SCROLL, NULL);
 }
 
 void ui_list_exempt(lv_obj_t *obj)
@@ -814,6 +873,50 @@ static void check_label(lv_obj_t *obj)
 	}
 }
 
+/* A text an object draws itself: within the room it was given, the room
+ * within the object, the object within its screen's body (not under the
+ * header's line or over the footer) */
+static void check_drawn(lv_obj_t *obj, const lv_area_t *room, const char *text, const lv_font_t *font, bool wrap)
+{
+	lv_area_t o, body;
+	lv_point_t need;
+	int32_t w = lv_area_get_width(room), h = lv_area_get_height(room);
+
+	lv_obj_get_coords(obj, &o);
+	ui_body_area(&body);
+	lv_text_get_size(&need, text, font, 0, 0, wrap ? w : LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+	if (room->x1 < o.x1 || room->x2 > o.x2 || room->y1 < o.y1 || room->y2 > o.y2 || room->y1 < body.y1 ||
+	    room->y2 > body.y2) {
+		LOGW(TAG, "screen %d: a drawn text out of its place (%d,%d-%d,%d in %d,%d-%d,%d, the body from %d to %d): \"%s\"",
+		     screens_shown(), (int)room->x1, (int)room->y1, (int)room->x2, (int)room->y2, (int)o.x1, (int)o.y1,
+		     (int)o.x2, (int)o.y2, (int)body.y1, (int)body.y2, text);
+		problems++;
+	} else if (need.x > w + 1 || need.y > h + 1) {
+		LOGW(TAG, "screen %d: a drawn text cut (%dx%d needs %dx%d): \"%s\"", screens_shown(), (int)w, (int)h,
+		     (int)need.x, (int)need.y, text);
+		problems++;
+	} else if (wrap) {
+		/* lines broken between words: no word wider than the room */
+		char word[128];
+
+		for (const char *p = text; *p;) {
+			size_t n = strcspn(p, " ");
+			lv_point_t ws;
+
+			snprintf(word, sizeof(word), "%.*s", (int)LV_MIN(n, sizeof(word) - 1), p);
+			lv_text_get_size(&ws, word, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+			if (ws.x > w + 1) {
+				LOGW(TAG, "screen %d: a drawn text broken inside a word (%d px of %d): \"%s\"",
+				     screens_shown(), (int)ws.x, (int)w, text);
+				problems++;
+				break;
+			}
+			p += n;
+			p += strspn(p, " ");
+		}
+	}
+}
+
 static void check_tree(lv_obj_t *obj)
 {
 	struct list *l;
@@ -823,8 +926,29 @@ static void check_tree(lv_obj_t *obj)
 		return;
 	if (lv_obj_check_type(obj, &lv_label_class))
 		check_label(obj);
+	for (int i = 0; i < DRAWERS_MAX; i++)
+		if (drawers[i].obj == obj)
+			drawers[i].fn(obj, check_drawn);
 	l = find(obj);
-	if (l && l->mode == M_ROWS) {
+	if (l && l->mode == M_TEXT && lv_obj_check_type(obj, &lv_textarea_class)) {
+		/* a text's window: whole lines, scrolled by whole lines (B-2's review 8) */
+		lv_obj_t *label = lv_textarea_get_label(obj);
+		const lv_font_t *font = lv_obj_get_style_text_font(label, 0);
+		int32_t pitch = lv_font_get_line_height(font) + lv_obj_get_style_text_line_space(label, 0);
+		int32_t h = lv_obj_get_content_height(obj), y = lv_obj_get_scroll_y(obj);
+
+		checked_lists++;
+		/* lines out of the window show in its paddings, cut */
+		if ((lv_obj_get_style_pad_top(obj, 0) > 1 || lv_obj_get_style_pad_bottom(obj, 0) > 1) &&
+		    (lv_obj_get_scroll_top(obj) > 0 || lv_obj_get_scroll_bottom(obj) > 0)) {
+			LOGW(TAG, "screen %d: a text's lines out of its window show in its paddings", screens_shown());
+			problems++;
+		} else if (pitch > 0 && (h % pitch > 1 || (y % pitch > 1 && y % pitch < pitch - 1))) {
+			LOGW(TAG, "screen %d: a text's window not of whole lines (%d px, scrolled %d, a line %d)",
+			     screens_shown(), (int)h, (int)y, (int)pitch);
+			problems++;
+		}
+	} else if (l && l->mode == M_ROWS) {
 		check_list(l);
 	} else if (l && l->mode == M_VIRTUAL) {
 		/* rows of the screen's own: the bar as they say */

@@ -50,14 +50,15 @@ int files_read_text(const char *path, size_t max, char **text, size_t *len);
 
 /*
  * The encoding of a text the editor opens (B11: no letter lost). UTF-8 (or
- * plain ASCII) as it is; else Windows-1251 when every byte of it is one
- * (no NUL, no 0x98: the one byte it leaves out) and it has a Russian word
- * in it (three letters or more in a row of 0xC0-0xFF, Ё 0xA8, ё 0xB8, not
- * touching a Latin letter, a vowel and a consonant among them, all one case
- * or capitalised): the Russian games' files; anything else is not taken
- * (Latin-1, whose accented letters sit in Latin words; KOI8-R, its cases
- * the other way round in Windows-1251; CP866, its letters split; binary;
- * a text too short to tell, "Да"). files_cp1251_to_utf8() and back:
+ * plain ASCII) as it is; else Windows-1251 when it reads as Russian in it
+ * (files.c files_text_encoding(), B-2's review 5: no NUL or 0x98, a Russian
+ * word, every word in lower case or capitalised and at most half the
+ * letters capitals, or a title all in capitals that reads more Russian so
+ * than as KOI8-R; no letter of another language or MacCyrillic's capital
+ * in a word): the Russian games' files. Anything else is not taken
+ * (Latin-1, KOI8-R, CP866, MacCyrillic, ISO-8859-5 as far as their bytes
+ * are not Windows-1251's own spelling of the text; binary; a text too short
+ * to tell, "Да"). files_cp1251_to_utf8() and back:
  * a text opened and saved unchanged is the same bytes; NULL from
  * files_utf8_to_cp1251() if a character has no byte in it (or no memory).
  */

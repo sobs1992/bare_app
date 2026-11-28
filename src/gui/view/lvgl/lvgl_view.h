@@ -70,6 +70,8 @@ void port_input_set_2d(lv_group_t *g);
 lv_group_t *port_input_2d(void);
 /* From LV_EVENT_CANCEL (B) of an object: B is used, the screen stays */
 void port_input_take_back(void);
+/* The FIFO's "where": the screen and the focus in the log (info) */
+void port_input_where(void);
 
 /* screens.c: shows the screen named by CTX_NAV */
 int screens_init(void);
@@ -79,17 +81,23 @@ void screens_rebuild(void);
 int screens_shown(void);	/* enum screen_id, -1 none */
 
 /* widgets/notify.c: the one notification (invariant 8): a plate under the
- * status bar, over games too. ui_note(): an icon and a line (tone: the
- * icon's colour); ui_note_full(): a second line (a path), for ms (0: the
- * usual time); ui_toast(): a text whose first character may be a symbol
- * (its icon) and whose second line the detail; ui_note_volume(): the
- * volume of an output (the same plate changed while it shows); ui_note_hold():
- * a key held, the bar fills in ms (0: let go); ui_note_card(): the game's
- * hint, lines at the bottom in the same look */
+ * status bar, over games too. ui_note(): an icon and the application's
+ * words (tone: the icon's colour; LV_SYMBOL_WARNING with UI_NOTE_WARN for
+ * every error), never cut: one line, else two in the small font ("\n"
+ * breaks there). ui_note_ex(): with somebody else's name (a network, a
+ * device, a file, a path; NULL none) where text says "%s" (its only %),
+ * else on a line under it: the name alone is shortened, in its middle, if
+ * all does not fit; for ms (0: the usual time). ui_note_drop(): that
+ * message taken back (shown or waiting). ui_note_keyboard(): the on-screen
+ * keyboard opened or closed: messages wait while it is open.
+ * ui_note_volume(): the volume of an output (the same plate changed while
+ * it shows); ui_note_hold(): a key held, the bar fills in ms (0: let go);
+ * ui_note_card(): the game's hint, lines at the bottom in the same look */
 enum ui_note_tone { UI_NOTE_INFO, UI_NOTE_OK, UI_NOTE_WARN };
 void ui_note(const char *symbol, enum ui_note_tone tone, const char *text);
-void ui_note_full(const char *symbol, enum ui_note_tone tone, const char *text, const char *detail, int ms);
-void ui_toast(const char *text);
+void ui_note_ex(const char *symbol, enum ui_note_tone tone, const char *text, const char *name, int ms);
+void ui_note_drop(const char *text, const char *name);
+void ui_note_keyboard(bool open);
 void ui_note_volume(int percent, enum audio_sink sink);
 void ui_note_hold(const char *symbol, const char *text, int ms);
 void ui_note_card(const char *text);
