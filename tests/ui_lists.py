@@ -62,7 +62,7 @@ def keys(word, n):
     return " ".join("%s wait:120" % word for _ in range(n))
 
 
-def run(platform, lang, steps):
+def run(platform, lang, steps, env_extra=None):
     conf = os.path.join(WORK, "bare_app.conf")
     if os.path.exists(conf):
         os.unlink(conf)
@@ -77,6 +77,7 @@ def run(platform, lang, steps):
         "BARE_APP_LANG": lang,
         "BARE_APP_UI_CHECK": "1",
     })
+    env.update(env_extra or {})
     env.pop("BARE_APP_SHOT", None)
     logpath = os.path.join(WORK, "log")
     with open(logpath, "w") as log:
@@ -120,12 +121,13 @@ def script_ms(words):
     return ms
 
 
-def scene(platform, name, screen, steps, bar):
-    """bar: the list is longer than its window here (the bar must show)"""
+def scene(platform, name, screen, steps, bar, env=None):
+    """bar: the list is longer than its window here (the bar must show);
+    env: more variables (the simulator's networks and devices)"""
     if os.environ.get("UI_LISTS_ONLY") and os.environ["UI_LISTS_ONLY"] not in name:
         return
     for lang in LANGS:
-        one(platform, lang, name, screen, steps, bar)
+        one(platform, lang, name, screen, steps, bar, env)
 
 
 def rank(button):
@@ -143,9 +145,9 @@ def rank(button):
     return 2
 
 
-def one(platform, lang, name, screen, steps, bar):
+def one(platform, lang, name, screen, steps, bar, env=None):
     platform_lang = "%s %s" % (platform, lang)
-    log = run(platform, lang, steps)
+    log = run(platform, lang, steps, env)
     for line in set(re.findall(r"\] D footer: (.*)", log)):
         ranks = [rank(h.split(" ")[0]) for h in line.split(" | ") if h]
         if ranks != sorted(ranks):
@@ -178,6 +180,26 @@ for pf in PLATFORMS:
     scene(pf, "wifi", "wifi", [("ctl", "open wifi"), ("sleep", 1.0), keys("down", 12), keys("up", 12)], True)
     scene(pf, "bluetooth", "bluetooth", [("ctl", "open bluetooth"), ("sleep", 3.0), keys("down", 14),
                                          keys("up", 14)], True)
+    # B4: the groups on made-up lists: none, one, more than the ctx holds
+    # with names too long for a row and the list changing while it is
+    # shown (a scan every 0.6 s: rows move between places and groups), no
+    # adapter
+    scene(pf, "wifi, no networks", "wifi", [("ctl", "open wifi"), ("sleep", 1.0), keys("down", 3)], False,
+          {"BARE_APP_SIM_WIFI_NETS": "0"})
+    scene(pf, "wifi, one network", "wifi", [("ctl", "open wifi"), ("sleep", 1.0), keys("down", 3), keys("up", 3)],
+          False, {"BARE_APP_SIM_WIFI_NETS": "1"})
+    scene(pf, "wifi, 30 long names changing", "wifi", [("ctl", "open wifi"), ("sleep", 1.0), keys("down", 20),
+                                                       ("sleep", 2.0), keys("up", 8), ("sleep", 1.5), keys("down", 4),
+                                                       keys("up", 20)], True,
+          {"BARE_APP_SIM_WIFI_NETS": "30", "BARE_APP_SIM_WIFI_LONG": "1", "BARE_APP_SIM_WIFI_CHURN": "1"})
+    scene(pf, "wifi, no adapter", "wifi", [("ctl", "open wifi"), ("sleep", 1.0), keys("down", 2)], False,
+          {"BARE_APP_SIM_NO_WIFI": "1"})
+    scene(pf, "bluetooth, nothing", "bluetooth", [("ctl", "open bluetooth"), ("sleep", 2.0), keys("down", 2)],
+          False, {"BARE_APP_SIM_BT_DEVS": "0"})
+    scene(pf, "bluetooth, long names", "bluetooth", [("ctl", "open bluetooth"), ("sleep", 2.0), keys("down", 14),
+                                                     keys("up", 14)], True, {"BARE_APP_SIM_BT_LONG": "1"})
+    scene(pf, "bluetooth, no adapter", "bluetooth", [("ctl", "open bluetooth"), ("sleep", 1.0), keys("down", 2)],
+          False, {"BARE_APP_SIM_BT_NO_ADAPTER": "1"})
     scene(pf, "files, the panel", "files", [("ctl", "open files"), keys("down", 34), keys("up", 34)], True)
     scene(pf, "files, the menu", "files", [("ctl", "open files"), "down wait:200 x wait:400",
                                            keys("down", 14), keys("up", 14), "b wait:300"], not big)
