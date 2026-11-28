@@ -24,7 +24,7 @@
 #include "ini_layer.h"
 
 #define TAG "native"
-#define MAX_GAMES 32
+#define MAX_GAMES 64	/* as many as the Windows games (wine.c): the menu holds 64 */
 #define MAX_NEEDS 4
 #define MAX_ENV 16
 #define MAX_ARGS 32
@@ -32,7 +32,7 @@
 
 struct native_game {
 	char id[64];			/* the ini's name: the data directory */
-	char name[64];
+	char name[128];	/* a game's name: 63 bytes cut long Russian ones */
 	char dir[STR];			/* the ini's directory: relative paths */
 	char exe[STR], args[STR], cwd[STR];
 	char needs[MAX_NEEDS][STR];
@@ -80,7 +80,7 @@ static bool ini_value(const char *section, const char *key, const char *value, v
 	if (*section)
 		return true;
 	if (!strcasecmp(key, "name"))
-		COPY(g->name, value);
+		game_label_copy(g->name, sizeof(g->name), value, "name");	/* whole characters */
 	else if (!strcasecmp(key, "exe"))
 		COPY(g->exe, value);
 	else if (!strcasecmp(key, "args"))

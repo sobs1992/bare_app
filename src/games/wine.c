@@ -40,7 +40,7 @@
 
 struct wine_game {
 	char dir[PATH_MAX];
-	char name[64];
+	char name[128];	/* a game's name: 63 bytes cut long Russian ones */
 	char exe[256];
 	char cover[PATH_MAX];		/* "cover" of wine.ini, relative to dir */
 	int minimize;			/* "minimize": f1..f6, -1 F5 (games' own) */
@@ -124,7 +124,7 @@ static bool ini_value(const char *section, const char *key, const char *value, v
 		return true;
 	}
 	if (!strcasecmp(key, "name"))
-		snprintf(g->name, sizeof(g->name), "%s", value);
+		game_label_copy(g->name, sizeof(g->name), value, "name");	/* whole characters */
 	else if (!strcasecmp(key, "exe"))
 		snprintf(g->exe, sizeof(g->exe), "%s", value);
 	else if (!strcasecmp(key, "cover"))
