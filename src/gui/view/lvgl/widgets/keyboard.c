@@ -141,7 +141,7 @@ static const char *label_of(const struct ui_kb *kb, const struct key *k)
 	switch (k->sp) {
 	case K_BACKSPACE: return LV_SYMBOL_BACKSPACE;
 	case K_SHIFT:     return LV_SYMBOL_UP;
-	case K_PAGE:      return kb->page >= P_SYM ? "abc" : "123";
+	case K_PAGE:      return kb->page >= P_SYM ? "abc" : "#+=";	/* the digits are their own row */
 	case K_LEFT:      return LV_SYMBOL_LEFT;
 	case K_RIGHT:     return LV_SYMBOL_RIGHT;
 	case K_SPACE:     return "";
@@ -259,7 +259,7 @@ static struct ui_kb *kb_new(const struct ui_kb_cfg *cfg)
 	if (!kb)
 		return NULL;
 	kb->cfg = *cfg;
-	kb->row = 0;
+	kb->row = 1;	/* on "q", as before the digits' row (round 2's review of run 1) */
 	kb->col = 0;
 	return kb;
 }

@@ -608,7 +608,7 @@ class Typist:
 
     def __init__(self, pf):
         self.rows = geometry(pf)
-        self.page, self.r, self.c = "lower", 0, 0
+        self.page, self.r, self.c = "lower", 1, 0	# on "q" (the digits are row 0)
         self.out = []
 
     def press(self, w):

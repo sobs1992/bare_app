@@ -390,12 +390,12 @@ def geometry(pf):
 
 
 class Typist:
-    """the presses that type a text, from the key in focus (0, 0) and the
+    """the presses that type a text, from the key in focus (1, 0: "q") and the
     page a..z, as a player walks the keys"""
 
     def __init__(self, pf):
         self.rows = geometry(pf)
-        self.page, self.r, self.c = "lower", 0, 0
+        self.page, self.r, self.c = "lower", 1, 0	# on "q" (the digits are row 0)
         self.out = []
 
     def press(self, w):

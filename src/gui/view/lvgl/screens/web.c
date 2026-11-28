@@ -54,6 +54,9 @@ static lv_obj_t *row(struct web *w, const char *name, enum ui_row_kind kind, lv_
 		lv_obj_set_style_text_font(label, UI_FONT_SMALL, 0);
 		lv_obj_set_style_text_font(value, UI_FONT_SMALL, 0);
 		lv_obj_set_style_min_height(r, 0, 0);
+		/* closer together: all five rows in the window of 480x320 too
+		 * (round 2's review of run 1: "Server" was 2 px short) */
+		lv_obj_set_style_pad_ver(r, ui_px(4), 0);
 		console_row_info(r);
 	} else {
 		lv_group_add_obj(w->group, r);
