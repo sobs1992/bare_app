@@ -399,7 +399,8 @@ static void memcal_update(void *self, const struct gui_ctx *ctx, uint32_t change
 	} else if (!ctx->memcal.kept) {
 		ui_set_text(m->kept, tr(S_MC_NONE));
 	} else {
-		lines_text(text, sizeof(text), ctx->memcal.kept);
+		/* "Memory lines corrected: 6" (round 2's R8): the number alone */
+		snprintf(text, sizeof(text), "%d", ctx->memcal.kept);
 		ui_set_text(m->kept, text);
 	}
 	/* SAVED says the same itself */

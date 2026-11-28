@@ -75,7 +75,6 @@ static struct game_proc *media_start(int entry, const struct game_env *ge)
 const struct game_def game_media = {
 	.id = "media",
 	.title = S_MEDIA,
-	.hint = S_MEDIA,
 	.missing = media_missing,
 	.start = media_start,
 };

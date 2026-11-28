@@ -37,14 +37,16 @@ failures = []
 ALL_FOOTERS = []
 
 # invariant 14 for the PC's build (pc_defconfig): where each setting is now
-# (the categories in B2's order; Battery has no rows without a battery)
+# (the categories in B2's order; Battery has no rows without a battery;
+# round 2 removed Bluetooth's "Device name" (R7) and "Games" with its one row
+# "Controls at the start" (R10) on purpose)
 TABLE = [
     ("Wi-Fi", ["Wi-Fi", "IP address"]),
-    ("Bluetooth", ["Bluetooth", "Adapter", "Device name"]),
+    ("Bluetooth", ["Bluetooth", "Adapter"]),	# no "Device name": round 2's R7, removed on purpose
     ("Screen", ["Brightness"]),
     ("Sound", ["Volume", "Output"]),
     ("Devices", ["Pad triggers", "Motion sensor", "Input test"]),
-    ("Games", ["Controls at the start"]),
+    # no "Games": its only row, "Controls at the start", removed on purpose (round 2's R10)
     ("Battery", []),
     ("System", ["Language", "Date and time", "Stress test", "Platform"]),
 ]
@@ -62,7 +64,7 @@ def script_ms(words):
     return ms
 
 
-def run(steps, games=False, home_files=None):
+def run(steps, games=False, home_files=None, pf="pc-mem", extra=None):
     shutil.rmtree(WORK, ignore_errors=True)
     home = os.path.join(WORK, "home")
     os.makedirs(home)
@@ -85,10 +87,11 @@ def run(steps, games=False, home_files=None):
         "BARE_APP_LANG": "en",
     })
     env.update(uicheck.ENV)
+    env.update(extra or {})
     env.pop("BARE_APP_SHOT", None)
     logpath = os.path.join(WORK, "log")
     with open(logpath, "w") as log:
-        p = subprocess.Popen([BARE_APP, "--platform", "pc-mem", "-v"], stdin=subprocess.PIPE,
+        p = subprocess.Popen([BARE_APP, "--platform", pf, "-v"], stdin=subprocess.PIPE,
                              stdout=log, stderr=log, env=env)
         for _ in range(100):
             if os.path.exists(env["BARE_APP_CTL"]):
@@ -249,6 +252,33 @@ rebuilt = tail.split("D screens: screen 0", 1)[-1]
 expect("B12: the quick menu stays, its rows take the keys",
        re.search(r"\] D footer: .*B Close", rebuilt) is not None and "focus:" in rebuilt,
        "after the rebuild the keys went to home: %s" % re.findall(r"\] D footer: (.*)", rebuilt)[-2:])
+
+# round 2's R5: "The device in a browser" with its server (the test places of
+# ctl_web): the PIN's row in sight as the screen opens, on both grids; the
+# rows in the order the mode, the PIN, Wi-Fi, the cable, the server
+def web_places():
+    d = os.path.join(os.path.dirname(WORK.rstrip("/")), os.path.basename(WORK.rstrip("/")) + "-web")
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(os.path.join(d, "udc", "x"))
+    os.makedirs(os.path.join(d, "card"))
+    with open(os.path.join(d, "udc", "x", "state"), "w") as f:
+        f.write("not attached\n")
+    script = os.path.join(d, "S43web")
+    with open(script, "w") as f:
+        f.write("#!/bin/sh\nexit 0\n")
+    os.chmod(script, 0o755)
+    return d, {"BARE_APP_WEB_PIN": os.path.join(d, "pin"), "BARE_APP_WEB_SERVICE": script,
+               "BARE_APP_WEB_PIDFILE": os.path.join(d, "pid"), "BARE_APP_WEB_MODE_FILE": os.path.join(d, "mode"),
+               "BARE_APP_WEB_UDC": os.path.join(d, "udc"), "BARE_APP_WEB_CARD_RW": os.path.join(d, "card"),
+               "BARE_APP_WEB_WIFI": "nosuchif"}
+
+
+for pf in ("pc-mem", "pc-wide"):
+    wd, wenv = web_places()
+    log, _ = run([("ctl", "open web"), "wait:1500"], pf=pf, extra=wenv)
+    sight = re.findall(r"\] D web: the PIN's row (in sight|out of sight)", log)
+    expect("R5 %s: the PIN's row in sight as the screen opens" % pf, sight[:1] == ["in sight"], str(sight))
+    shutil.rmtree(wd, ignore_errors=True)
 
 shutil.rmtree(WORK, ignore_errors=True)
 if failures:

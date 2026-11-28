@@ -502,14 +502,6 @@ static const char *halflife_label(int entry, int c, const struct platform *pf)
 	return shown;
 }
 
-/* The GO Ultra's preset (odroid_go_ultra_2): L1 the secondary fire */
-static enum str_id halflife_hint(const struct platform *pf)
-{
-	const char *preset = platform_opt(pf, "halflife.gamepad");
-
-	return preset && !strcmp(preset, "odroid_go_ultra_2") ? S_HALFLIFE_HINT_OGU : S_HALFLIFE_HINT;
-}
-
 /* Its files: the game's directory (valve and the rest); its saved games
  * and settings: Xash3D's data directory */
 static void halflife_storage(int entry, struct game_storage *st)
@@ -522,7 +514,6 @@ static void halflife_storage(int entry, struct game_storage *st)
 const struct game_def game_halflife = {
 	.id = "halflife",
 	.title = S_HALFLIFE,
-	.hint = S_HALFLIFE_HINT,
 	.every_frame = true,
 	/* m_yaw, m_pitch 0.022 degrees a count, times sensitivity 3 */
 	.gyro_on = true,
@@ -534,6 +525,5 @@ const struct game_def game_halflife = {
 	.watch = halflife_game,
 	.start = halflife_start,
 	.label = halflife_label,
-	.hint_for = halflife_hint,
 	.storage = halflife_storage,
 };

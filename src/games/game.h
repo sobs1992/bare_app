@@ -37,7 +37,6 @@ struct game_env {
 /* What an entry found at run time says of itself (game_def.info) */
 struct game_info {
 	const char *name;	/* NULL: the game's title */
-	const char *hint;	/* NULL: the game's hint */
 	const char *cover;	/* picture of it for the home screen (PNG), NULL none */
 	const char *dir;	/* its directory (games found at run time), NULL none */
 	bool trigger_volume;	/* as game_def.trigger_volume */
@@ -65,7 +64,6 @@ struct game_storage {
 struct game_def {
 	const char *id;		/* for the log */
 	enum str_id title;	/* menu entry and screen title, unless info() names it */
-	enum str_id hint;	/* the controls, shown once the first frame is in */
 	/* "%s" text that tells what missing() returned; 0: S_GAME_MISSING_FMT */
 	enum str_id missing_fmt;
 	bool trigger_volume;	/* L2, R2: the volume instead of the game */
@@ -96,7 +94,7 @@ struct game_def {
 	 * Entry numbers stay valid until the next rescan.
 	 */
 	int (*entries)(bool rescan);
-	/* The entry's own name, hint, cover, triggers (starts from the game's); may be NULL */
+	/* The entry's own name, cover, triggers (starts from the game's); may be NULL */
 	void (*info)(int entry, struct game_info *gi);
 	/* The first thing the entry needs that is missing (a path), NULL if none */
 	const char *(*missing)(int entry);
@@ -109,8 +107,7 @@ struct game_def {
 	const char *(*watch)(void);
 	/* NULL with errno set (ENOENT: see missing()) */
 	struct game_proc *(*start)(int entry, const struct game_env *env);
-	/* Optional, by platform: another hint, another minimise button (F5) */
-	enum str_id (*hint_for)(const struct platform *pf);
+	/* Optional, by platform: another minimise button (F5) */
 	enum gp_button (*minimize_for)(const struct platform *pf);
 	/*
 	 * Optional: what control c (enum gp_button, GAME_STICK_LEFT or
@@ -138,6 +135,11 @@ struct game_def {
 #define GAME_STICK_LEFT GP_COUNT
 #define GAME_STICK_RIGHT (GP_COUNT + 1)
 #define GAME_CONTROLS (GP_COUNT + 2)
+/* A label of [labels]/[labels.ru] (what a control does) is kept up to this
+ * many bytes, its terminator included; longer, cut where a character ends
+ * (round 2's R11: 64 bytes cut "(до упора — бег)" in the middle of a letter) */
+#define GAME_LABEL_MAX 256
+void game_label_copy(char *dst, size_t size, const char *src, const char *where);
 
 /* The games of this build in menu order, NULL-terminated */
 extern const struct game_def *const games[];
@@ -162,9 +164,8 @@ static inline bool game_ref_eq(struct game_ref a, struct game_ref b)
 
 /* Menu entries of g (see game_def.entries) */
 int game_entries(const struct game_def *g, bool rescan);
-/* Its title and hint in the current language, whether L2 and R2 are the volume */
+/* Its title in the current language, whether L2 and R2 are the volume */
 const char *game_title(struct game_ref g);
-const char *game_hint(struct game_ref g, const struct platform *pf);
 bool game_trigger_volume(struct game_ref g, const struct platform *pf);
 /* What control c (game_def.label()) does in the game; NULL if not known */
 const char *game_control_label(struct game_ref g, int c, const struct platform *pf);

@@ -181,7 +181,6 @@ static void homm3_storage(int entry, struct game_storage *st)
 const struct game_def game_homm3 = {
 	.id = "homm3",
 	.title = S_HOMM3,
-	.hint = S_HOMM3_HINT,
 	/* L2 and R2 are the game's (wait, cast a spell) */
 	.trigger_volume = false,
 	/* a game of turns: the map scrolls as well at 30 */

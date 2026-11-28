@@ -91,8 +91,7 @@ int screens_shown(void);	/* enum screen_id, -1 none */
  * message taken back (shown or waiting). ui_note_keyboard(): the on-screen
  * keyboard opened or closed: messages wait while it is open.
  * ui_note_volume(): the volume of an output (the same plate changed while
- * it shows); ui_note_hold(): a key held, the bar fills in ms (0: let go);
- * ui_note_card(): the game's hint, lines at the bottom in the same look */
+ * it shows); ui_note_hold(): a key held, the bar fills in ms (0: let go) */
 enum ui_note_tone { UI_NOTE_INFO, UI_NOTE_OK, UI_NOTE_WARN };
 void ui_note(const char *symbol, enum ui_note_tone tone, const char *text);
 void ui_note_ex(const char *symbol, enum ui_note_tone tone, const char *text, const char *name, int ms);
@@ -100,7 +99,6 @@ void ui_note_drop(const char *text, const char *name);
 void ui_note_keyboard(bool open);
 void ui_note_volume(int percent, enum audio_sink sink);
 void ui_note_hold(const char *symbol, const char *text, int ms);
-void ui_note_card(const char *text);
 void ui_note_deinit(void);
 /* LV_SYMBOL_MUTE / VOLUME_MID / VOLUME_MAX for a level */
 const char *ui_volume_symbol(int percent);

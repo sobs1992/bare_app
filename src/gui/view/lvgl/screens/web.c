@@ -4,11 +4,13 @@
  * "The device's site": always, automatic, off (A the next one in that
  * order: ACT_SET_WEB_MODE, the setting "web" that S43web follows), and under
  * it whether it runs (running, off in the settings, waiting for a
- * connection: automatic, starting). What the row in focus is for is on the
- * hint line (invariant 11): the mode's choices, where the addresses go.
- * Then the addresses to open on a computer, by the USB cable (no PIN) and
- * over Wi-Fi, and the PIN for Wi-Fi in the last row, as big as a title (A
- * there: a new one, the old one's sessions end with it). Opening the
+ * connection: automatic, starting) last. What the row in focus is for is
+ * on the hint line (invariant 11): the mode's choices; on the PIN's, that A
+ * makes a new one and the old one stops working. The rows (round 2's R5:
+ * the PIN seen without scrolling on 480x320 too): the mode, the PIN for
+ * Wi-Fi (A there: a new one, the old one's sessions end with it), the
+ * addresses to open on a computer, over Wi-Fi and by the USB cable (no
+ * PIN), the server's state. Opening the
  * screen makes a PIN if there is none (ACT_WEB 0); the addresses are asked
  * for again every few seconds (DHCP may give Wi-Fi another one). The state
  * and the addresses are information (captions), the mode and the PIN blue.
@@ -18,6 +20,7 @@
 #include <string.h>
 
 #include "../widget.h"
+#include "core/log.h"
 #include "gui/action.h"
 
 #define REFRESH_MS 3000
@@ -29,6 +32,7 @@ struct web {
 	lv_group_t *group;
 	lv_timer_t *timer;
 	unsigned made_wait;	/* ctx web.made the new PIN asked for gets, 0 none */
+	bool pin_logged;
 };
 
 /* A row: its name, its value at the right (returned), as kind says */
@@ -116,19 +120,32 @@ static void *web_init(lv_obj_t *parent, lv_obj_t **root)
 		lv_obj_add_event_cb(w->mode_row, on_mode, LV_EVENT_CLICKED, w);
 		lv_obj_add_event_cb(w->mode_row, on_focused, LV_EVENT_FOCUSED, w);
 	}
-	w->server = row(w, tr(S_WEB_SERVER), UI_ROW_INFO, &w->server_row);
-	w->cable = row(w, tr(S_WEB_CABLE), UI_ROW_INFO, NULL);
-	w->wifi = row(w, tr(S_WEB_WIFI), UI_ROW_INFO, NULL);
-	/* the PIN as big as a title, at the right of its row; A on it: a new one */
+	/* the PIN at the right of its row; A on it: a new one */
 	w->pin = row(w, tr(S_WEB_PIN_NOTE), UI_ROW_CHOICE, &w->new_row);
 	lv_obj_add_event_cb(w->new_row, on_new, LV_EVENT_CLICKED, w);
 	lv_obj_add_event_cb(w->new_row, on_focused, LV_EVENT_FOCUSED, w);
+	w->wifi = row(w, tr(S_WEB_WIFI), UI_ROW_INFO, NULL);
+	w->cable = row(w, tr(S_WEB_CABLE), UI_ROW_INFO, NULL);
+	w->server = row(w, tr(S_WEB_SERVER), UI_ROW_INFO, &w->server_row);
 	lv_group_focus_obj(w->mode_row ? w->mode_row : w->new_row);
 	hints(w, w->mode_row ? w->mode_row : w->new_row);
 
 	gui_action_post(ACT_WEB, 0);	/* a PIN made if there is none */
 	w->timer = lv_timer_create(on_timer, REFRESH_MS, w);
 	return w;
+}
+
+/* Whether the PIN's row is in the list's window whole (the log, for the
+ * tests: round 2's R5, the PIN seen without scrolling) */
+static void log_pin_in_sight(struct web *w)
+{
+	lv_area_t list, row;
+
+	lv_obj_update_layout(w->scr);
+	lv_obj_get_coords(w->list, &list);
+	lv_obj_get_coords(w->new_row, &row);
+	LOGD("web", "the PIN's row %s (%d..%d in %d..%d)", row.y1 >= list.y1 && row.y2 <= list.y2 ? "in sight" :
+	     "out of sight", (int)row.y1, (int)row.y2, (int)list.y1, (int)list.y2);
 }
 
 static void web_update(void *self, const struct gui_ctx *c, uint32_t changed)
@@ -175,6 +192,10 @@ static void web_update(void *self, const struct gui_ctx *c, uint32_t changed)
 		ui_set_text(w->pin, c->web.pin);
 	else
 		ui_set_text(w->pin, c->web.failed ? tr(S_WEB_PIN_FAILED) : "");
+	if (!w->pin_logged && c->web.pin[0]) {
+		w->pin_logged = true;
+		log_pin_in_sight(w);
+	}
 }
 
 static void web_deinit(void *self)

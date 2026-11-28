@@ -161,7 +161,7 @@ def rank(button):
     return 2
 
 
-CATEGORIES = 8	# ui_settings.py's TABLE: Wi-Fi ... System
+CATEGORIES = 7	# ui_settings.py's TABLE: Wi-Fi ... System (no Games: round 2's R10)
 
 
 def one(platform, lang, name, screen, steps, bar, env=None, cats_all=False):
@@ -196,7 +196,7 @@ for pf in PLATFORMS:
     # every category: into its rows, down and up, B back to the
     # categories (Left on a slider would change it: B-1's review), the next
     cats = []
-    for i in range(8):
+    for i in range(CATEGORIES):
         cats += ["right wait:200", keys("down", 14), keys("up", 14), "b wait:200", "down wait:200"]
     scene(pf, "settings", "settings", [("ctl", "open settings")] + cats, True, cats_all=True)
     # long values (B-1's review: a value cut to its first line): the

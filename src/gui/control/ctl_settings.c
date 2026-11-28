@@ -55,14 +55,6 @@ static void set_recent(const char *list)
 	ctx_unlock(CTX_SETTINGS);
 }
 
-static void set_game_hint(bool on)
-{
-	struct gui_ctx *c = ctx_lock();
-
-	c->settings.game_hint = on;
-	ctx_unlock(CTX_SETTINGS);
-}
-
 static void set_pad_triggers(bool swapped)
 {
 	struct gui_ctx *c = ctx_lock();
@@ -489,7 +481,8 @@ static int settings_init(const struct control_env *env)
 
 	set_lang(lang ? lang : "en");
 	set_recent(recent ? recent : "");
-	set_game_hint(config_get_int("game_hint", 0));
+	/* "game_hint" of an older version: read by nobody (round 2's R10), the
+	 * file keeps it as it keeps every line it has */
 	set_pad_triggers(triggers && !strcmp(triggers, "swapped"));
 	set_stream(config_get_int("stream", 0));
 	set_hibernate(config_get_int("hibernate", 1));
@@ -507,11 +500,6 @@ static void settings_action(const struct gui_action *a)
 {
 	char list[sizeof(((struct gui_ctx *)0)->settings.recent)];
 
-	if (a->type == ACT_SET_GAME_HINT) {
-		set_game_hint(a->arg);
-		config_set_int("game_hint", !!a->arg);
-		return;
-	}
 	if (a->type == ACT_SET_PAD_TRIGGERS) {
 		set_pad_triggers(a->arg);
 		config_set("pad_triggers", a->arg ? "swapped" : "normal");

@@ -34,7 +34,6 @@ enum gui_action_type {
 	ACT_GAME_PLAYED,	/* str = game_key() of the game that has just started */
 	ACT_GAME_ACTIVE,	/* str = game_key() of the game running now, "" none: it
 				 * ended, or it is minimised and stopped */
-	ACT_SET_GAME_HINT,	/* arg = 1 show the controls when a game starts, 0 not */
 	ACT_SET_PAD_TRIGGERS,	/* arg = 1 the external pads' L1 <-> L2, R1 <-> R2, 0 as they are */
 	ACT_SET_CONTROL,	/* str = game_key(), arg = ACT_CONTROL_ARG(button, for the game) */
 	ACT_RESET_CONTROLS,	/* str = game_key(): its controls back to the default */

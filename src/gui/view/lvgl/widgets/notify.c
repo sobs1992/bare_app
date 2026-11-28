@@ -32,9 +32,6 @@
  * message taken back (shown or waiting), as "X again: forget ..." when
  * what it asks about is gone.
  *
- * The game's hint (the controls when a game starts) is not a notification:
- * a card of several lines at the bottom, with the same look.
- *
  * BARE_APP_UI_CHECK=1: a plate outside the body's margins, or a text cut,
  * is said ("ui-check: a notification ..."); every plate shown is logged at
  * the debug level ("note: ...") for the tests.
@@ -50,7 +47,6 @@
 #define LEVEL_MS 1500
 #define QUEUE_MAX 4
 #define WIDTH_CELLS 20
-#define CARD_MS 2500
 #define NAME_MIN 4		/* a name shortened keeps at least so many characters */
 #define NOTE_BORDER lv_color_hex(0x3d4451)
 
@@ -74,8 +70,6 @@ static struct {
 	struct note queue[QUEUE_MAX];
 	int queued;
 	int keyboards;		/* open: messages wait */
-	lv_obj_t *card;
-	lv_timer_t *card_timer;
 	int check;	/* BARE_APP_UI_CHECK: -1 not read yet */
 } n = { .check = -1 };
 
@@ -567,57 +561,10 @@ void ui_note_hold(const char *symbol, const char *text, int ms)
 	show(&m);
 }
 
-/* ---- the game's hint: a card at the bottom ------------------------------- */
-
-static void card_delete(void)
-{
-	if (n.card_timer)
-		lv_timer_delete(n.card_timer);
-	n.card_timer = NULL;
-	if (n.card)
-		lv_obj_delete(n.card);
-	n.card = NULL;
-}
-
-static void on_card_timer(lv_timer_t *t)
-{
-	(void)t;
-	card_delete();
-}
-
-void ui_note_card(const char *text)
-{
-	int32_t max = lv_obj_get_width(lv_layer_top()) - 2 * ui_margin(), pad = ui_cell() / 2;
-
-	card_delete();
-	n.card = lv_label_create(lv_layer_top());
-	lv_obj_set_style_bg_color(n.card, UI_COLOR_BG, 0);
-	lv_obj_set_style_bg_opa(n.card, LV_OPA_COVER, 0);
-	lv_obj_set_style_border_width(n.card, 1, 0);
-	lv_obj_set_style_border_color(n.card, NOTE_BORDER, 0);
-	lv_obj_set_style_radius(n.card, ui_px(8), 0);
-	lv_obj_set_style_pad_hor(n.card, pad, 0);
-	lv_obj_set_style_pad_ver(n.card, ui_px(8), 0);
-	lv_obj_set_style_text_color(n.card, lv_color_white(), 0);
-	lv_obj_set_style_text_font(n.card, UI_FONT_MID, 0);
-	lv_obj_set_style_text_align(n.card, LV_TEXT_ALIGN_CENTER, 0);
-	/* a long one in lines within the margins: the width set, so that the
-	 * height is the lines' */
-	if (text_w(text, UI_FONT_MID) + 2 * pad + 2 > max)
-		lv_obj_set_width(n.card, max);
-	lv_label_set_text(n.card, text);
-	lv_obj_align(n.card, LV_ALIGN_BOTTOM_MID, 0, -footer_height());
-	n.card_timer = lv_timer_create(on_card_timer, CARD_MS, NULL);
-	lv_timer_set_repeat_count(n.card_timer, 1);
-	lv_timer_set_auto_delete(n.card_timer, false);
-	LOGD("note", "card: %s", text);
-}
-
 void ui_note_deinit(void)
 {
 	/* the objects go with LVGL: the timers too, after this */
 	box_delete();
-	card_delete();
 	n.queued = 0;
 	n.keyboards = 0;
 }

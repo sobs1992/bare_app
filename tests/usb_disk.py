@@ -162,8 +162,13 @@ def where(log):
 
 def burst():
     words = ["wait:%d %s" % (250, k) for k in "babababa"]
-    log, calls, _ = run("burst", [OPEN, ("sleep", 0.8), " ".join(words) + " a:2000", ("sleep", 6.5)],
-                        {"FAKE_USB_START_S": "5"})
+    log, calls, _ = run("burst", [OPEN, ("sleep", 0.8), "vol+ wait:200 " + " ".join(words) + " a:2000",
+                                  ("sleep", 6.5)], {"FAKE_USB_START_S": "5"})
+    # control is not held by the command: the volume key's level comes at once
+    shared = log.find("games partition shared")
+    level = log.find("I note: level")
+    expect("burst: control answers meanwhile (the volume key's level before it is given)", 0 <= level < shared,
+           "level at %d, given at %d" % (level, shared))
     expect("burst: one start", count(calls, "start") == 1, str(calls))
     expect("burst: nothing taken back", count(calls, "stop") == 0, str(calls))
     expect("burst: the presses meanwhile dropped", len(re.findall(r"usb-disk: [ab] dropped", log)) >= 8,
@@ -245,6 +250,14 @@ def eject():
                                   "b", ("sleep", 1.0)])
     expect("eject: taken back by itself, said so", count(calls, "stop") == 1 and EJECTED in states(log),
            "%s %s" % (calls, states(log)))
+    # B while it is being taken back (not asked by the screen: the
+    # computer ejected it): dropped, the screen stays and says it is back
+    log2, calls2, _ = run("eject-b", [OPEN, ("sleep", 3.5), ("touch", "eject"), ("sleep", 1.6), "b",
+                                      ("sleep", 3.0)], {"FAKE_USB_STOP_S": "2.5"})
+    during = log2.split("I usb-disk: ejected by the computer")[-1].split("the games partition is back")[0]
+    expect("eject: B while taken back dropped, the screen there after", "b dropped: a command runs" in during and
+           states(log2)[-1:] == [EJECTED] and where(log2)[0] == SCREEN_USB_DISK,
+           "%s %s" % (states(log2), where(log2)))
     expect("eject: B goes, no second stop", count(calls, "stop") == 1 and where(log)[0] == SCREEN_HOME,
            "%s %s" % (calls, where(log)))
 

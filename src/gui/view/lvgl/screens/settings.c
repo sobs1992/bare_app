@@ -78,8 +78,8 @@
 #define ROW_CELLS 2	/* a category, a setting at least */
 
 enum row_id {
-	R_BRIGHTNESS, R_AUTO_SLEEP, R_VOLUME, R_OUTPUT, R_WIFI, R_IP, R_STREAM, R_BT, R_BT_ADAPTER,
-	R_BT_NAME, R_GAME_HINT, R_PAD_TRIGGERS, R_MOTION, R_LANG, R_CLOCK,
+	R_BRIGHTNESS, R_AUTO_SLEEP, R_VOLUME, R_OUTPUT, R_WIFI, R_IP, R_STREAM, R_STREAM_URL, R_BT, R_BT_ADAPTER,
+	R_PAD_TRIGGERS, R_MOTION, R_LANG, R_CLOCK,
 	R_HIBERNATE, R_LOCK, R_GPU, R_DEVICE, R_PLATFORM, R_UPDATE, R_MEMCAL, R_REPORT, R_AUTOBACKUP, R_WEB, R_BATTERY, R_CHARGE, R_INPUT_TEST, R_BENCH,
 	R_COUNT
 };
@@ -123,7 +123,6 @@ struct settings {
 	int shown_brightness;	/* -2: nothing yet */
 	int shown_volume;	/* the output heard now's: the same */
 	enum audio_output output;
-	bool game_hint;
 	bool pad_swapped;	/* the pads' triggers, shown */
 	bool stream;
 	bool hibernate;
@@ -436,9 +435,6 @@ static void row_change(struct row *r, int dir)
 	case R_LANG:
 		gui_action_post_str(ACT_SET_LANG, i18n_next(i18n_lang()));
 		break;
-	case R_GAME_HINT:
-		gui_action_post(ACT_SET_GAME_HINT, !s->game_hint);
-		break;
 	case R_PAD_TRIGGERS:
 		gui_action_post(ACT_SET_PAD_TRIGGERS, !s->pad_swapped);
 		break;
@@ -741,7 +737,10 @@ static void build_internet(struct settings *s)
 {
 	row_new(s, R_WIFI, ROW_LINK, S_WIFI);
 #ifdef CONFIG_STREAM
+	/* a switch (round 2's R6: the address is not chosen), its address
+	 * under it as information while it is on */
 	row_new(s, R_STREAM, ROW_CHOICE, S_STREAM);
+	row_new(s, R_STREAM_URL, ROW_INFO, S_STREAM_URL);
 #endif
 	row_new(s, R_IP, ROW_INFO, S_IP_ADDRESS);
 }
@@ -750,10 +749,10 @@ static void build_internet(struct settings *s)
 #ifdef CONFIG_SCREEN_BLUETOOTH
 static void build_bluetooth(struct settings *s)
 {
-	/* as Wi-Fi's: one line, its screen; the adapter, the name others see */
+	/* as Wi-Fi's: one line, its screen; the adapter (the name others see
+	 * is no use to read here: round 2's R7) */
 	row_new(s, R_BT, ROW_LINK, S_BT);
 	row_new(s, R_BT_ADAPTER, ROW_INFO, S_BT_ADAPTER);
-	row_new(s, R_BT_NAME, ROW_INFO, S_BT_DEVICE_NAME);
 }
 #endif
 
@@ -775,12 +774,6 @@ static void build_devices(struct settings *s)
 }
 #endif
 
-#ifdef CONFIG_GAMES
-static void build_games(struct settings *s)
-{
-	row_new(s, R_GAME_HINT, ROW_CHOICE, S_GAME_HINT);
-}
-#endif
 
 /*
  * What is changed first (the language, the date and time, the switches),
@@ -848,9 +841,8 @@ static const struct category categories[] = {
 #ifdef HAVE_DEVICES
 	{ UI_SYMBOL_GAMEPAD, S_SET_DEVICES, build_devices },
 #endif
-#ifdef CONFIG_GAMES
-	{ LV_SYMBOL_PLAY, S_SET_GAMES, build_games },
-#endif
+	/* no "Games": its only row, the controls' hint at a game's start, is gone
+	 * (round 2's R10); the list of games comes there next (round 2's run 2) */
 #ifdef CONFIG_POWER
 	{ LV_SYMBOL_CHARGE, S_BATTERY, build_battery },
 #endif
@@ -1136,8 +1128,6 @@ static void update_bluetooth(struct settings *s, const struct gui_ctx *c)
 	console_row_disabled(s->rows[R_BT].obj, !there);
 	lv_obj_set_hidden(s->rows[R_BT_ADAPTER].obj, !there || !c->bt.model[0]);
 	ui_set_text(s->rows[R_BT_ADAPTER].value, c->bt.model);
-	lv_obj_set_hidden(s->rows[R_BT_NAME].obj, !there || !c->bt.name[0]);
-	ui_set_text(s->rows[R_BT_NAME].value, c->bt.name);
 }
 #endif
 
@@ -1224,7 +1214,7 @@ static void update_battery(struct settings *s, const struct gui_ctx *c)
 }
 
 #ifdef CONFIG_STREAM
-/* "Off", or where to open it and who watches */
+/* On or off; on, where to open it and who watches, a row under it */
 static void update_stream(struct settings *s, const struct gui_ctx *c)
 {
 	char text[96];
@@ -1232,15 +1222,17 @@ static void update_stream(struct settings *s, const struct gui_ctx *c)
 	bool running = view_stream_status(&n, &port);
 
 	s->stream = c->settings.stream;
+	ui_set_text(s->rows[R_STREAM].value, tr(s->stream ? S_ON : S_OFF));
+	lv_obj_set_hidden(s->rows[R_STREAM_URL].obj, !s->stream);
 	if (!s->stream)
-		snprintf(text, sizeof(text), "%s", tr(S_OFF));
-	else if (!running)
+		return;
+	if (!running)
 		snprintf(text, sizeof(text), "%s", tr(S_STREAM_FAILED));
 	else
 		snprintf(text, sizeof(text), "rtsp://%s:%d/live%s%s",
 			 c->wifi.ip[0] ? c->wifi.ip : "<IP>", port, n ? "  " LV_SYMBOL_EYE_OPEN " " : "",
 			 n ? (n == 1 ? "1" : n == 2 ? "2" : n == 3 ? "3" : "4") : "");
-	ui_set_text(s->rows[R_STREAM].value, text);
+	ui_set_text(s->rows[R_STREAM_URL].value, text);
 }
 
 static void on_viewers(lv_timer_t *t)
@@ -1254,10 +1246,6 @@ static void on_viewers(lv_timer_t *t)
 
 static void update_games(struct settings *s, const struct gui_ctx *c)
 {
-	if (s->rows[R_GAME_HINT].obj) {
-		s->game_hint = c->settings.game_hint;
-		ui_set_text(s->rows[R_GAME_HINT].value, tr(s->game_hint ? S_ON : S_OFF));
-	}
 	if (s->rows[R_PAD_TRIGGERS].obj) {
 		s->pad_swapped = c->settings.pad_triggers_swapped;
 		ui_set_text(s->rows[R_PAD_TRIGGERS].value,
@@ -1301,7 +1289,7 @@ static void settings_update(void *self, const struct gui_ctx *c, uint32_t change
 		update_system(s, c);
 	if ((changed & (CTX_SYSTEM | CTX_POWER)) && s->rows[R_BATTERY].obj)
 		update_battery(s, c);
-	if ((changed & CTX_SETTINGS) && (s->rows[R_GAME_HINT].obj || s->rows[R_PAD_TRIGGERS].obj))
+	if ((changed & CTX_SETTINGS) && s->rows[R_PAD_TRIGGERS].obj)
 		update_games(s, c);
 	if ((changed & CTX_SETTINGS) && s->rows[R_AUTO_SLEEP].obj)
 		update_auto_sleep(s, c);

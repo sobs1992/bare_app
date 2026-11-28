@@ -150,13 +150,21 @@ const char *game_log_name(struct game_ref g, char *buf, size_t size)
 	return buf;
 }
 
-const char *game_hint(struct game_ref g, const struct platform *pf)
+void game_label_copy(char *dst, size_t size, const char *src, const char *where)
 {
-	const char *hint = info(g).hint;
+	size_t n = strlen(src);
 
-	if (hint)
-		return hint;
-	return tr(g.def->hint_for ? g.def->hint_for(pf) : g.def->hint);
+	if (!size)
+		return;
+	if (n >= size) {
+		n = size - 1;
+		while (n > 0 && ((unsigned char)src[n] & 0xc0) == 0x80)
+			n--;	/* src[n] starts a character: cut before it */
+		LOGW("games", "%s: a label longer than %d bytes, cut: %.40s...", where ? where : "?",
+		     (int)size - 1, src);
+	}
+	memcpy(dst, src, n);
+	dst[n] = '\0';
 }
 
 const char *game_cover(struct game_ref g)

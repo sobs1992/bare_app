@@ -160,8 +160,12 @@ exe = /usr/bin/mygame
 args = --fullscreen
 needs = /games/mygame/data.pak
 keys = a=Space, b=Left Ctrl, start=Return, f1=Escape
-hint = A  jump    B  fire    F1  menu\nF5  minimise    F6  quick menu
-hint.ru = A  прыжок    B  огонь    F1  меню\nF5  свернуть    F6  быстрое меню
+[labels]
+a = jump
+b = fire
+[labels.ru]
+a = прыжок
+b = огонь
 ```
 
 Все ключи с пояснениями — в [game.ini](game.ini). Самые нужные:
@@ -175,7 +179,7 @@ hint.ru = A  прыжок    B  огонь    F1  меню\nF5  свернуть
 | `keys` | кнопки как клавиши: `кнопка=имя клавиши SDL` через запятую; `lbutton`, `rbutton`, `mbutton` — кнопки мыши |
 | `gamepad` | другая раскладка контроллера: `f3=guide, l2=none` |
 | `scale`, `filter` | `fit`, `stretch`, `integer`; `linear`, `nearest` |
-| `hint`, `hint.ru` | подсказка после первого кадра, `\n` — новая строка |
+| `[labels]`, `[labels.ru]` | что делает кнопка в игре: подписи на схеме «Управления» её опций (ключей `hint`, `hint.ru` больше нет: подсказки при запуске нет, такие строки пропускаются молча) |
 | `cover` | картинка игры на главном экране (PNG); путь относительно ini. По умолчанию `cover.png` рядом с `game.ini`, а для `<id>.ini` — `<id>.png` |
 | `volume_triggers` | `yes` (или `volume = triggers`, как в `wine.ini`): L2/R2 меняют громкость и не идут в игру |
 | `[env]` | любые переменные окружения игры |
@@ -207,7 +211,6 @@ exe = /usr/bin/chocolate-doom
 args = -iwad /usr/share/games/doom/doom1.wad
 needs = /usr/share/games/doom/doom1.wad
 keys = up=Up, down=Down, left=Left, right=Right, a=Right Ctrl, b=Space, x=Right Shift, y=Return, l1=Comma, r1=Period, select=Tab, start=Escape, f1=Escape, f2=Tab, f3=Y, f4=N
-hint = A  fire    B  use    X  run    Y  enter    L1/R1  strafe\nF1  menu    F2  map    F3/F4  yes/no    F5  minimise    F6  quick menu
 ```
 
 Клавиши в `keys` — стандартные клавиши Doom: огонь на правом Ctrl, «использовать» на
@@ -285,7 +288,7 @@ $(eval $(cmake-package))
 данными `scripts/games-image.py` (`overlay = games/mygame/overlay` в секции
 `[mygame]` манифеста `games/games.manifest`), как у DOOM 3, RTCW и UT2004. Пакет в
 образе ставит только движок: пункт меню появляется и пропадает вместе с игрой на
-карте, а исправить описание (кнопки, подсказку, аргументы) можно без нового rootfs.
+карте, а исправить описание (кнопки, подписи, аргументы) можно без нового rootfs.
 
 ```ini
 name = My Game
@@ -293,8 +296,6 @@ exe = /usr/bin/mygame
 ; относительные пути — от каталога этого файла (/games/mygame)
 needs = data.pak
 args = --data {dir}
-hint = A  jump    B  fire    Start  menu\nF5  minimise    F6  quick menu
-hint.ru = A  прыжок    B  огонь    Start  меню\nF5  свернуть    F6  быстрое меню
 ```
 
 Без `data.pak` игры нет в меню. Если игра вся в образе (данные тоже ставит пакет),
@@ -469,7 +470,6 @@ static struct game_proc *mygame_start(int entry, const struct game_env *ge)
 const struct game_def game_mygame = {
 	.id = "mygame",
 	.title = S_MYGAME,
-	.hint = S_MYGAME_HINT,
 	.trigger_volume = true,		/* L2/R2 — громкость */
 	.missing = mygame_missing,
 	.start = mygame_start,
@@ -495,8 +495,7 @@ const struct game_def game_mygame = {
   ```
 
 - `CMakeLists.txt`: `add_if(CONFIG_GAME_MYGAME src/games/mygame.c)`;
-- `src/gui/view/core/i18n.h` и `i18n.c`: `S_MYGAME`, `S_MYGAME_HINT` на английском и
-  русском;
+- `src/gui/view/core/i18n.h` и `i18n.c`: `S_MYGAME` на английском и русском;
 - `configs/ogu_defconfig` и `oga_defconfig`: `CONFIG_GAME_MYGAME=y` для сборки без
   Buildroot (`tools/oga.sh`). В образе игру включает опция пакета bare-app: строка
   `CONFIG_GAME_MYGAME=$(call BARE_APP_YN,$(BR2_PACKAGE_BARE_APP_MYGAME))` в
@@ -512,7 +511,7 @@ const struct game_def game_mygame = {
 |---|---|
 | `missing_fmt` | своё сообщение вместо «Не найдено: %s» (Doom: «Нет IWAD-файла») |
 | `entries`, `info` | у игры несколько пунктов, найденных во время работы (Windows-игры, игры из ini) |
-| `hint_for`, `minimize_for` | подсказка и кнопка сворачивания зависят от платы (Герои на GO Ultra сворачиваются F1) |
+| `minimize_for` | кнопка сворачивания зависит от платы (Герои на GO Ultra сворачиваются F1) |
 
 Экран, меню, сворачивание, диалог закрытия и сообщения об ошибках bare_app делает
 сам, по таблице. Подробнее об устройстве — раздел «Игры в отдельном процессе» в

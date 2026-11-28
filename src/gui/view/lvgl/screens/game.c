@@ -2,8 +2,9 @@
  * The screen of every game (games/game.h), the one view_game_selected()
  * names when it opens: the game draws into the video layer under
  * a transparent screen and gets the gamepad. "Loading..." stays until its
- * first frame that is not all black (a minute of black frames at most), then a hint shows the controls if the setting says so
- * (ctx settings.game_hint, off by default). Games that do not need the
+ * first frame that is not all black (a minute of black frames at most);
+ * there is no hint of the controls at the start (round 2's R10: removed,
+ * the controls are on the Controls screen of the game's options). Games that do not need the
  * triggers leave them for the volume (L2 down, R2 up). F5 (Heroes III
  * with the GO Ultra's keys: F1) minimises the game: it stops in the
  * background, and the same button or its menu entry brings it back. The
@@ -494,14 +495,6 @@ static void show_failed(struct game_screen *g, int status, const struct game_err
 	show_error(g, tr(status < 0 ? S_GAME_NOT_STARTED : S_GAME_ERROR), text, detail);
 }
 
-static void show_hint(struct game_screen *g)
-{
-	const struct gui_ctx *c = view_ctx();
-
-	if (c && c->settings.game_hint)
-		ui_note_card(game_hint(g->game, view_platform()));
-}
-
 static void on_wait(lv_timer_t *t)
 {
 	struct game_screen *g = lv_timer_get_user_data(t);
@@ -510,7 +503,6 @@ static void on_wait(lv_timer_t *t)
 	if (!view_video_lit() && (!view_video_frames() || ++g->dark_ticks < DARK_TICKS))
 		return;
 	stop_waiting(g);
-	show_hint(g);
 }
 
 /* The device turned: the game's mouse moves */
@@ -668,10 +660,8 @@ static void launch(struct game_screen *g)
 		g->fps_default = game_fps_limit(g->game);
 		g->fps_limit = ctx_fps_limit(view_ctx(), g->key, g->fps_default);
 		view_video_frame_limit(g->fps_limit);
-		if (view_video_lit()) {
-			show_hint(g);
+		if (view_video_lit())
 			return;
-		}
 		g->loading = lv_label_create(g->scr);	/* over the black video layer */
 		lv_obj_set_style_text_color(g->loading, lv_color_white(), 0);
 		lv_obj_set_style_text_font(g->loading, UI_FONT_MID, 0);

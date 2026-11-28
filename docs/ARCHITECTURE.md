@@ -114,7 +114,7 @@ control делится по областям данных, а не по видж
 | `ctl_audio` | `EV_MIXER_CHANGED`, `ACT_SET_VOLUME`, `ACT_VOLUME_STEP`, `ACT_SET_AUDIO_OUT` | `CTX_AUDIO`, `NOTIFY_VOLUME`; в режиме «авто» переключает выход по штекеру |
 | `ctl_wifi` | `EV_WIFI_*`, `ACT_WIFI_*` | `CTX_WIFI` (связь, адрес, сети рядом), уведомления о подключении и неверном ключе |
 | `ctl_usb_disk` | `ACT_OPEN_SCREEN`, `ACT_BACK`, `ACT_USB_DISK` | `CTX_USB_DISK` (состояние, `answered` — сколько действий отвечено); отдаёт карту с играми компьютеру командой платформы: «хочу / есть», одна команда за раз в фоне, поток control не ждёт |
-| `ctl_settings` | `ACT_SET_LANG`, `ACT_GAME_PLAYED`, `ACT_SET_GAME_HINT`, `ACT_SET_PAD_TRIGGERS`, `ACT_SET_STREAM`, `ACT_SET_CONTROL`, `ACT_RESET_CONTROLS` | `CTX_SETTINGS`: язык, порядок игр, подсказка при запуске, курки внешних геймпадов, трансляция, своё управление игр; всё хранится в файле настроек |
+| `ctl_settings` | `ACT_SET_LANG`, `ACT_GAME_PLAYED`, `ACT_SET_PAD_TRIGGERS`, `ACT_SET_STREAM`, `ACT_SET_CONTROL`, `ACT_RESET_CONTROLS` | `CTX_SETTINGS`: язык, порядок игр, курки внешних геймпадов, трансляция, своё управление игр; всё хранится в файле настроек (строки, которые никто не читает, например `game_hint` прежних версий, остаются как были) |
 | `ctl_sysmon` | `ACT_SYSMON` | `CTX_SYSMON`: пока монитор открыт, раз в секунду замер `services/sysmon.c` |
 | `ctl_battery` | `ACT_GAME_ACTIVE`, `ACT_SCREEN_OFF`, `ACT_SET_CLOCK`, `ACT_SUSPEND`, `ACT_OPEN_SCREEN`, `ACT_BACK` | `CTX_BATTERY`: всё время замер батареи раз в 5 с в историю `services/battlog.c` (в `/data/battery.*`), пока `SCREEN_BATTERY` наверху — раз в секунду и сводка в контекст; стоит перед `ctl_power`, чтобы закрыть запись до сна |
 | `ctl_tasks` | `ACT_OPEN_SCREEN`, `ACT_BACK` | `CTX_TASKS`: пока `SCREEN_TASKS` наверху стека, раз в секунду замер `services/sysmon.c` и `services/tasks.c` (потоки, процессы, GPU по fdinfo); уход с экрана закрывает их (и `profiling` panfrost) |
@@ -295,7 +295,7 @@ view знают игры только через эту таблицу: switch �
 
 | Поле | Что даёт |
 |---|---|
-| `id`, `title`, `hint` | имя в логе, пункт меню и заголовок, подсказка с кнопками после первого кадра |
+| `id`, `title` | имя в логе, пункт меню и заголовок |
 | `entries(rescan)` | сколько пунктов у игры, найденных во время работы (Windows-игры, игры из `game.ini`); без него — один |
 | `info(entry, &gi)` | своё имя пункта, подсказка, триггеры (Windows-игра называется по `wine.ini`) |
 | `missing(entry)` | чего не хватает для запуска (путь); такой пункт меню не показывает (`game_available()`), экран игры пишет это вместо ошибки |
@@ -307,7 +307,7 @@ view знают игры только через эту таблицу: switch �
 | `fps_limit` | предел кадров по умолчанию, FPS (0 — нет); опции игры могут выбрать другой (`game_fps_limit()`) |
 | `gpu_top` | пока игра на экране и идёт, GPU держится на верхней частоте (`gpu = top` в `wine.ini` / `game.ini`, `game_gpu_top()`): ядро view шлёт `ACT_GPU_TOP`, `ctl_system` запускает `gpu_freq hold` / `release` платформы; свёрнутая, на паузе сна или законченная игра отпускает |
 | `label(entry, c)` | что делает кнопка или стик `c` в этой игре, для экрана управления (`[labels]` ini-файлов) |
-| `hint_for(pf)`, `minimize_for(pf)` | подсказка и кнопка сворачивания по платформе (Герои на GO Ultra: F1) |
+| `minimize_for(pf)` | кнопка сворачивания по платформе (Герои на GO Ultra: F1) |
 
 Имена кнопок в файлах (`a`, `l1`, `stick`) — одна таблица `core/gp_names.c`
 (`gp_button_name()`, `gp_button_from_name()`), её же компилирует `bare_app_wine`;
@@ -390,8 +390,8 @@ games/game_proc.c (поток view): game_proc_frame → копия в слой 
   его не различает, а VCMI двигает курсор осями стика и не прокручивает от него карту.
 - Экран `screens/game.c` общий для игр. Он прозрачный, захватывает геймпад и передаёт
   события в `view_video_input()`. До первого кадра (`view_video_frames()`) на нём
-  написано «Загрузка...», потом, если включено в настройках (`game_hint`), всплывает
-  подсказка с кнопками. Когда игра
+  написано «Загрузка...»; подсказки с кнопками при запуске нет (второй круг, R10:
+  кнопки игры — на экране «Управление» её опций). Когда игра
   заканчивается сама, ядро view вызывает `view_video_on_end()`: при коде 0 экран
   закрывается, иначе показывает причину. Чего не хватает для запуска (IWAD, VCMI,
   данные Героев), экран тоже пишет.

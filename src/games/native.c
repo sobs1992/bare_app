@@ -37,7 +37,6 @@ struct native_game {
 	char exe[STR], args[STR], cwd[STR];
 	char needs[MAX_NEEDS][STR];
 	int n_needs;
-	char hint[512], hint_ru[512];
 	char cover[PATH_MAX];		/* "cover", relative to dir; "" the default (any length: B-2's review 15) */
 	bool trigger_volume;
 	bool gyro_on;			/* "gyro = <counts a degree>", "on", "off" */
@@ -49,7 +48,7 @@ struct native_game {
 	char keys[STR], gamepad[STR], scale[16], filter[16], fps[8];
 	char env[MAX_ENV][STR];		/* "NAME=value" of [env] */
 	int n_env;
-	char labels[2][GAME_CONTROLS][64];	/* [labels], [labels.ru]: what the controls do */
+	char labels[2][GAME_CONTROLS][GAME_LABEL_MAX];	/* [labels], [labels.ru]: what the controls do */
 	char ini[STR];			/* the ini it was found by */
 	/* the recipe's layer (<recipes>/<id>/game.ini, ini_layer.h): enum
 	 * ini_layer_state, why not used */
@@ -75,7 +74,7 @@ static bool ini_value(const char *section, const char *key, const char *value, v
 		int c = game_control_by_name(key), ru = !strcasecmp(section, "labels.ru");
 
 		if (c >= 0)
-			COPY(g->labels[ru][c], value);
+			game_label_copy(g->labels[ru][c], sizeof(g->labels[ru][c]), value, g->ini);
 		return true;
 	}
 	if (*section)
@@ -92,10 +91,6 @@ static bool ini_value(const char *section, const char *key, const char *value, v
 		COPY(g->cover, value);
 	else if (!strcasecmp(key, "needs") && g->n_needs < MAX_NEEDS)
 		COPY(g->needs[g->n_needs++], value);
-	else if (!strcasecmp(key, "hint"))
-		ini_copy_lines(g->hint, sizeof(g->hint), value);
-	else if (!strcasecmp(key, "hint.ru"))
-		ini_copy_lines(g->hint_ru, sizeof(g->hint_ru), value);
 	else if (!strcasecmp(key, "volume_triggers"))
 		g->trigger_volume = ini_yes(value);
 	else if (!strcasecmp(key, "volume"))	/* as wine.ini says it */
@@ -261,7 +256,6 @@ static void native_info(int i, struct game_info *gi)
 	g = &found[i];
 	gi->name = g->name;
 	gi->dir = g->dir;
-	gi->hint = !strncmp(i18n_lang(), "ru", 2) && g->hint_ru[0] ? g->hint_ru : g->hint[0] ? g->hint : NULL;
 	gi->trigger_volume = g->trigger_volume;
 	gi->gyro_on = g->gyro_on;
 	gi->gyro_counts = g->gyro_counts;
@@ -271,7 +265,7 @@ static void native_info(int i, struct game_info *gi)
 }
 
 /* Whether a game's labels have a Russian section at all */
-static bool has_ru(const char (*ru)[64])
+static bool has_ru(const char (*ru)[GAME_LABEL_MAX])
 {
 	for (int c = 0; c < GAME_CONTROLS; c++)
 		if (ru[c][0])
@@ -483,7 +477,6 @@ static int native_layer(int i, bool again, char *err, size_t err_size)
 
 const struct game_def game_native = {
 	.id = "native",
-	.hint = S_NATIVE_HINT,
 	.entries = native_entries,
 	.info = native_info,
 	.missing = native_missing,

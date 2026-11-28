@@ -113,13 +113,18 @@ unwanted(snap4.txt "import.ini")
 want(snap4.txt "nogames.ini.bad")
 want(backup.calls "^auto fake\n")
 # the settings file after bare_app ended: the fake game's controls gone, its
-# options from the file; the other game's controls and game_hint as they
-# were; nothing of "lang=xx"
+# options from the file; the other game's controls as they were, and
+# game_hint (a setting of before round 2's R10, read by nobody now) kept as
+# it was, without a word in the log; nothing of "lang=xx"
 want(bare_app.conf "options.${fake}=fps=30")
 want(bare_app.conf "controls.0badc0de=lx=invert")
 want(bare_app.conf "game_hint=1")
 unwanted(bare_app.conf "controls.${fake}=")
 unwanted(bare_app.conf "lang=xx")
+if(log MATCHES "game_hint")
+	message("${log}")
+	message(FATAL_ERROR "game_hint said in the log: it is read by nobody (round 2's R10)")
+endif()
 foreach(w "ctl: reload pirates" "settings: import .*: 1 games, 1 settings")
 	if(NOT log MATCHES "${w}")
 		message("${log}")

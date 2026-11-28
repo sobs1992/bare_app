@@ -4550,12 +4550,81 @@ static void test_game_labels(void)
 	i18n_set("en");
 #endif
 
+	/* round 2's R11: a label as long as it is (up to GAME_LABEL_MAX), cut
+	 * only where a character ends; R10: hint and hint.ru read by nobody,
+	 * the recipe as good without them */
+	{
+		char lng[600], want[GAME_LABEL_MAX];
+		const char *ru70 = "ходьба, шаг в сторону (до упора — бег)";	/* 70 bytes: cut at 64 before */
+		size_t n;
+
+		lng[0] = '\0';
+		while (strlen(lng) + strlen("бег ") < sizeof(lng) - 1)
+			strcat(lng, "бег ");	/* 2-byte letters: 255 is in the middle of one */
+		f = fopen(path, "w");
+		CHECK(f != NULL);
+		if (f) {
+			fprintf(f, "name = Knights\nexe = game.exe\nhint = A  attack\nhint.ru = A  удар\n"
+				"[labels]\na = attack\n[labels.ru]\na = %s\nb = %s\n", ru70, lng);
+			fclose(f);
+		}
+		CHECK(game_entries(&game_wine, true) == 1);
+		CHECK(!strcmp(game_title(g), "Knights"));
+#ifdef CONFIG_LANG_RU
+		i18n_set("ru");
+		CHECK(strlen(ru70) > 64 && !strcmp(game_control_label(g, GP_A, NULL), ru70));	/* whole */
+		n = strlen(game_control_label(g, GP_B, NULL));
+		CHECK(n < GAME_LABEL_MAX && n >= GAME_LABEL_MAX - 4);
+		memcpy(want, lng, n);
+		want[n] = '\0';
+		CHECK(!strcmp(game_control_label(g, GP_B, NULL), want));	/* a prefix of it */
+		CHECK(((unsigned char)lng[n] & 0xc0) != 0x80);			/* cut where a letter starts */
+		i18n_set("en");
+#endif
+	}
 	unlink(path);
 	snprintf(path, sizeof(path), "%s/knights", root);
 	rmdir(path);
 	rmdir(root);
 	unsetenv("BARE_APP_WINE_GAMES");
 	game_entries(&game_wine, true);
+}
+#endif
+
+#ifdef CONFIG_GAME_NATIVE
+/* game.ini's labels the same way (round 2's R11), hint keys skipped (R10) */
+static void test_native_labels(void)
+{
+	extern const struct game_def game_native;
+	char root[] = "/tmp/bare_app_test_nativeXXXXXX", path[256];
+	struct game_ref g = { &game_native, 0 };
+	const char *ru70 = "ходьба, шаг в сторону (до упора — бег)";
+	FILE *f;
+
+	CHECK(mkdtemp(root) != NULL);
+	snprintf(path, sizeof(path), "%s/pad", root);
+	CHECK(mkdir(path, 0755) == 0);
+	snprintf(path, sizeof(path), "%s/pad/game.ini", root);
+	f = fopen(path, "w");
+	CHECK(f != NULL);
+	if (!f)
+		return;
+	fprintf(f, "name = Pad\nexe = /bin/true\nhint = A  jump\nhint.ru = A  прыжок\n[labels.ru]\nstick = %s\n", ru70);
+	fclose(f);
+	setenv("BARE_APP_NATIVE_DIRS", root, 1);
+	CHECK(game_entries(&game_native, true) == 1);
+	CHECK(!strcmp(game_title(g), "Pad"));
+#ifdef CONFIG_LANG_RU
+	i18n_set("ru");
+	CHECK(game_control_label(g, GAME_STICK_LEFT, NULL) && !strcmp(game_control_label(g, GAME_STICK_LEFT, NULL), ru70));
+	i18n_set("en");
+#endif
+	unlink(path);
+	snprintf(path, sizeof(path), "%s/pad", root);
+	rmdir(path);
+	rmdir(root);
+	unsetenv("BARE_APP_NATIVE_DIRS");
+	game_entries(&game_native, true);
 }
 #endif
 
@@ -6682,6 +6751,9 @@ int main(void)
 #if defined(CONFIG_GAME_WINE) || defined(CONFIG_GAME_NATIVE)
 	test_ini();
 	test_control_names();
+#endif
+#ifdef CONFIG_GAME_NATIVE
+	test_native_labels();
 #endif
 #ifdef CONFIG_GAME_WINE
 	test_game_labels();

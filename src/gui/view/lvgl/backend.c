@@ -404,7 +404,7 @@ static void on_frame_ready(lv_event_t *e)
 	if (!done)
 		return;
 	frame_done = NULL;
-	LOGD(TAG, "a frame drawn for what waited for it");
+	LOGI(TAG, "a frame drawn for what waited for it");
 	done();
 }
 

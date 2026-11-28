@@ -42,7 +42,6 @@ struct wine_game {
 	char dir[PATH_MAX];
 	char name[64];
 	char exe[256];
-	char hint[512], hint_ru[512];	/* the controls, "" the generic hint */
 	char cover[PATH_MAX];		/* "cover" of wine.ini, relative to dir */
 	int minimize;			/* "minimize": f1..f6, -1 F5 (games' own) */
 	bool trigger_volume;		/* "volume = triggers": L2, R2 */
@@ -57,7 +56,7 @@ struct wine_game {
 	 * [1] rstick_up..) */
 	char keys[GAME_CONTROLS][48];
 	char dpad[12], stick_dir[2][4][32];
-	char labels[2][GAME_CONTROLS][64];	/* [labels], [labels.ru] */
+	char labels[2][GAME_CONTROLS][GAME_LABEL_MAX];	/* [labels], [labels.ru] */
 	/* the recipe's layer (ini_layer.h): enum ini_layer_state, why not used */
 	int layer;
 	char layer_err[96];
@@ -86,7 +85,7 @@ static void section_value(struct wine_game *g, const char *section, const char *
 					snprintf(g->stick_dir[s][i], sizeof(g->stick_dir[s][i]), "%s", value);
 	} else if (c >= 0 && (!strcasecmp(section, "labels") || !strcasecmp(section, "labels.ru"))) {
 		i = !strcasecmp(section, "labels.ru");
-		snprintf(g->labels[i][c], sizeof(g->labels[i][c]), "%s", value);
+		game_label_copy(g->labels[i][c], sizeof(g->labels[i][c]), value, g->dir);
 	}
 }
 
@@ -114,7 +113,7 @@ static void add_saves(struct wine_game *g, const char *value)
 	snprintf(g->saves[g->n_saves++], sizeof(g->saves[0]), "%s", path);
 }
 
-/* name, exe and hint of wine.ini before its first [section], then the
+/* name, exe and the rest of wine.ini before its first [section], then the
  * [keys] and [labels] */
 static bool ini_value(const char *section, const char *key, const char *value, void *ud)
 {
@@ -128,10 +127,6 @@ static bool ini_value(const char *section, const char *key, const char *value, v
 		snprintf(g->name, sizeof(g->name), "%s", value);
 	else if (!strcasecmp(key, "exe"))
 		snprintf(g->exe, sizeof(g->exe), "%s", value);
-	else if (!strcasecmp(key, "hint"))
-		ini_copy_lines(g->hint, sizeof(g->hint), value);
-	else if (!strcasecmp(key, "hint.ru"))
-		ini_copy_lines(g->hint_ru, sizeof(g->hint_ru), value);
 	else if (!strcasecmp(key, "cover"))
 		snprintf(g->cover, sizeof(g->cover), "%s", value);
 	else if (!strcasecmp(key, "minimize")) {
@@ -220,7 +215,7 @@ static int wine_scan(void)
 		}
 		if (snprintf(g->dir, sizeof(g->dir), "%s/%s", root, e->d_name) >= (int)sizeof(g->dir))
 			continue;
-		g->name[0] = g->exe[0] = g->hint[0] = g->hint_ru[0] = g->cover[0] = '\0';
+		g->name[0] = g->exe[0] = g->cover[0] = '\0';
 		memset(g->keys, 0, sizeof(g->keys));
 		memset(g->labels, 0, sizeof(g->labels));
 		memset(g->stick_dir, 0, sizeof(g->stick_dir));
@@ -261,8 +256,6 @@ static void wine_info(int i, struct game_info *gi)
 
 	gi->name = g ? g->name : "";
 	if (g) {
-		gi->hint = !strncmp(i18n_lang(), "ru", 2) && g->hint_ru[0] ? g->hint_ru
-			   : g->hint[0] ? g->hint : NULL;
 		gi->cover = g->cover;
 		gi->dir = g->dir;
 		gi->minimize = g->minimize;
@@ -557,7 +550,6 @@ static int wine_layer(int i, bool again, char *err, size_t err_size)
 
 const struct game_def game_wine = {
 	.id = "wine",
-	.hint = S_WINE_HINT,
 	.entries = wine_entries,
 	.info = wine_info,
 	.missing = wine_missing,

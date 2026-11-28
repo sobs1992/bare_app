@@ -49,7 +49,6 @@ static struct game_proc *bench_start(int entry, const struct game_env *ge)
 const struct game_def game_bench = {
 	.id = "bench",
 	.title = S_BENCH,
-	.hint = S_BENCH_HINT,
 	.missing = bench_missing,
 	.start = bench_start,
 };

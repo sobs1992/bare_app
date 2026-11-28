@@ -269,7 +269,6 @@ struct gui_ctx {
 		char lang[16];		/* UI language code, "en", "ru"... */
 		/* game_key()s of the games played, the latest first, "," between */
 		char recent[RECENT_MAX * 9];
-		bool game_hint;		/* the controls hint when a game starts */
 		bool stream;		/* the screen and the sound over RTSP (the view runs it) */
 		bool hibernate;		/* sleep by hibernating (system.can_hibernate) */
 		bool lock_screen;	/* the lock screen after waking up */
