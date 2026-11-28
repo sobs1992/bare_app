@@ -117,6 +117,8 @@ static bool ini_value(const char *section, const char *key, const char *value, v
 		g->fps_limit = game_fps_limit_parse(value, g->id);
 	else if (!strcasecmp(key, "gpu"))
 		g->gpu_top = game_gpu_parse(value, g->id);
+	else if (!strcasecmp(key, "hint") || !strcasecmp(key, "hint.ru"))
+		;	/* the hint at the start of before round 2's R10: read by nobody, said by nobody */
 	else
 		LOGW(TAG, "%s: unknown key \"%s\"", g->id, key);
 	return true;
