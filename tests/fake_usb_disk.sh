@@ -3,7 +3,8 @@
 # stop as its exit codes say (0 ok, 1 not shared, 2 busy, 3 ejected, 4 no
 # computer), each call written into $FAKE_USB_DIR/calls. Files of that
 # directory steer it: busy (start: 2), eject (status: 3), nohost (status:
-# 4), stop-fail (stop: 1, the games not back). FAKE_USB_GAMES, a directory inside FAKE_USB_DIR, goes away while
+# 4), stop-fail (stop: 1, the games not back), stop-unmounted (stop: 1, not
+# shared any more, the games not back), stop-lies (stop: 0, still shared). FAKE_USB_GAMES, a directory inside FAKE_USB_DIR, goes away while
 # shared (as /games unmounted) and comes back on stop. Nothing outside
 # FAKE_USB_DIR is touched: without it (or with it empty) it refuses.
 D=${FAKE_USB_DIR:-}
@@ -27,10 +28,16 @@ status)
 	if [ ! -e "$D/shared" ]; then r=1; elif [ -e "$D/eject" ]; then r=3
 	elif [ -e "$D/nohost" ]; then r=4; else r=0; fi ;;
 stop)
-	if [ -e "$D/shared" ]; then
+	# shared, or not shared but the games not back (a stop before failed to mount)
+	if [ -e "$D/shared" ] || { [ -n "$G" ] && [ -d "$G.away" ]; }; then
 		sleep "${FAKE_USB_STOP_S:-1}"
 		# stop-fail: as the SDK's when it cannot mount /games again
 		if [ -e "$D/stop-fail" ]; then say "stop end 1"; exit 1; fi
+		# stop-unmounted: no longer shared, /games not mounted again: exit 1
+		# (the SDK's usb-disk when its mount fails), status then says 1
+		if [ -e "$D/stop-unmounted" ]; then rm -f "$D/shared"; say "stop end 1"; exit 1; fi
+		# stop-lies: exit 0, still shared (status says so)
+		if [ -e "$D/stop-lies" ]; then say "stop end 0"; exit 0; fi
 		[ -z "$G" ] || [ ! -d "$G.away" ] || mv "$G.away" "$G"
 		rm -f "$D/shared" "$D/eject"
 		echo "fake usb-disk: back"

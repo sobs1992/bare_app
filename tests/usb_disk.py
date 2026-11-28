@@ -332,6 +332,17 @@ def stop_fail():
     expect("stop fails: home with its games once back", built and built[-1] == "2", str(built))
 
 
+def stop_kinds():
+    """each way a stop can fail is seen: exit 1 with the card no longer
+    shared (the SDK's when /games is not mounted again: only the exit code
+    says it), exit 0 with it still shared (only status says it)"""
+    for knob in ("stop-unmounted", "stop-lies"):
+        log, calls, _ = run(knob, [OPEN, ("sleep", 3.5), ("touch", knob), "b", ("sleep", 1.4), "b", ("sleep", 3.0),
+                                   ("rm", knob)])
+        expect("%s: not back, said so" % knob, STUCK in states(log) and "the games partition is back" not in log,
+               str(states(log)))
+
+
 def stop_fail_home():
     """not back, the screen left: home says the card did not come back (not
     an empty row); quitting tries once more (the games back: the harness
@@ -388,7 +399,7 @@ def launch():
            "game: started" not in log, re.findall(r"W view: .*not started.*", log))
 
 
-ALL = {"launch": launch, "stop-fail": stop_fail, "stop-fail-home": stop_fail_home, "restart": restart, "sleep": sleep_held,
+ALL = {"launch": launch, "stop-fail": stop_fail, "stop-kinds": stop_kinds, "stop-fail-home": stop_fail_home, "restart": restart, "sleep": sleep_held,
        "burst": burst, "b-twice": b_twice, "fifo-burst": fifo_burst, "b-late": b_late, "no-host": no_host, "busy": busy,
        "eject": eject, "back": back, "texts": texts, "unavailable": unavailable}
 for name in CASES or ALL:
