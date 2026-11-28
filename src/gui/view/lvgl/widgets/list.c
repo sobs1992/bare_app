@@ -49,6 +49,7 @@
 #include "../widget.h"
 #include "core/log.h"
 /* a label's recolor flag: LVGL's private API */
+#include "src/misc/lv_text_private.h"
 #include "src/widgets/label/lv_label_private.h"
 
 #define TAG "ui-check"
@@ -919,8 +920,26 @@ static void check_drawn(lv_obj_t *obj, const lv_area_t *room, const char *text, 
 		     (int)need.x, (int)need.y, text);
 		problems++;
 	} else if (wrap) {
-		/* lines broken between words: no word wider than the room */
+		/* lines broken between words: no word wider than the room, no
+		 * line but the first starting with a sign that ends a word
+		 * (LVGL breaks after a bracket: ", назад") */
 		char word[128];
+		lv_text_attributes_t at = { 0, 0, w, LV_TEXT_FLAG_NONE };
+		uint32_t len = (uint32_t)strlen(text), i = 0;
+
+		while (i < len) {
+			uint32_t n = lv_text_get_next_line(text + i, len - i, font, NULL, &at);
+
+			if (!n)
+				break;
+			i += n;
+			if (i < len && strchr(",.;:)]}", text[i])) {
+				LOGW(TAG, "screen %d: a drawn text's line starts with \"%c\": \"%s\"", screens_shown(),
+				     text[i], text);
+				problems++;
+				break;
+			}
+		}
 
 		for (const char *p = text; *p;) {
 			size_t n = strcspn(p, " ");

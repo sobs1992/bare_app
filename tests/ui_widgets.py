@@ -523,6 +523,10 @@ PAD_FULL = ("name = Full Pad\nexe = @FAKE@\n[labels.ru]\n" +
                 ("stick", "ходьба и бег"), ("rstick", "поворот камеры, обзор и прицеливание"),
                 ("menu", "суперкалифраджилистикэкспиалидоцио"))))
 PAD_EN_ONLY = "name = English Pad\nexe = @FAKE@\n[labels]\na = jump high\nb = run fast\nstick = walk around\n"
+# a label of Doom's kind: LVGL would break it after the bracket (", назад"
+# starting a line); the drawing breaks it at a space (B-2's recheck)
+PAD_BRACKET = ("name = Bracket Pad\nexe = @FAKE@\n[labels.ru]\na = открыть, выбор\n"
+               "b = бег (крестовиной), назад\nx = огонь\nstick = ходьба, шаг в сторону\n")
 
 
 def pad_spacing(log, name):
@@ -549,7 +553,7 @@ def pad_spacing(log, name):
     print("controls drawing %s: the nearest two labels %s px farther apart than the lines of one (%s, %s; "
           "gap %s px)" % ((name,) + (worst or (None, None, None, None))))
     expect("controls drawing %s: labels apart more than the lines of one" % name,
-           last and worst is not None and worst[0] >= 3, str(worst))
+           last and worst is not None and worst[0] >= 6, str(worst))
     three = [k for k, v in last.items() if v[3] == 3]
     expect("controls drawing %s: a label too long for two lines whole in three" % name,
            any(not last[k][5] for k in three), str([(k, last[k]) for k in three]))
@@ -566,6 +570,12 @@ def pad():
                        str(len(set(labels))))
             if pf == "pc-wide" and lang == "ru":	# labels on the big screen; its labels are Russian
                 pad_spacing(log, "%s %s" % (pf, lang))
+        log, _ = run(pf, "ru", [("sleep", 2.5), ("ctl", "options Bracket Pad", 1.2), "a wait:1000", "down wait:300"],
+                     games={"br": PAD_BRACKET}, tag="padbr-%s" % pf)
+        if pf == "pc-wide":	# the check: no line of a label starts with ","
+            shown = re.findall(r"\] D padmap: label b: \w+ -?\d+\.\.-?\d+, (\d) lines \d+ px apart(, cut)?", log)
+            expect("controls drawing %s ru: a label broken at spaces, whole" % pf,
+                   shown and int(shown[-1][0]) >= 2 and not shown[-1][1], str(shown[-1:]))
         log, _ = run(pf, "ru", [("sleep", 2.5), ("ctl", "options English Pad", 1.2), "a wait:1000"],
                      games={"en": PAD_EN_ONLY}, tag="paden-%s" % pf)
         labels = re.findall(r"\] D padmap: (.*)", log)

@@ -211,56 +211,97 @@ static int32_t width_of(const char *t, const lv_font_t *font)
 	return p.x;
 }
 
-static int lines_of(const char *t, const lv_font_t *font, int32_t w)
+/* t broken into lines of w pixels between words only (at spaces, never
+ * after a bracket or a comma: LVGL's own breaking would start a line with
+ * ", назад"), the spaces broken at made '\n' in out if not NULL: how many
+ * lines; 0 if a word is wider than w (it would be broken inside: a cut) */
+static int wrap_words(const char *t, const lv_font_t *font, int32_t w, char *out, size_t size)
 {
-	lv_point_t p;
-	int32_t lh = lv_font_get_line_height(font);
+	char line[LABEL_MAX + 8];
+	size_t len = 0;
+	int lines = 1;
 
-	lv_text_get_size(&p, t, font, 0, 0, w, LV_TEXT_FLAG_NONE);
-	return (int)((p.y + lh / 2) / lh);
-}
-
-/* t in lines lines of w pixels, broken between words only (a word wider
- * than the column would be broken inside it: that is a cut) */
-static bool fits(const char *t, const lv_font_t *font, int32_t w, int lines)
-{
-	char word[LABEL_MAX + 8];
-
-	if (lines == 1)
-		return width_of(t, font) <= w;
+	if (out)
+		snprintf(out, size, "%s", t);
+	line[0] = '\0';
 	for (const char *p = t; *p;) {
-		size_t n = strcspn(p, " ");
+		size_t n = strcspn(p, " "), at = (size_t)(p - t);
+		char word[LABEL_MAX + 8];
 
 		if (n >= sizeof(word))
-			return false;
+			return 0;
 		memcpy(word, p, n);
 		word[n] = '\0';
 		if (width_of(word, font) > w)
-			return false;
+			return 0;
+		if (len && len + 1 + n < sizeof(line)) {
+			char with[2 * (LABEL_MAX + 8) + 1];
+
+			snprintf(with, sizeof(with), "%s %s", line, word);
+			if (width_of(with, font) <= w) {
+				memcpy(line, with, len + 1 + n + 1);	/* it fits: checked above */
+				len = strlen(line);
+			} else {
+				lines++;
+				if (out && at > 0 && at - 1 < size)
+					out[at - 1] = '\n';	/* the space before the word */
+				snprintf(line, sizeof(line), "%s", word);
+				len = n;
+			}
+		} else {
+			snprintf(line, sizeof(line), "%s", word);
+			len = n;
+		}
 		p += n;
-		p += strspn(p, " ");
+		if (*p == ' ')
+			p++;	/* one space between words: the one broken at */
 	}
-	return lines_of(t, font, w) <= lines;
+	return lines;
 }
 
-/* t in at most lines lines of w pixels: whole, else cut with dots */
+/* shown (a label as fit() made it) is not all of label */
+static bool is_cut(const char *shown, const char *label)
+{
+	for (; *shown && *label; shown++, label++)
+		if (*shown != *label && !(*shown == '\n' && *label == ' '))
+			return true;
+	return *shown || *label;
+}
+
+/* t in lines lines of w pixels, broken between words only */
+static bool fits(const char *t, const lv_font_t *font, int32_t w, int lines)
+{
+	int n;
+
+	if (lines == 1)
+		return width_of(t, font) <= w;
+	n = wrap_words(t, font, w, NULL, 0);
+	return n > 0 && n <= lines;
+}
+
+/* t in at most lines lines of w pixels: whole, else cut with dots; broken
+ * into its lines at spaces ('\n') */
 static void fit(char *out, size_t size, const char *t, const lv_font_t *font, int32_t w, int lines)
 {
+	char cut[LABEL_MAX + 8];
 	size_t n;
 
-	snprintf(out, size, "%s", t);
-	if (fits(out, font, w, lines))
-		return;
-	for (n = strlen(out); n > 0;) {
-		do
-			n--;
-		while (n > 0 && ((unsigned char)out[n] & 0xc0) == 0x80);
-		while (n > 0 && out[n - 1] == ' ')
-			n--;
-		snprintf(out + n, size - n, "\xe2\x80\xa6");
-		if (fits(out, font, w, lines))
-			return;
-	}
+	snprintf(cut, sizeof(cut), "%s", t);
+	if (!fits(cut, font, w, lines))
+		for (n = strlen(cut); n > 0;) {
+			do
+				n--;
+			while (n > 0 && ((unsigned char)cut[n] & 0xc0) == 0x80);
+			while (n > 0 && cut[n - 1] == ' ')
+				n--;
+			snprintf(cut + n, sizeof(cut) - n, "\xe2\x80\xa6");
+			if (fits(cut, font, w, lines))
+				break;
+		}
+	if (lines > 1)
+		wrap_words(cut, font, w, out, size);
+	else
+		snprintf(out, size, "%s", cut);
 }
 
 /* Between two labels a gap; the lines of one label drawn closer than the
@@ -561,7 +602,7 @@ static int side_cuts(const struct side *s, const struct padmap *pm)
 	int n = 0;
 
 	for (int i = 0; i < s->n; i++)
-		n += strcmp(s->c[i].text, pm->label[s->c[i].ctl]) != 0;
+		n += is_cut(s->c[i].text, pm->label[s->c[i].ctl]);
 	return n;
 }
 
@@ -641,7 +682,7 @@ static int lay_out(const struct padmap *pm, const struct frame *f, const lv_font
 			}
 		}
 		for (int i = 0; i < sd->n; i++)
-			cuts += strcmp(sd->c[i].text, pm->label[sd->c[i].ctl]) != 0;
+			cuts += is_cut(sd->c[i].text, pm->label[sd->c[i].ctl]);
 		side_place(pm, f, sd, top, bottom);
 	}
 	return cuts;
@@ -833,7 +874,7 @@ static void texts(lv_obj_t *obj, void (*each)(lv_obj_t *obj, const lv_area_t *ro
 			LOGD("padmap", "label %s: %s %d..%d, %d lines %d px apart%s", ctl_name(c->ctl), s ? "right" : "left",
 			     (int)a.y1, (int)a.y2, c->lines,
 			     (int)(lv_font_get_line_height(c->font) - label_tight(c->font)),
-			     strcmp(c->text, pm->label[c->ctl]) ? ", cut" : "");
+			     is_cut(c->text, pm->label[c->ctl]) ? ", cut" : "");
 			if (!leader_clear(pm, &f, &sides[s], c, &across))
 				LOGW("ui-check", "screen %d: a leader across a control drawn (%s's across %s): \"%s\"",
 				     screens_shown(), ctl_name(c->ctl), ctl_name(pm->lay->spots[across].ctl), c->text);
