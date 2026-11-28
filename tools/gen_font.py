@@ -26,7 +26,7 @@ from PIL import Image, ImageDraw, ImageFont
 DEFAULT_FONT = "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"
 
 CHARS = (list(range(0x20, 0x7F))                 # ASCII
-         + [0xA0, 0xAB, 0xB0, 0xBB, 0xD7]        # nbsp « ° » ×
+         + [0xA0, 0xAB, 0xB0, 0xB7, 0xBB, 0xD7]  # nbsp « ° · » ×
          + [0x401] + list(range(0x410, 0x450)) + [0x451]   # Ё А..я ё
          + [0x2013, 0x2014, 0x2026, 0x2116])     # – — … №
 
