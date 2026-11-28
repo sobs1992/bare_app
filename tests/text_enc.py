@@ -46,6 +46,9 @@ RU = [
     "мышь, клавиатура, джойстик",
 ]
 OTHERS = ["koi8_r", "cp866", "mac_cyrillic", "iso8859_5"]
+# Windows-1251 by its bytes, but a word the other way round in it (the rule
+# of B-2's review 5: as KOI8-R read so, or Caps Lock): not taken
+ODD = ["мы нАШЛИ ошибку в этом тексте"]
 LATIN = [
     ("latin-1", "Größe der Schrift: Ändern Sie die Einstellungen für Übersetzungen."),
     ("latin-1", "Für die Spieler: Schließen Sie das Menü."),
@@ -83,6 +86,8 @@ for i, text in enumerate(RU):
             continue
         # the same bytes as Windows-1251's: the same file (opened, no letter lost)
         want[write("ru%02d.%s" % (i, enc), b)] = ("cp1251" if b == cp else "other", text, enc)
+for i, text in enumerate(ODD):
+    want[write("odd%02d.cp1251" % i, text.encode("cp1251"))] = ("other", text, "odd")
 for i, (enc, text) in enumerate(LATIN):
     want[write("latin%02d.%s" % (i, enc), text.encode(enc))] = ("other", text, enc)
 real = os.environ.get("TEXT_ENC_REAL")
