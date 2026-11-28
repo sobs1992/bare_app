@@ -264,7 +264,7 @@ static lv_obj_t *panel_new(lv_obj_t *scr)
 struct ui_kb *ui_kb_open(lv_obj_t *scr, const struct ui_kb_cfg *cfg)
 {
 	struct ui_kb *kb = kb_new(cfg);
-	int32_t w = lv_display_get_horizontal_resolution(NULL), hgt = lv_display_get_vertical_resolution(NULL);
+	int32_t w = lv_display_get_horizontal_resolution(lv_display_get_default()), hgt = lv_display_get_vertical_resolution(lv_display_get_default());
 	lv_area_t body;
 	lv_obj_t *line;
 
@@ -315,7 +315,7 @@ struct ui_kb *ui_kb_open(lv_obj_t *scr, const struct ui_kb_cfg *cfg)
 struct ui_kb *ui_kb_open_for(lv_obj_t *scr, lv_obj_t *ta, const struct ui_kb_cfg *cfg)
 {
 	struct ui_kb *kb = kb_new(cfg);
-	int32_t w = lv_display_get_horizontal_resolution(NULL), hgt = lv_display_get_vertical_resolution(NULL);
+	int32_t w = lv_display_get_horizontal_resolution(lv_display_get_default()), hgt = lv_display_get_vertical_resolution(lv_display_get_default());
 	int32_t h = ui_kb_height();
 	lv_area_t body;
 

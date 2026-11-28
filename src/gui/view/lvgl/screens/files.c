@@ -598,7 +598,7 @@ static void busy_show(struct files *f)
 {
 	if (f->busy)
 		return;
-	f->busy = dialog_box(f, lv_display_get_horizontal_resolution(NULL) * 3 / 5);
+	f->busy = dialog_box(f, lv_display_get_horizontal_resolution(lv_display_get_default()) * 3 / 5);
 	f->busy_title = text(f->busy, UI_FONT_MID, lv_color_white());
 	f->busy_name = text(f->busy, UI_FONT_SMALL, UI_COLOR_DIM);
 	lv_obj_set_width(f->busy_name, LV_PCT(100));
@@ -883,7 +883,7 @@ static void ask(struct files *f, const char *question, struct files_job *on_yes,
 	lv_obj_t *l;
 
 	ask_hide(f);
-	f->ask = dialog_box(f, lv_display_get_horizontal_resolution(NULL) * 3 / 5);
+	f->ask = dialog_box(f, lv_display_get_horizontal_resolution(lv_display_get_default()) * 3 / 5);
 	l = text(f->ask, UI_FONT_MID, lv_color_white());
 	lv_obj_set_width(l, LV_PCT(100));
 	lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
@@ -986,8 +986,8 @@ static void size_done(struct files *f, const struct files_progress *p)
 			}
 	}
 	ask_hide(f);
-	f->ask = dialog_box(f, LV_MIN(lv_display_get_horizontal_resolution(NULL) - 2 * ui_margin(),
-				      LV_MAX(lv_display_get_horizontal_resolution(NULL) * 3 / 5, ui_px(360))));
+	f->ask = dialog_box(f, LV_MIN(lv_display_get_horizontal_resolution(lv_display_get_default()) - 2 * ui_margin(),
+				      LV_MAX(lv_display_get_horizontal_resolution(lv_display_get_default()) * 3 / 5, ui_px(360))));
 	l = text(f->ask, UI_FONT_MID, lv_color_white());
 	lv_obj_set_width(l, LV_PCT(100));
 	one_line(l);
@@ -1059,8 +1059,8 @@ static void menu_show(struct files *f)
 
 	menu_hide(f);
 	/* wide enough for its longest item on a small screen too */
-	f->menu = dialog_box(f, LV_MIN(lv_display_get_horizontal_resolution(NULL) - 2 * ui_margin(),
-				       LV_MAX(lv_display_get_horizontal_resolution(NULL) / 2, ui_px(320))));
+	f->menu = dialog_box(f, LV_MIN(lv_display_get_horizontal_resolution(lv_display_get_default()) - 2 * ui_margin(),
+				       LV_MAX(lv_display_get_horizontal_resolution(lv_display_get_default()) / 2, ui_px(320))));
 	lv_obj_set_style_pad_row(f->menu, ui_px(2), 0);
 	lv_obj_set_style_pad_all(f->menu, ui_px(6), 0);
 	{
@@ -1311,7 +1311,7 @@ static void editor_layout(struct files *f)
 	lv_area_t a;
 	ui_body_area(&a);
 	if (f->ed_kb)	/* the keys and their footer under the text */
-		a.y2 = lv_display_get_vertical_resolution(NULL) - ui_kb_height() - ui_cell() / 4 - 1;
+		a.y2 = lv_display_get_vertical_resolution(lv_display_get_default()) - ui_kb_height() - ui_cell() / 4 - 1;
 	lv_obj_set_pos(f->ed, a.x1, a.y1);
 	lv_obj_set_size(f->ed, lv_area_get_width(&a), LV_MAX(lv_area_get_height(&a), ui_cell() * 2));
 }
@@ -1438,7 +1438,7 @@ static void editor_ask(struct files *f)
 	lv_obj_t *l;
 
 	ask_hide(f);
-	f->ask = dialog_box(f, lv_display_get_horizontal_resolution(NULL) * 3 / 5);
+	f->ask = dialog_box(f, lv_display_get_horizontal_resolution(lv_display_get_default()) * 3 / 5);
 	l = text(f->ask, UI_FONT_MID, lv_color_white());
 	lv_label_set_text(l, tr(S_EDITOR_SAVE_ASK));
 	set_mode(f, M_EDITOR_ASK);
