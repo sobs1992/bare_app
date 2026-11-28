@@ -936,6 +936,26 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_CTL_Y_INVERTED]  = { "Y inverted" RU("Y наоборот") },
 	[S_CTL_SPEED]       = { "Speed" RU("Скорость") },
 	[S_CTL_AIM]         = { "Aiming" RU("Прицел") },
+	[S_GAMES_CARD]      = { "Games card" RU("Карта игр") },
+	[S_GAMES_MEMORY]    = { "Device's memory" RU("Память приставки") },
+	[S_GAMES_SPACE_FMT] = { "%s free of %s" RU("свободно %s из %s") },
+	[S_GAMES_HINT]      = { "A: the game's data, deleting it" RU("A — данные игры и удаление") },
+	[S_GAMES_NONE]      = { "No games on the card" RU("Игр на карте нет") },
+	[S_GAMES_AWAY_DETAIL] = { "The list comes back once the disk is disconnected"
+				  RU("Список вернётся, когда диск отключат от компьютера") },
+	[S_GAMES_NO_FILES_HINT] = { "Built into the system: only its saves to delete"
+				    RU("Встроена в систему: удалить можно только сохранения") },
+	[S_OPT_DEL_RUNNING_FMT] = { "\"%s\" is running (minimised). Close it first: X on its tile on the home "
+				    "screen; then delete."
+				    RU("Игра «%s» запущена (свёрнута). Сначала закройте её: X на её плитке на "
+				       "главном экране, — затем удаляйте.") },
+	[S_OPT_GAME_GONE_FMT] = { "\"%s\" is no longer on the card" RU("Игры «%s» больше нет на карте") },
+	[S_OPT_DEL_PART_FMT] = { "\"%s\" was not deleted wholly: %s (%s). What is left of it stays on the "
+				 "card: delete it again."
+				 RU("Игра «%s» удалена не полностью: %s (%s). Оставшиеся файлы — на карте: удалите "
+				    "игру ещё раз.") },
+	[S_OPT_DATA_PART_FMT] = { "The saves of \"%s\" were not deleted wholly: %s (%s). Delete them again."
+				  RU("Сохранения игры «%s» удалены не полностью: %s (%s). Удалите их ещё раз.") },
 	[S_NOTE_DISCONNECTED] = { "Disconnected" RU("Отключено") },
 	[S_NOTE_NO_ANSWER]  = { "No answer: is it in pairing mode?" RU("Нет ответа: оно в режиме сопряжения?") },
 	[S_NOTE_REFUSED]    = { "Pairing refused" RU("Сопряжение отклонено") },

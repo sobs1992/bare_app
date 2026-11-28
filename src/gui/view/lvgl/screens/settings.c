@@ -27,7 +27,10 @@
  *             beforehand); the motion sensor, plugged in or not (CTX_INPUT):
  *             opens its screen (CONFIG_INPUT_IMU); the input test (opens its
  *             screen)
- *   Games     the controls hint when a game starts (CTX_SETTINGS)
+ *   Games     the space on the games card and in the device's memory, every
+ *             game with what it takes on the card, the largest first; A
+ *             its data (screens/settings_games.c: CTX_FILES counts them,
+ *             CTX_USB_DISK: none while the card is with the computer)
  *   Battery   the charge limit (CTX_SYSTEM, if there is a choice), its level
  *             (CTX_POWER)
  *   System    what is changed first: language (CTX_SETTINGS), date and
@@ -72,6 +75,10 @@
 #include "core/log.h"
 #include "games/game.h"
 #include "gui/action.h"
+#if defined(CONFIG_GAMES) && defined(CONFIG_SCREEN_FILES)
+#define HAVE_GAMES_LIST
+#include "settings_games.h"
+#endif
 
 #define STEP 5		/* percent per slider step */
 #define SIDE_CELLS 7	/* the categories' column */
@@ -136,6 +143,9 @@ struct settings {
 	bool editing;		/* the date and time, in its row */
 	int field;		/* CLOCK_DAY... */
 	int edit[CLOCK_FIELDS];
+#ifdef HAVE_GAMES_LIST
+	struct sgames *games;	/* the Games category's list, NULL not shown */
+#endif
 };
 
 /* Auto sleep: never, then these minutes; A the next */
@@ -816,6 +826,18 @@ static void build_system(struct settings *s)
 	row_new(s, R_PLATFORM, ROW_INFO, S_PLATFORM);
 }
 
+#ifdef HAVE_GAMES_LIST
+static void games_back(void *ud)
+{
+	focus_cat(ud);
+}
+
+static void build_games(struct settings *s)
+{
+	s->games = sgames_build(s->panel, s->group, games_back, s);
+}
+#endif
+
 #ifdef CONFIG_POWER
 static void build_battery(struct settings *s)
 {
@@ -841,8 +863,10 @@ static const struct category categories[] = {
 #ifdef HAVE_DEVICES
 	{ UI_SYMBOL_GAMEPAD, S_SET_DEVICES, build_devices },
 #endif
-	/* no "Games": its only row, the controls' hint at a game's start, is gone
-	 * (round 2's R10); the list of games comes there next (round 2's run 2) */
+#ifdef HAVE_GAMES_LIST
+	/* every game and its size (round 2's run 2) */
+	{ LV_SYMBOL_PLAY, S_SET_GAMES, build_games },
+#endif
 #ifdef CONFIG_POWER
 	{ LV_SYMBOL_CHARGE, S_BATTERY, build_battery },
 #endif
@@ -885,6 +909,12 @@ static void show_cat(struct settings *s, int i)
 	lv_obj_add_state(s->cats[i], LV_STATE_CHECKED);
 	s->editing = false;
 	lv_obj_clean(s->panel);		/* its rows leave the group too */
+#ifdef HAVE_GAMES_LIST
+	/* after its rows (their events call it): the game counted stops, the
+	 * panel's height back */
+	sgames_free(s->games);
+	s->games = NULL;
+#endif
 	memset(s->rows, 0, sizeof(s->rows));
 	s->shown_brightness = s->shown_volume = -2;
 	categories[i].build(s);
@@ -1065,6 +1095,9 @@ static void *settings_init(lv_obj_t *parent, lv_obj_t **root)
 	if (kept_row >= 0 && row_shown(&s->rows[kept_row]))
 		lv_group_focus_obj(s->rows[kept_row].obj);
 	kept_row = -1;
+#ifdef HAVE_GAMES_LIST
+	sgames_focus_kept(s->games);	/* back from a game's data: on it, or the next one */
+#endif
 	port_input_set_2d(s->group);
 #ifdef CONFIG_STREAM
 	s->viewers = lv_timer_create(on_viewers, 1000, s);
@@ -1301,6 +1334,9 @@ static void settings_update(void *self, const struct gui_ctx *c, uint32_t change
 	if ((changed & (CTX_SETTINGS | CTX_WIFI)) && s->rows[R_STREAM].obj)
 		update_stream(s, c);
 #endif
+#ifdef HAVE_GAMES_LIST
+	sgames_update(s->games, c, changed);
+#endif
 	values_fit(s);	/* whole, or one line with dots */
 	/* a row that went away: back to the categories */
 	f = lv_group_get_focused(s->group);
@@ -1325,13 +1361,16 @@ static void settings_deinit(void *self)
 	/* LVGL deletes the children after this: none of them may take the
 	 * focus (and call us) as the one focused goes */
 	lv_group_remove_all_objs(s->group);
+#ifdef HAVE_GAMES_LIST
+	sgames_free(s->games);	/* after the group: its rows' events call it */
+#endif
 	free(s);
 }
 
 const struct widget_ops settings_screen = {
 	.name = "settings",
 	.deps = CTX_DISPLAY | CTX_AUDIO | CTX_WIFI | CTX_SYSTEM | CTX_POWER | CTX_SETTINGS | CTX_INPUT |
-		CTX_BT,
+		CTX_BT | CTX_FILES | CTX_USB_DISK,
 	.init = settings_init,
 	.update = settings_update,
 	.deinit = settings_deinit,

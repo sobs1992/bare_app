@@ -24,11 +24,23 @@
  * settings (FILES_SIZE, one after the other, counted when the screen
  * opens), and A on "Delete saved games and settings" or "Delete the game"
  * deletes them (FILES_DELETE, the card writable for it) after the player
- * says yes. The game's files go, its saved games stay (they come back
- * with the game); its saved games go, it starts afresh. A game of this
- * one minimised is closed first. The game deleted, the screen goes home
- * (the tile goes with the files); its saved games deleted, it counts
- * again. Only what is there is offered.
+ * says yes (the question about this game and its folder: Cancel focused,
+ * the space it frees said; taken away if the game goes meanwhile). The
+ * game's files go, its saved games stay (they come back with the game);
+ * its saved games go, it starts afresh. A game of this one running
+ * (minimised) is not deleted: a window says to close it first (round 2's
+ * run 2; before, deleting closed it). While a deletion runs the screen
+ * takes no button (each one dropped, none kept for later: the USB disk's
+ * way) and says "deleting..." with a spinner; one that fails says why and
+ * what is left (it is counted again). The game deleted, the screen goes
+ * back (the tile and the list's row go with the files); its saved games
+ * deleted, it counts again. Only what is there is offered. If the game's
+ * folder goes by itself (deleted on the site, the card taken out) the
+ * question goes and the screen goes back.
+ *
+ * Its data mode (options_open_data(): the settings' list of games) is
+ * the same screen without "Controls" and the frame limit, titled "The
+ * game's data: ...".
  *
  * "Restore saved games" (where the platform makes copies: CTX_SAVES) lists
  * the game's copies on the card and in the device's memory (ACT_SAVES_LIST:
@@ -48,6 +60,7 @@
 #include <sys/stat.h>
 
 #include "../widget.h"
+#include "core/log.h"
 #include "games/game.h"
 #include "gui/action.h"
 #include "services/files.h"
@@ -56,6 +69,23 @@
  * then none), the game's own put in among them if it is not one */
 static const int fps_choices[] = { 20, 30, 35, 40, 50, 60, 0 };
 #define FPS_CHOICES ((int)(sizeof(fps_choices) / sizeof(fps_choices[0])))
+
+#define WATCH_MS 1000		/* the game's folder looked at */
+
+static bool data_next;		/* options_open_data(): the next screen's mode */
+
+void options_open_data(void)
+{
+	data_next = true;
+}
+
+static bool deleted_once;
+static uint32_t deleted_at;	/* lv_tick_get() when a game was deleted last */
+
+uint32_t options_since_delete(void)
+{
+	return deleted_once ? lv_tick_elaps(deleted_at) : UINT32_MAX;
+}
 
 /* What the screen counts or deletes: the game's files, its saved games,
  * its recipe's layer (deleted only, never counted) */
@@ -87,6 +117,14 @@ struct options {
 	unsigned job_no;
 	bool count_next[PARTS];		/* to count once no job runs */
 	enum part asked;		/* what the player was asked to delete */
+	struct dialog *delete_dialog;	/* that question, NULL none */
+	char asked_path[PATH_MAX];	/* ...about this folder (its first path) */
+	bool delete_wait;		/* yes said: the delete waits for another job */
+	bool deleting;			/* a delete of the screen runs: no button taken */
+	lv_obj_t *spinner;		/* in the row deleted */
+	bool data_mode;			/* the settings' list of games opened it */
+	lv_timer_t *watch;		/* the game's folder still there */
+	bool gone;			/* ...it went: the screen goes back */
 
 	char folder[128];		/* game_log_name(): bare-backup's, the layer's */
 	char layer[256];		/* <recipes>/<folder>, "" none */
@@ -262,7 +300,7 @@ static lv_obj_t *row(struct options *o, const char *name, bool focusable, lv_obj
 /* ---- the game's data ------------------------------------------------------ */
 
 /* "1.2 GB" in the language's units */
-static void size_text(char *buf, size_t size, uint64_t n)
+void ui_size_text(char *buf, size_t size, uint64_t n)
 {
 	static const enum str_id units[] = { S_UNIT_KB, S_UNIT_MB, S_UNIT_GB, S_UNIT_TB };
 	double v = (double)n / 1024;
@@ -309,7 +347,7 @@ static void post_job(struct options *o, enum part part, enum files_op op)
 /* What waits to be counted, once nothing runs */
 static void count_more(struct options *o, const struct gui_ctx *c)
 {
-	if (o->job_part >= 0 || !c || c->files.progress.state == FILES_RUNNING)
+	if (o->job_part >= 0 || o->delete_wait || !c || c->files.progress.state == FILES_RUNNING)
 		return;
 	for (int p = 0; p < PARTS; p++)
 		if (o->count_next[p]) {
@@ -325,7 +363,7 @@ static void show_part(struct options *o, enum part p)
 	if (!o->size_value[p])
 		return;
 	if (o->sized[p]) {
-		size_text(text, sizeof(text), o->size[p]);
+		ui_size_text(text, sizeof(text), o->size[p]);
 		ui_set_text(o->size_value[p], text);
 	} else {
 		ui_set_text(o->size_value[p], tr(S_OPT_COUNTING));
@@ -350,17 +388,48 @@ static void find_paths(struct options *o)
 			o->paths[PART_DATA][o->n_paths[PART_DATA]++] = o->st->data[i];
 }
 
+/* A button while the screen deletes: dropped (not kept for later) */
+static void drop(const struct gp_event *ev, void *ud)
+{
+	(void)ud;
+	if (ev->type == GP_EV_BUTTON && ev->pressed && !ev->repeat)
+		LOGD("options", "%s dropped: deleting", gp_button_name(ev->code));
+}
+
+/* The delete asked for: now if no files job runs, else once it has ended */
+static void delete_start(struct options *o, const struct gui_ctx *c)
+{
+	if (!o->delete_wait || o->job_part >= 0 || !c || c->files.progress.state == FILES_RUNNING)
+		return;
+	o->delete_wait = false;
+	post_job(o, o->asked, FILES_DELETE);
+}
+
 static void on_delete_yes(void *ud)
 {
 	struct options *o = ud;
 	enum part p = o->asked;
+	struct stat st;
 
-	if (o->job_part >= 0)
-		return;	/* the screen's own job runs: the row says so */
+	if (o->deleting || o->delete_wait)
+		return;	/* the screen's own delete runs: the row says so */
+	/* the question was about this folder: gone meanwhile, nothing */
+	if (!o->n_paths[p] || strcmp(o->paths[p][0], o->asked_path) || lstat(o->asked_path, &st) < 0)
+		return;
 	if (p != PART_LAYER && minimised_here(o))
-		view_game_close();
+		return;	/* it runs again (refused when asked) */
+	o->deleting = true;
+	o->delete_wait = true;
+	view_input_grab(drop, o);	/* no button until it has ended */
 	ui_set_text(o->delete_value[p], tr(S_OPT_DELETING));
-	post_job(o, p, FILES_DELETE);
+	o->spinner = ui_spinner_create(o->delete_row[p], lv_font_get_line_height(UI_FONT_MID));
+	lv_obj_set_hidden(o->spinner, false);
+	if (o->job_part >= 0) {
+		/* the screen's count runs: stopped, the delete after it */
+		gui_action_post(ACT_FILES_CANCEL, 0);
+		o->count_next[o->job_part] = false;
+	}
+	delete_start(o, view_ctx());
 }
 
 static void on_delete(lv_event_t *e)
@@ -372,16 +441,24 @@ static void on_delete(lv_event_t *e)
 	char text[1024], size[48] = "";
 	int n;
 
-	if (o->job_part >= 0 || !o->n_paths[p])
+	if (o->deleting || !o->n_paths[p])
 		return;
 	o->asked = p;
+	snprintf(o->asked_path, sizeof(o->asked_path), "%s", o->paths[p][0]);
 	if (p == PART_LAYER) {	/* the game's next start reads it: a minimised one runs on */
 		snprintf(text, sizeof(text), tr(S_OPT_LAYER_ASK_FMT), game_title(o->game), o->paths[p][0]);
-		ui_confirm(o->scr, text, tr(S_OPT_RESET), on_delete_yes, o);
+		ui_confirm_owned(o->scr, text, tr(S_OPT_RESET), on_delete_yes, NULL, o, &o->delete_dialog);
+		return;
+	}
+	if (minimised_here(o)) {
+		/* not under a running game: close it first (round 2's run 2) */
+		snprintf(text, sizeof(text), tr(S_OPT_DEL_RUNNING_FMT), game_title(o->game));
+		ui_info(o->scr, text);
+		LOGI("options", "%s runs: not deleted", game_title(o->game));
 		return;
 	}
 	if (o->sized[p])
-		size_text(size, sizeof(size), o->size[p]);
+		ui_size_text(size, sizeof(size), o->size[p]);
 	if (p == PART_FILES) {
 		n = snprintf(text, sizeof(text), tr(S_OPT_DEL_GAME_ASK_FMT), game_title(o->game), o->paths[p][0]);
 		if (size[0] && n > 0 && (size_t)n < sizeof(text))
@@ -391,9 +468,7 @@ static void on_delete(lv_event_t *e)
 		for (int i = 0; i < o->n_paths[p] && n > 0 && (size_t)n < sizeof(text); i++)
 			n += snprintf(text + n, sizeof(text) - (size_t)n, "\n%s", o->paths[p][i]);
 	}
-	if (minimised_here(o) && n > 0 && (size_t)n < sizeof(text))
-		snprintf(text + n, sizeof(text) - (size_t)n, "\n\n%s", tr(S_OPT_CLOSES_GAME));
-	ui_confirm(o->scr, text, tr(S_FILES_DELETE), on_delete_yes, o);
+	ui_confirm_owned(o->scr, text, tr(S_FILES_DELETE), on_delete_yes, NULL, o, &o->delete_dialog);
 }
 
 /* The rows of the game's data: what is there of it, counted one after
@@ -404,8 +479,10 @@ static void data_rows(struct options *o)
 
 	if (!o->n_paths[PART_FILES] && !o->n_paths[PART_DATA])
 		return;
-	label = note(o->list, tr(S_OPT_DATA));
-	lv_obj_set_style_pad_top(label, ui_cell(), 0);
+	if (!o->data_mode) {	/* the data mode's title says it */
+		label = note(o->list, tr(S_OPT_DATA));
+		lv_obj_set_style_pad_top(label, ui_cell(), 0);
+	}
 	if (o->n_paths[PART_FILES]) {
 		o->size_value[PART_FILES] = row(o, tr(S_OPT_FILES), false, NULL);
 		o->count_next[PART_FILES] = true;
@@ -428,12 +505,32 @@ static void data_rows(struct options *o)
 			show_part(o, p);
 }
 
+/* The first row to focus (a row gone: the focus there) */
+static void focus_first(struct options *o)
+{
+	uint32_t n = lv_obj_get_child_count(o->list);
+
+	for (uint32_t i = 0; i < n; i++) {
+		lv_obj_t *r = lv_obj_get_child(o->list, (int32_t)i);
+
+		if (lv_obj_get_group(r) && !lv_obj_is_hidden(r)) {
+			lv_group_focus_obj(r);
+			hints(o, r);
+			return;
+		}
+	}
+}
+
 /* The screen's files job has ended (progress p) */
 static void job_done(struct options *o, const struct files_progress *p)
 {
 	enum part part = o->job_part;
 
 	o->job_part = -1;
+	if (o->job_op == FILES_SIZE && p->state == FILES_CANCELLED) {
+		o->count_next[part] = true;	/* stopped for a delete: counted after it */
+		return;
+	}
 	if (o->job_op == FILES_SIZE) {
 		o->sized[part] = p->state == FILES_DONE;
 		o->size[part] = p->disk_bytes;
@@ -442,7 +539,14 @@ static void job_done(struct options *o, const struct files_progress *p)
 			ui_set_text(o->size_value[part], "?");
 		return;
 	}
-	/* deleted (or not all of it) */
+	/* deleted (or not all of it): the buttons back, but for a game deleted
+	 * whole (none until the screen has gone back: deinit) */
+	o->deleting = false;
+	if (!(part == PART_FILES && p->state == FILES_DONE))
+		view_input_release(o);
+	if (o->spinner)
+		lv_obj_delete(o->spinner);
+	o->spinner = NULL;
 	if (part == PART_LAYER) {
 		ui_set_text(o->delete_value[part], "");
 		/* the game's ini without what is gone of it, all of it or not */
@@ -454,13 +558,16 @@ static void job_done(struct options *o, const struct files_progress *p)
 		find_paths(o);
 		if (!o->n_paths[PART_LAYER]) {
 			lv_obj_set_hidden(o->delete_row[PART_LAYER], true);
-			lv_group_focus_obj(o->fps_row);
+			focus_first(o);
 		}
 		return;
 	}
 	if (part == PART_FILES && p->state == FILES_DONE) {
 		ui_note_ex(LV_SYMBOL_TRASH, UI_NOTE_OK, tr(S_OPT_GAME_DELETED_FMT), game_title(o->game), 0);
-		gui_action_post(ACT_BACK, 0);	/* its tile goes with its files */
+		o->gone = true;
+		deleted_once = true;
+		deleted_at = lv_tick_get();
+		gui_action_post(ACT_BACK, 0);	/* its tile and its row go with its files */
 		return;
 	}
 	ui_set_text(o->delete_value[part], "");
@@ -468,10 +575,18 @@ static void job_done(struct options *o, const struct files_progress *p)
 		ui_note(LV_SYMBOL_WARNING, UI_NOTE_WARN, tr(S_OPT_DEL_BUSY));	/* game-install's lock: nothing deleted */
 		return;
 	}
-	if (p->state == FILES_DONE)
+	if (p->state == FILES_DONE) {
 		ui_note(LV_SYMBOL_TRASH, UI_NOTE_OK, tr(S_OPT_DATA_DELETED));
-	else
-		ui_note(LV_SYMBOL_WARNING, UI_NOTE_WARN, tr(S_OPT_DELETE_FAILED));
+	} else {
+		/* why, and what of it is left: counted again below */
+		char text[512];
+
+		snprintf(text, sizeof(text), tr(part == PART_FILES ? S_OPT_DEL_PART_FMT : S_OPT_DATA_PART_FMT),
+			 game_title(o->game), strerror(p->err ? p->err : EIO), p->failed[0] ? p->failed : "?");
+		ui_info(o->scr, text);
+		LOGW("options", "%s: %s not deleted wholly: %s", game_title(o->game),
+		     part == PART_FILES ? "the game" : "its saves", strerror(p->err));
+	}
 	/* what is left of it */
 	find_paths(o);
 	o->sized[part] = false;
@@ -482,8 +597,7 @@ static void job_done(struct options *o, const struct files_progress *p)
 		ui_set_text(o->size_value[part], tr(S_OPT_NONE));
 		if (o->delete_row[part])
 			lv_obj_set_hidden(o->delete_row[part], true);
-		if (o->fps_row)
-			lv_group_focus_obj(o->fps_row);
+		focus_first(o);
 	}
 }
 
@@ -610,7 +724,7 @@ static void copies_show(struct options *o, const struct gui_ctx *c)
 
 		o->copies[i] = c->saves.copies[i];
 		date_text(name, sizeof(name), o->copies[i].date);
-		size_text(size, sizeof(size), o->copies[i].size);
+		ui_size_text(size, sizeof(size), o->copies[i].size);
 		snprintf(value, sizeof(value), "%s%s%s, %s", tr(o->copies[i].card ? S_OPT_COPY_CARD : S_OPT_COPY_MEMORY),
 			 o->copies[i].automatic ? ", " : "", o->copies[i].automatic ? tr(S_OPT_COPY_AUTO) : "", size);
 		v = row(o, name, true, &o->copy_row[i]);
@@ -767,6 +881,24 @@ static void more_rows(struct options *o, const struct gui_ctx *c)
 	}
 }
 
+/* The game's folder gone by itself (deleted on the site, the card out):
+ * the question about it goes, the screen goes back */
+static void on_watch(lv_timer_t *t)
+{
+	struct options *o = lv_timer_get_user_data(t);
+	struct stat st;
+
+	if (o->gone || o->deleting || !o->st || !o->st->files[0] || !o->n_paths[PART_FILES] ||
+	    lstat(o->st->files, &st) == 0)
+		return;
+	o->gone = true;
+	LOGI("options", "%s: its folder went", game_title(o->game));
+	if (o->delete_dialog)
+		ui_dialog_cancel(o->delete_dialog);
+	ui_note_ex(LV_SYMBOL_WARNING, UI_NOTE_WARN, tr(S_OPT_GAME_GONE_FMT), game_title(o->game), 0);
+	gui_action_post(ACT_BACK, 0);
+}
+
 /* ---- the screen ------------------------------------------------------------- */
 
 static void *options_init(lv_obj_t *parent, lv_obj_t **root)
@@ -784,7 +916,9 @@ static void *options_init(lv_obj_t *parent, lv_obj_t **root)
 	o->game = view_game_selected();
 	game_key(o->game, o->key);
 	o->fps_shown = o->own_shown = -1;
-	snprintf(title, sizeof(title), "%s: %s", tr(S_OPTIONS),
+	o->data_mode = data_next;
+	data_next = false;
+	snprintf(title, sizeof(title), "%s: %s", tr(o->data_mode ? S_OPT_DATA : S_OPTIONS),
 		 o->game.def ? game_title(o->game) : "");
 	o->scr = console_screen(LV_SYMBOL_SETTINGS, title);
 	o->footer = footer_create(o->scr);
@@ -798,6 +932,9 @@ static void *options_init(lv_obj_t *parent, lv_obj_t **root)
 	o->fps_default = game_fps_limit(o->game);
 	o->fps = o->fps_default;
 	choices_make(o);
+	o->watch = lv_timer_create(on_watch, WATCH_MS, o);
+	if (o->data_mode)
+		goto data;
 
 	/* the controls first: they live in the options (invariant 13) */
 	(void)row(o, tr(S_CONTROLS), true, &o->controls_row);
@@ -814,6 +951,7 @@ static void *options_init(lv_obj_t *parent, lv_obj_t **root)
 	lv_obj_add_event_cb(o->fps_row, on_click, LV_EVENT_CLICKED, o);
 	lv_obj_add_event_cb(o->fps_row, on_key, LV_EVENT_KEY, o);
 
+data:
 	/* the game's data, where the file manager's jobs run */
 	if (c && c->files.available) {
 		o->st = malloc(sizeof(*o->st));
@@ -826,8 +964,7 @@ static void *options_init(lv_obj_t *parent, lv_obj_t **root)
 		}
 	}
 	more_rows(o, c);
-	lv_group_focus_obj(o->controls_row);
-	hints(o, o->controls_row);
+	focus_first(o);
 	count_more(o, c);
 	return o;
 }
@@ -837,13 +974,17 @@ static void options_update(void *self, const struct gui_ctx *ctx, uint32_t chang
 	struct options *o = self;
 	int own;
 
-	if (!o->fps_value)
+	if (!o->game.def)
 		return;
 	if ((changed & CTX_FILES) && o->job_part >= 0 && ctx->files.job == o->job_no &&
 	    ctx->files.progress.state != FILES_RUNNING && ctx->files.progress.state != FILES_IDLE)
 		job_done(o, &ctx->files.progress);
-	if (changed & CTX_FILES)
+	if (changed & CTX_FILES) {
+		delete_start(o, ctx);	/* first: a count waits for it */
 		count_more(o, ctx);
+	}
+	if (!o->fps_value)
+		return;	/* the data mode: no frame limit */
 	if (changed & CTX_SAVES)
 		saves_follow(o, ctx);
 	o->fps = ctx_fps_limit(ctx, o->key, o->fps_default);
@@ -867,6 +1008,10 @@ static void options_deinit(void *self)
 	struct options *o = self;
 
 	ui_dialog_forget(o->copy_dialog);
+	ui_dialog_forget(o->delete_dialog);
+	view_input_release(o);
+	if (o->watch)
+		lv_timer_delete(o->watch);
 	/* LVGL deletes the rows after this: none may take the focus and call us */
 	lv_group_remove_all_objs(o->group);
 	free(o->st);

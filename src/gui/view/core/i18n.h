@@ -287,6 +287,14 @@ enum str_id {
 	S_PAD_MINIMISE, S_PAD_QUICK, S_PAD_VOLUME,
 	S_CTL_LSTICK_GROUP, S_CTL_RSTICK_GROUP, S_CTL_GYRO_GROUP, S_CTL_X_INVERTED, S_CTL_Y_INVERTED,
 	S_CTL_SPEED, S_CTL_AIM,
+	/* the settings' list of games (round 2's run 2) and their data */
+	S_GAMES_CARD, S_GAMES_MEMORY,
+	S_GAMES_SPACE_FMT,	/* "%s %s": free, of all */
+	S_GAMES_HINT, S_GAMES_NONE, S_GAMES_AWAY_DETAIL, S_GAMES_NO_FILES_HINT,
+	S_OPT_DEL_RUNNING_FMT,	/* "%s": the game */
+	S_OPT_GAME_GONE_FMT,	/* "%s": the game */
+	S_OPT_DEL_PART_FMT,	/* "%s %s %s": the game, why, the file */
+	S_OPT_DATA_PART_FMT,	/* "%s %s %s": the game, why, the file */
 	S_COUNT
 };
 

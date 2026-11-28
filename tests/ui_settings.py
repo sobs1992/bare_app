@@ -38,15 +38,18 @@ ALL_FOOTERS = []
 
 # invariant 14 for the PC's build (pc_defconfig): where each setting is now
 # (the categories in B2's order; Battery has no rows without a battery;
-# round 2 removed Bluetooth's "Device name" (R7) and "Games" with its one row
-# "Controls at the start" (R10) on purpose)
+# round 2 removed Bluetooth's "Device name" (R7) and Games' one row "Controls
+# at the start" (R10) on purpose; Games came back in round 2's run 2 as the
+# list of games, rows of its own: tests/ui_games.py)
 TABLE = [
     ("Wi-Fi", ["Wi-Fi", "IP address"]),
     ("Bluetooth", ["Bluetooth", "Adapter"]),	# no "Device name": round 2's R7, removed on purpose
     ("Screen", ["Brightness"]),
     ("Sound", ["Volume", "Output"]),
     ("Devices", ["Pad triggers", "Motion sensor", "Input test"]),
-    # no "Games": its only row, "Controls at the start", removed on purpose (round 2's R10)
+    # the list of games: no settings rows (its rows are games: tests/ui_games.py); its
+    # only setting, "Controls at the start", removed on purpose (round 2's R10)
+    ("Games", []),
     ("Battery", []),
     ("System", ["Language", "Date and time", "Stress test", "Platform"]),
 ]

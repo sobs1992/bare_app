@@ -141,6 +141,15 @@ int32_t ui_kb_keys_h(void);
 void ui_where_set(const char *(*fn)(void));
 const char *ui_where_text(void);
 
+/* screens/options.c: "1.2 GB" in the language's units; the next options
+ * screen opened in its data mode (the settings' list of games: the game's
+ * data and deleting it, no controls or frame limit) */
+void ui_size_text(char *buf, size_t size, uint64_t n);
+void options_open_data(void);
+/* ms since a game was deleted on it last (UINT32_MAX never): the list
+ * back under it drops the presses of a burst meant for the question */
+uint32_t options_since_delete(void);
+
 /* widgets/padmap.c: the device drawn (B7) for the controls: its buttons
  * (GP_BIT), sticks; labels beside it or none (a small screen). A control:
  * a gp_button, UI_PADMAP_LSTICK, UI_PADMAP_RSTICK. kept: bare_app's, grey */

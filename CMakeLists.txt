@@ -290,6 +290,10 @@ if(CONFIG_VIEW_LVGL)
 	endif()
 	if(CONFIG_SCREEN_FILES)
 		list(APPEND LVGL_SOURCES src/gui/view/lvgl/screens/files.c)
+		if(CONFIG_GAMES AND CONFIG_SCREEN_SETTINGS)
+			# the settings' list of games: their sizes by the files' jobs
+			list(APPEND LVGL_SOURCES src/gui/view/lvgl/screens/settings_games.c)
+		endif()
 	endif()
 	if(CONFIG_SCREEN_TASKS)
 		list(APPEND LVGL_SOURCES src/gui/view/lvgl/screens/tasks.c)
@@ -416,6 +420,11 @@ for f in fonts/*.c; do cmp \"$f\" \"$1/$(basename $f)\" || exit 1; done && echo 
 			COMMAND ${CMAKE_COMMAND} -DWINE=$<TARGET_FILE:bare_app_wine>
 				-P ${CMAKE_CURRENT_SOURCE_DIR}/tests/wine_actions.cmake)
 	endif()
+	# the devices the controls screen draws: each description against its
+	# platform's driver and itself
+	if(CONFIG_VIEW_LVGL AND Python3_FOUND)
+		add_test(NAME devices COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/devices.py)
+	endif()
 	add_test(NAME headless_smoke
 		COMMAND ${CMAKE_COMMAND} -DBARE_APP=$<TARGET_FILE:bare_app>
 			-P ${CMAKE_CURRENT_SOURCE_DIR}/tests/headless_smoke.cmake)
@@ -513,6 +522,12 @@ for f in fonts/*.c; do cmp \"$f\" \"$1/$(basename $f)\" || exit 1; done && echo 
 				COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/power_lock.py
 					$<TARGET_FILE:bare_app> ${CMAKE_CURRENT_BINARY_DIR}/power_lock)
 			set_tests_properties(power_lock PROPERTIES TIMEOUT 600)
+			# the settings' list of games, a game's data and deleting it (round 2's run 2)
+			add_test(NAME ui_games
+				COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/ui_games.py
+					$<TARGET_FILE:bare_app> $<TARGET_FILE:fake_game>
+					${CMAKE_CURRENT_BINARY_DIR}/ui_games)
+			set_tests_properties(ui_games PROPERTIES TIMEOUT 1200)
 			# whole rows and the bar of every list, at both sizes
 			add_test(NAME ui_lists
 				COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/ui_lists.py
