@@ -1101,14 +1101,14 @@ static int lay_out(const struct padmap *pm, const struct frame *f, const lv_font
 	sides[E_RIGHT].x2 = f->area.x2;
 	sides[E_RIGHT].right = true;
 	/* the bands right over and under the device (the room left over the
-	 * device as wide as it may be: round 2's c290), as wide as it; the
-	 * columns the whole height (no label on another: counted below) */
+	 * device as wide as it may be: round 2's c290), across the object; the
+	 * columns between them (no label on another: counted below) */
 	{
 		int32_t dev_y1 = (int32_t)(f->y0 + pm->lay.y1 * f->s), dev_y2 = (int32_t)(f->y0 + pm->lay.y2 * f->s);
 
-		/* over the device's width: the columns beside it are never reached */
-		sides[E_TOP].x1 = sides[E_BOTTOM].x1 = dev_x1;
-		sides[E_TOP].x2 = sides[E_BOTTOM].x2 = dev_x2;
+		/* across the object (the columns are between the bands) */
+		sides[E_TOP].x1 = sides[E_BOTTOM].x1 = f->area.x1;
+		sides[E_TOP].x2 = sides[E_BOTTOM].x2 = f->area.x2;
 		sides[E_TOP].y2 = LV_MAX(dev_y1 - ui_px(6), top + top_lines * lh);
 		sides[E_TOP].y1 = sides[E_TOP].y2 - top_lines * lh;
 		sides[E_BOTTOM].y1 = LV_MIN(dev_y2 + ui_px(6), bottom - bottom_lines * lh);
@@ -1270,7 +1270,7 @@ static int lay_out(const struct padmap *pm, const struct frame *f, const lv_font
 static int band_lines(const struct padmap *pm, const struct frame *f, const lv_font_t *font, enum edge e)
 {
 	struct side band;
-	int32_t dev_w = (int32_t)((pm->lay.x2 - pm->lay.x1) * f->s);
+	int32_t dev_w = lv_area_get_width(&f->area);
 
 	memset(&band, 0, sizeof(band));
 	band.where = e;
