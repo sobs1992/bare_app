@@ -380,7 +380,15 @@ def sleep_held():
            "going to sleep" not in log, re.findall(r"view: auto sleep.*", log))
 
 
-ALL = {"stop-fail": stop_fail, "stop-fail-home": stop_fail_home, "restart": restart, "sleep": sleep_held,
+def launch():
+    """a game asked for (the FIFO's launch) while the card is with the
+    computer: not started, said why"""
+    log, _, _ = run("launch", [OPEN, ("sleep", 3.5), ("ctl", "launch Game One", 2.0)])
+    expect("launch while away: not started", "not started: the games card is with the computer" in log and
+           "game: started" not in log, re.findall(r"W view: .*not started.*", log))
+
+
+ALL = {"launch": launch, "stop-fail": stop_fail, "stop-fail-home": stop_fail_home, "restart": restart, "sleep": sleep_held,
        "burst": burst, "b-twice": b_twice, "fifo-burst": fifo_burst, "b-late": b_late, "no-host": no_host, "busy": busy,
        "eject": eject, "back": back, "texts": texts, "unavailable": unavailable}
 for name in CASES or ALL:
