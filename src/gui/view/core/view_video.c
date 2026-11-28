@@ -382,6 +382,41 @@ bool view_memcal_running(void)
 	return vcore.snap.memcal.state == MEMCAL_RUNNING || vcore.snap.memcal.unfinished_kind == MEMCAL_UNF_RUNNING;
 }
 
+int view_card_away(void)
+{
+	if (!vcore.snap.usb_disk.available)
+		return 0;
+	switch (vcore.snap.usb_disk.state) {
+	case USB_DISK_STARTING:
+	case USB_DISK_NO_HOST:
+	case USB_DISK_SHARED:
+		return 1;
+	case USB_DISK_STOPPING:
+		return 2;
+	case USB_DISK_STUCK:
+		return 3;
+	default:
+		return 0;
+	}
+}
+
+const char *view_sleep_held(void)
+{
+	if (view_memcal_running())
+		return "the memory calibration runs";
+	if (view_card_away())
+		return "the games card is with the computer";
+	if (vcore.snap.files.available && vcore.snap.files.progress.state == FILES_RUNNING &&
+	    (vcore.snap.files.progress.op == FILES_DELETE || vcore.snap.files.progress.op == FILES_MOVE ||
+	     vcore.snap.files.progress.op == FILES_COPY))
+		return "files are deleted or copied";
+	if (vcore.snap.install.available && vcore.snap.install.state == INSTALL_RUNNING)
+		return "a game is installed";
+	if (vcore.snap.update.available && vcore.snap.update.state == UPDATE_RUNNING)
+		return "the system is updated";
+	return NULL;
+}
+
 /* A game that takes the gamepad now: the quit combo ends it */
 bool view_game_in_front(void)
 {
@@ -711,6 +746,12 @@ int view_video_set(enum video_source src)
 		/* the memory calibration: /data frozen, the memory at its limits */
 		if (view_memcal_running()) {
 			LOGW(TAG, "%s not started: the memory calibration runs", vcore.game_sel.def->id);
+			errno = EBUSY;
+			return -1;
+		}
+		/* the games card with the computer: its files are not here (round 2's review) */
+		if (view_card_away()) {
+			LOGW(TAG, "%s not started: the games card is with the computer", vcore.game_sel.def->id);
 			errno = EBUSY;
 			return -1;
 		}

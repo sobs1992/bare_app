@@ -168,6 +168,14 @@ enum video_source view_video_minimized(void);
 /* The memory calibration runs (ctl_memcal: one of ours, or one an earlier
  * bare_app started): no sleep, no game (view_video_set: EBUSY) */
 bool view_memcal_running(void);
+/* The games card with the computer (the USB disk): 0 on the device, 1 given
+ * or with the computer, 2 coming back, 3 it did not come back (STUCK) */
+int view_card_away(void);
+/* Why the device must not sleep now (it would cut what runs short: the
+ * memory calibration, the games card with the computer, a deletion, an
+ * install, a system update), NULL if it may; the screen still goes dark
+ * and locks. One condition for the power key, auto sleep and the menu */
+const char *view_sleep_held(void);
 /* The source in the layer now, VIDEO_NONE also while it is minimised */
 enum video_source view_video_shown(void);
 

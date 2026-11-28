@@ -289,7 +289,7 @@ static int system_init(const struct control_env *env)
 	/* "" when unknown: wording is the view's business */
 	snprintf(c->system.model, sizeof(c->system.model), "%s", platform_model());
 	c->system.can_hibernate = env->pf->hibernate != NULL;
-	c->system.can_sleep = env->pf->suspend != NULL;
+	c->system.can_sleep = env->pf->suspend != NULL || (getenv("BARE_APP_SUSPEND") && *getenv("BARE_APP_SUSPEND"));
 	c->system.can_set_clock = env->pf->clock != NULL;
 	for (i = 0; i < SYS_COUNT; i++)
 		*choice_of(c, i) = ch[i];

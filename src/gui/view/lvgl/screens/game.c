@@ -670,6 +670,8 @@ static void launch(struct game_screen *g)
 		g->wait = lv_timer_create(on_wait, WAIT_MS, g);
 	} else if (view_memcal_running()) {	/* view_video_set() refused it */
 		show_message(g, tr(S_MC_GAME_BLOCKED));
+	} else if (view_card_away()) {	/* ...the games card with the computer */
+		show_message(g, tr(S_GAME_CARD_AWAY));
 	} else if (!view_video_available()) {
 		show_message(g, tr(S_LAYERS_NO_VIDEO));
 	} else if (game_missing_text(g->game, text, sizeof(text))) {

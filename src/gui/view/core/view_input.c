@@ -12,6 +12,7 @@
 #include "view_priv.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "core/log.h"
@@ -259,28 +260,26 @@ static void unlock(void)
 }
 
 /*
- * The memory calibration holds /data frozen and the memory at its limits:
- * the device does not sleep (nor hibernate) meanwhile; the screen stays
- * off and it sleeps once the calibration has ended.
+ * What must not be cut short holds the sleep (view_sleep_held(): the memory
+ * calibration with /data frozen, the games card with the computer, a
+ * deletion, an install, an update): the screen stays off and locked, the
+ * device sleeps (or hibernates) once that has ended.
  */
-static bool calibrating(void)
-{
-	return view_memcal_running();
-}
-
 static void on_deep_sleep(void *ud)
 {
+	const char *why = view_sleep_held();
+
 	(void)ud;
 	vcore.deep_sleep = NULL;
-	if (calibrating()) {
+	if (why) {
 		if (!vcore.sleep_held)
-			LOGI(TAG, "no sleep: the memory calibration runs");
+			LOGI(TAG, "no sleep: %s", why);
 		vcore.sleep_held = true;
 		vcore.deep_sleep = mainloop_add_timer(vcore.ml, SCREEN_OFF_MS, 0, on_deep_sleep, NULL);
 		return;
 	}
 	if (vcore.sleep_held)
-		LOGI(TAG, "the memory calibration has ended: sleeping");
+		LOGI(TAG, "nothing holds the sleep any more: sleeping");
 	vcore.sleep_held = false;
 	vcore.asleep = true;
 	gui_action_post(ACT_SUSPEND, 0);
@@ -305,7 +304,7 @@ static void screen_off(void)
 	} else {
 		dark_now();
 	}
-	if (vcore.pf->suspend)
+	if (vcore.pf->suspend || (getenv("BARE_APP_SUSPEND") && *getenv("BARE_APP_SUSPEND")))	/* (tests) */
 		vcore.deep_sleep = mainloop_add_timer(vcore.ml, SCREEN_OFF_MS, 0, on_deep_sleep, NULL);
 }
 
@@ -543,8 +542,9 @@ static void f5_key(const struct gp_event *ev)
  * Auto sleep (Settings > Screen): no press, no stick pushed for that many
  * minutes, the screen goes off as a short press of the power key does (the
  * game pauses, real sleep 10 s later). Not while the media viewer plays,
- * nor while somebody watches the stream, nor while the memory calibration
- * runs (its screen shows how far it is).
+ * nor while somebody watches the stream, nor while something holds the
+ * sleep (view_sleep_held(): the memory calibration, the games card with
+ * the computer...).
  */
 static void on_auto_sleep_check(void *ud)
 {
@@ -554,7 +554,7 @@ static void on_auto_sleep_check(void *ud)
 	(void)ud;
 	if (minutes <= 0 || vcore.screen_off || vcore.asleep || vcore.locked || vcore.quit_sent)
 		return;
-	if (now_ms() - vcore.last_input_ms < (uint64_t)minutes * 60000 || calibrating())
+	if (now_ms() - vcore.last_input_ms < (uint64_t)minutes * 60000 || view_sleep_held())
 		return;
 	if (view_video_shown() == VIDEO_GAME && g.def && !strcmp(g.def->id, "media"))
 		return;

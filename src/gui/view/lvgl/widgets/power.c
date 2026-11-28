@@ -57,6 +57,14 @@ static void on_click(lv_event_t *e)
 	LOGI("power", "menu: %s", c == P_CANCEL ? "cancel" : c == P_LOCK ? "lock" : c == P_SLEEP ? "sleep"
 		 : c == P_RESTART ? "restart" : c == P_OFF ? "turn off" : "quit");
 	close_from_event();
+	/* the games card with the computer: not asleep, off or restarted under
+	 * it (a copy on the computer cut short); said, nothing done (round 2's
+	 * review of run 1). Quitting (the PC) takes it back first itself */
+	if ((c == P_SLEEP || c == P_RESTART || c == P_OFF) && view_card_away()) {
+		LOGI("power", "refused: the games card is with the computer");
+		ui_note(LV_SYMBOL_WARNING, UI_NOTE_WARN, tr(S_POWER_CARD_AWAY));
+		return;
+	}
 	switch (c) {
 	case P_LOCK:
 		view_lock();
@@ -85,7 +93,9 @@ static lv_obj_t *choice_new(struct power *p, lv_obj_t *parent, enum choice c, co
 	lv_obj_t *btn = lv_obj_create(parent), *label;
 
 	lv_obj_remove_style_all(btn);
-	lv_obj_set_size(btn, LV_PCT(100), 2 * ui_cell());
+	/* a small grid (the Go Advance's five rows): lower rows, the status bar
+	 * stays clear (round 2's review of run 1) */
+	lv_obj_set_size(btn, LV_PCT(100), ui_big() ? 2 * ui_cell() : 3 * ui_cell() / 2);
 	lv_obj_set_scrollable(btn, false);
 	lv_obj_set_style_bg_color(btn, UI_COLOR_LINE, 0);
 	lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
@@ -129,8 +139,8 @@ static void *power_init(lv_obj_t *parent, lv_obj_t **root)
 	lv_obj_set_style_radius(box, ui_px(10), 0);
 	lv_obj_set_style_text_color(box, lv_color_white(), 0);
 	lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_style_pad_all(box, ui_cell(), 0);
-	lv_obj_set_style_pad_row(box, ui_cell() / 2, 0);
+	lv_obj_set_style_pad_all(box, ui_big() ? ui_cell() : ui_cell() / 2, 0);
+	lv_obj_set_style_pad_row(box, ui_big() ? ui_cell() / 2 : ui_cell() / 4, 0);
 	lv_obj_set_scrollable(box, false);
 	lv_obj_center(box);
 

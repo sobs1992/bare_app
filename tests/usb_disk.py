@@ -60,18 +60,24 @@ def expect(name, cond, why=""):
         failures.append("%s: %s" % (name, why))
 
 
-def run(tag, steps, env_extra=None, cmd=True, pf="pc-mem", lang="en"):
+def run(tag, steps, env_extra=None, cmd=True, pf="pc-mem", lang="en", again=False, kill=False, conf=""):
     """steps: script words, ("ctl", line[, s]), ("sleep", s), ("touch"/"rm", name in the
-    fake's directory); the log and the calls of the command"""
+    fake's directory); the log and the calls of the command. again: the
+    work of the run of that tag before kept (a bare_app started anew over
+    what the one before left); kill: SIGKILL, not SIGTERM (nothing taken
+    back); conf: the settings file's text"""
     work = os.path.join(WORK, tag)
-    shutil.rmtree(work, ignore_errors=True)
     usb = os.path.join(work, "usb")
     games = os.path.join(usb, "games")	# inside the fake's directory: it may move it
-    os.makedirs(os.path.join(work, "home"))
-    for d, name in (("g1", "Game One"), ("g2", "Game Two")):
-        os.makedirs(os.path.join(games, d))
-        with open(os.path.join(games, d, "game.ini"), "w") as f:
-            f.write("name = %s\nexe = /bin/true\n" % name)
+    if not again:
+        shutil.rmtree(work, ignore_errors=True)
+        os.makedirs(os.path.join(work, "home"))
+        for d, name in (("g1", "Game One"), ("g2", "Game Two")):
+            os.makedirs(os.path.join(games, d))
+            with open(os.path.join(games, d, "game.ini"), "w") as f:
+                f.write("name = %s\nexe = /bin/true\n" % name)
+    with open(os.path.join(work, "conf"), "w") as f:
+        f.write(conf)
     env = dict(os.environ)
     env.update({"HOME": os.path.join(work, "home"), "BARE_APP_CONFIG": os.path.join(work, "conf"),
                 "BARE_APP_CTL": os.path.join(work, "ctl"), "BARE_APP_NATIVE_DIRS": games,
@@ -82,7 +88,9 @@ def run(tag, steps, env_extra=None, cmd=True, pf="pc-mem", lang="en"):
     env.update(uicheck.ENV)
     env.update(env_extra or {})
     env.pop("BARE_APP_SHOT", None)
-    logpath = os.path.join(work, "log")
+    logpath = os.path.join(work, "log2" if again else "log")
+    calls_path = os.path.join(usb, "calls")
+    calls_at = os.path.getsize(calls_path) if again and os.path.exists(calls_path) else 0
     with open(logpath, "w") as log:
         p = subprocess.Popen([BARE_APP, "--platform", pf, "-v"], stdin=subprocess.PIPE, stdout=log,
                              stderr=log, env=env)
@@ -115,9 +123,8 @@ def run(tag, steps, env_extra=None, cmd=True, pf="pc-mem", lang="en"):
             f.write("where\n")
         time.sleep(0.5)
         # what was called before quitting (which takes it back too)
-        calls_path = os.path.join(usb, "calls")
-        before = open(calls_path).read() if os.path.exists(calls_path) else ""
-        p.send_signal(signal.SIGTERM)
+        before = open(calls_path).read()[calls_at:] if os.path.exists(calls_path) else ""
+        p.send_signal(signal.SIGKILL if kill else signal.SIGTERM)
         try:
             p.wait(15)
         except subprocess.TimeoutExpired:
@@ -134,7 +141,7 @@ def run(tag, steps, env_extra=None, cmd=True, pf="pc-mem", lang="en"):
             open_ = c[0]
         else:
             open_ = None
-    if os.path.isdir(games + ".away") or not os.path.isdir(games):
+    if not kill and (os.path.isdir(games + ".away") or not os.path.isdir(games)):
         failures.append("%s: the games not back after quitting" % tag)
     uicheck.verify(tag, log, failures)
     return log, calls, games
@@ -157,7 +164,7 @@ def spinners(log):
 
 
 # enum usb_disk_state (gui/ctx.h)
-OFF, STARTING, NO_HOST, SHARED, STOPPING, EJECTED, BUSY, FAILED, GIVEN_BACK = range(9)
+OFF, STARTING, NO_HOST, SHARED, STOPPING, EJECTED, BUSY, FAILED, GIVEN_BACK, STUCK = range(10)
 SCREEN_HOME, SCREEN_USB_DISK = 0, 7
 
 
@@ -302,7 +309,79 @@ def unavailable():
            "%s %s" % (calls, where(log)))
 
 
-ALL = {"burst": burst, "b-twice": b_twice, "fifo-burst": fifo_burst, "b-late": b_late, "no-host": no_host, "busy": busy,
+def stop_fail():
+    """the command could not take the card back (the SDK's exits 1 when it
+    cannot mount /games again): not said as back, the screen says what
+    happened and stays; home shows the card did not come back; A tries
+    again (it works now): back, the screen goes, home has its games"""
+    log, calls, _ = run("stop-fail", [OPEN, ("sleep", 3.5), ("touch", "stop-fail"), "b", ("sleep", 1.4), "b",
+                                      ("sleep", 3.0), ("ctl", "where", 0.5), ("rm", "stop-fail"), "a",
+                                      ("sleep", 4.0)])
+    first = log.split("I usb-disk: taking the games partition back")
+    stuck_part = log.split("D control: action usb-disk 0")
+    expect("stop fails: not said as back", len(first) > 1 and "the games partition is back" not in
+           (stuck_part[1] if len(stuck_part) > 2 else ""), str(states(log)))
+    expect("stop fails: the state says it did not come back, the screen stays",
+           STUCK in states(log) and states(log).index(STUCK) < states(log).index(GIVEN_BACK) if
+           GIVEN_BACK in states(log) else STUCK in states(log), str(states(log)))
+    w = re.findall(r"I where: screen (\d+)", log)
+    expect("stop fails: the screen there while it is not back", len(w) >= 1 and w[0] == str(SCREEN_USB_DISK), str(w))
+    expect("stop fails: A tries again: a second stop, then back", count(calls, "stop") == 2 and
+           "the games partition is back" in log and GIVEN_BACK in states(log), str(calls))
+    built = re.findall(r"D home: home built: (\d+) games", log)
+    expect("stop fails: home with its games once back", built and built[-1] == "2", str(built))
+
+
+def stop_fail_home():
+    """not back, the screen left: home says the card did not come back (not
+    an empty row); quitting tries once more (the games back: the harness
+    checks)"""
+    log, calls, _ = run("stop-fail-home", [OPEN, ("sleep", 3.5), ("touch", "stop-fail"), "b", ("sleep", 1.4), "b",
+                                           ("sleep", 3.0), "b", ("sleep", 1.5), ("rm", "stop-fail")])
+    expect("not back, home: the frame says so", "the games card is not back from the computer" in log,
+           re.findall(r"home: the games card.*", log))
+    expect("not back, home: no stop by itself after the failed one", count(calls, "stop") == 1, str(calls))
+    expect("not back, quitting: taken back then", "quitting: taking the games partition back" in log, "no stop")
+
+
+def restart():
+    """a bare_app killed with the card at the computer; the next one asks
+    status: no computer holds it -> taken back at once; the computer holds
+    it -> shown as shared (home's frame), nothing taken"""
+    run("restart", [OPEN, ("sleep", 3.5)], kill=True)
+    log, calls, games = run("restart", [("sleep", 3.0)], again=True)
+    expect("restart, the computer holds it: asked, not taken back", count(calls, "status") >= 1 and
+           count(calls, "stop") == 0 and "with the computer (left so before)" in log, str(calls))
+    expect("restart, the computer holds it: home says so", "home: the games card is with the computer" in log,
+           re.findall(r"home: .*", log)[:3])
+    run("restart-free", [OPEN, ("sleep", 3.5)], kill=True)
+    open(os.path.join(WORK, "restart-free", "usb", "nohost"), "w").close()
+    log, calls, games = run("restart-free", [("sleep", 3.0)], again=True)
+    expect("restart, no computer holds it: taken back at the start", count(calls, "stop") == 1 and
+           "taken back" in log and os.path.isdir(games), str(calls))
+    built = re.findall(r"D home: home built: (\d+) games", log)
+    expect("restart, no computer holds it: home with its games", built and built[-1] == "2", str(built))
+
+
+def sleep_held():
+    """the card at the computer: the power key darkens the screen, the
+    device does not sleep (BARE_APP_SUSPEND: /bin/true); without it, it
+    sleeps (the pair); auto sleep does not come while the card is away"""
+    env = {"BARE_APP_SUSPEND": "/bin/true"}
+    log, _, _ = run("sleep-free", [("sleep", 1.0), ("ctl", "press power", 0.1), ("ctl", "release power", 13.0),
+                                   ("ctl", "press power", 0.1), ("ctl", "release power", 1.0)], env)
+    expect("sleep: the card here: the device sleeps", "going to sleep" in log, "no sleep")
+    log, _, _ = run("sleep-held", [OPEN, ("sleep", 3.5), ("ctl", "press power", 0.1), ("ctl", "release power", 14.0),
+                                   ("ctl", "press power", 0.1), ("ctl", "release power", 1.0)], env)
+    expect("sleep: the card at the computer: no sleep", "going to sleep" not in log and
+           "no sleep: the games card is with the computer" in log, re.findall(r"view: .*sleep.*", log)[:3])
+    log, _, _ = run("auto-sleep-held", [OPEN, ("sleep", 80.0)], env, conf="auto_sleep=1\n")
+    expect("auto sleep: not while the card is at the computer", "auto sleep after" not in log and
+           "going to sleep" not in log, re.findall(r"view: auto sleep.*", log))
+
+
+ALL = {"stop-fail": stop_fail, "stop-fail-home": stop_fail_home, "restart": restart, "sleep": sleep_held,
+       "burst": burst, "b-twice": b_twice, "fifo-burst": fifo_burst, "b-late": b_late, "no-host": no_host, "busy": busy,
        "eject": eject, "back": back, "texts": texts, "unavailable": unavailable}
 for name in CASES or ALL:
     ALL[name]()

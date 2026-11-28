@@ -394,6 +394,17 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				     RU("Карта с играми подключена к компьютеру") },
 	[S_USB_DISK_AWAY_BACK]   = { "The games card is coming back from the computer..."
 				     RU("Карта с играми возвращается от компьютера…") },
+	[S_USB_DISK_STUCK]       = { "Could not take the games card back from the computer: the console does not see "
+				     "its games. A: try again; if that does not help, restart the console."
+				     RU("Не удалось забрать карту с играми у компьютера: приставка не видит игры. "
+					"A — попробовать ещё раз; не выходит — перезагрузите приставку.") },
+	[S_USB_DISK_RETRY]       = { "Try again" RU("Повторить") },
+	[S_USB_DISK_AWAY_STUCK]  = { "The games card did not come back from the computer: USB disk, A"
+				     RU("Карта с играми не вернулась от компьютера: «USB-диск», A") },
+	[S_GAME_CARD_AWAY]       = { "The games card is with the computer: disconnect the USB disk first"
+				     RU("Карта с играми у компьютера: сначала отключите USB-диск") },
+	[S_POWER_CARD_AWAY]      = { "The games card is with the computer: disconnect the disk first"
+				     RU("Карта с играми у компьютера: сначала отключите диск") },
 	[S_HOME_START]      = { "Play" RU("Играть") },
 	[S_HOME_OPEN]       = { "Open" RU("Открыть") },
 	[S_HOME_RESUME]     = { "Resume" RU("Продолжить") },
@@ -846,8 +857,9 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				RU("Исправления удалятся со следующего включения") },
 	[S_MC_HINT_RUNNING] = { "Do not touch or turn it off; restarted: open this again"
 				RU("Не трогайте и не выключайте; после сбоя откройте снова") },
-	[S_MC_HINT_SAVE_RESTART] = { "The corrections work at once, after a restart"
-				     RU("Исправления заработают сразу, после перезагрузки") },
+	/* the boot loader applies them (ddr-tune): from the restart this row does */
+	[S_MC_HINT_SAVE_RESTART] = { "The corrections work from the restart it makes"
+				     RU("Исправления заработают после этой перезагрузки") },
 	[S_MC_HINT_SAVE]    = { "The corrections work from the next start" RU("Исправления заработают при следующем включении") },
 	[S_MC_HINT_DISCARD] = { "What was found is forgotten, all stays as it was"
 				RU("Найденное забудется, всё останется как было") },

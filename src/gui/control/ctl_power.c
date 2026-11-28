@@ -4,6 +4,7 @@
  * hibernate one while the setting says so.
  */
 #include <errno.h>
+#include <stdlib.h>
 #include <stddef.h>
 #include <string.h>
 #include <sys/wait.h>
@@ -54,7 +55,9 @@ static int power_init(const struct control_env *env)
 {
 	struct gui_ctx *c = ctx_lock();
 
-	suspend_cmd = env->pf->suspend;
+	/* BARE_APP_SUSPEND: the tests' (the PC's platforms have none) */
+	suspend_cmd = getenv("BARE_APP_SUSPEND") && *getenv("BARE_APP_SUSPEND") ? getenv("BARE_APP_SUSPEND")
+										    : env->pf->suspend;
 	hibernate_cmd = env->pf->hibernate;
 	c->power.available = power_available();
 	ctx_unlock(CTX_POWER);
