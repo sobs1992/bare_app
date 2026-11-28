@@ -1,11 +1,26 @@
 /*
- * The device drawn for the controls screen (B7, its layout B-2's review 4):
- * its body, the screen, the D-pad, the sticks, X Y A B, the shoulder
- * buttons, F1..F6 under the screen, Select and Start of an external pad,
- * all of primitives (no pictures), only the buttons the device has. Two
- * shapes: the GO Ultra's (on its side, a stick under the D-pad and one
- * under X Y A B), and the Go Advance's (upright, one stick) when the
- * device has no right stick; an external pad is drawn as the device.
+ * The device drawn for the controls screen (B7; round 2's c290: as the
+ * device looks, and easy to change for another one): drawn from a
+ * description, not from code of one device. A description is data, a file
+ * of its own in src/gui/devices/<look>.ini, in the program (CMake,
+ * cmake/embed_devices.cmake): the body's size and corners in millimetres
+ * (and parts of it: a pad's grips), the screen's frame and panel, and each
+ * control: its id (the recipes' and the controls': up..right, a b x y,
+ * l1 l2 r1 r2, select, start, menu, f1..f6, stick, rstick; vol+ vol- power
+ * shown only), its shape (circle, pill, rect, dpad, stick, shoulder on the
+ * top edge; a grille a decoration), its middle and size, a text on it (A,
+ * I..VI). Which one: BARE_APP_DEVICE if set (the tests), "pad" while an
+ * external pad is connected (its buttons as the platform makes them:
+ * input_pad_as(), its Start says what F1 does on the GO Ultra), else the
+ * platform's look (hal/platform.h); "pad" if it has none. A new device: a
+ * description and its platform's look (docs/ARCHITECTURE.md, "Схема
+ * приставки в «Управлении»"); tests/devices.py checks each one against the
+ * platform's driver and itself (inside the body, nothing overlaps).
+ *
+ * One renderer for all of them: the millimetres scaled into the object, the
+ * shoulders behind the body's top edge, the body, the screen black in its
+ * frame, the controls lighter than the body, only those the device has
+ * (input_buttons_present(), the sticks; a pad has all of its own).
  *
  * With labels (ui_padmap_create(..., true): a big screen) the device takes
  * the middle of the object, as large as its labels let it be (the largest
@@ -21,8 +36,9 @@
  * the lines of one, so a label of two lines reads as one (B-2's recheck).
  * A thin straight leader from the label to the control: as the order of
  * the labels is the order of the controls along the column, no two leaders
- * cross; a leader that would run across another control drawn (Select's
- * from beside the left stick) bends over it, or under it (leader_route()).
+ * cross; a leader that would run across another control drawn (F3's past
+ * F2) bends over it, or under it (leader_route()); the decorations (the
+ * D-pad's hub, a grille) are no obstacle.
  * A label longer than its column
  * takes two lines while the column has room to spare, the longest first,
  * then three for one that two do not hold; only then is it cut with dots
@@ -42,82 +58,70 @@
  * BARE_APP_UI_CHECK=1: the labels drawn are measured as the labels of
  * LVGL are (widgets/list.c, ui_list_texts()): each within its column and
  * the object, its text within its lines; a leader across a control drawn
- * is logged as "ui-check: ...". Tests: each label and the focus logged at
- * the debug level ("padmap: ...").
+ * is logged as "ui-check: ...", and so is a description that does not
+ * read. Tests: the look and each control drawn, each label and the focus
+ * logged at the debug level ("padmap: ...").
  */
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "../widget.h"
 #include "core/log.h"
+#include "hal/platform.h"
 
 #define CTLS (GP_COUNT + 2)	/* the buttons, then the left and the right stick */
 #define LABEL_MAX 96
+#define SPOTS_MAX 48
+#define PARTS_MAX 4
 /* The device's part of the object's width with labels: the largest of these
  * that cuts no label (else the one that cuts fewest) */
 static const float device_parts[] = { 0.72f, 0.66f, 0.60f, 0.54f, 0.48f, 0.42f };
 #define PARTS ((int)(sizeof(device_parts) / sizeof(device_parts[0])))
-#define COLOR_BODY lv_color_hex(0x1c2029)
-#define COLOR_KEY lv_color_hex(0x2f3541)
 #define COLOR_LEADER lv_color_hex(0x4a505c)
 #define COLOR_INK lv_color_hex(0x101216)
+#define COLOR_FRAME lv_color_hex(0x050608)
+#define COLOR_PANEL lv_color_hex(0x13161b)
 
-enum shape { RECT, ROUND, STICK };
+/* The descriptions in the program (cmake/embed_devices.cmake) */
+struct ui_device_text {
+	const char *name, *text;
+};
+extern const struct ui_device_text ui_device_texts[];
+
+enum shape {
+	SH_CIRCLE, SH_PILL, SH_RECT, SH_ARM, SH_HUB, SH_STICK, SH_SHOULDER, SH_GRILLE,
+};
+
+static const char *const shape_names[] = {
+	[SH_CIRCLE] = "circle", [SH_PILL] = "pill", [SH_RECT] = "rect", [SH_ARM] = "arm", [SH_HUB] = "hub",
+	[SH_STICK] = "stick", [SH_SHOULDER] = "shoulder", [SH_GRILLE] = "grille",
+};
 
 struct spot {
-	int8_t ctl;
+	int8_t id;		/* the description's: a gp_button, a stick (GP_COUNT, +1); -1 a decoration */
+	int8_t ctl;		/* the device's control it is (labels, the focus): a pad's through
+				 * input_pad_as(); -1 none */
 	enum shape shape;
-	float x, y, w, h;	/* units of the drawing; ROUND, STICK: the middle, w the diameter */
-	const char *text;	/* on the control */
+	float x, y, w, h;	/* millimetres: its middle, its size */
+	char text[8];		/* on the control */
 };
 
-struct layout {
-	float w, h;		/* the drawing, units */
-	float body[4], screen[4];
-	const struct spot *spots;
+/* A device as its description says (look_read()) */
+struct look {
+	char name[16];		/* the file's: "ogu" */
+	char title[48];		/* its name = */
+	bool pad;		/* an external pad: all of its controls are there */
+	float w, h, r;		/* the body */
+	float part[PARTS_MAX][5];	/* more body (a pad's grips): middle x y, w, h, radius */
+	int n_parts;
+	bool screen;
+	float frame[5], panel[5];	/* middle x y, w, h, radius */
+	lv_color_t body, key;
+	struct spot spots[SPOTS_MAX];
 	int n;
-};
-
-#define DPAD(cx, cy)                                                                                   \
-	{ GP_UP, RECT, (cx) - 2.5f, (cy) - 8.0f, 5, 5.5f, NULL },                                     \
-	{ GP_DOWN, RECT, (cx) - 2.5f, (cy) + 2.5f, 5, 5.5f, NULL },                                   \
-	{ GP_LEFT, RECT, (cx) - 8.0f, (cy) - 2.5f, 5.5f, 5, NULL },                                   \
-	{ GP_RIGHT, RECT, (cx) + 2.5f, (cy) - 2.5f, 5.5f, 5, NULL }
-#define FACE(cx, cy)                                                                                   \
-	{ GP_X, ROUND, (cx), (cy) - 6, 6, 6, "X" }, { GP_B, ROUND, (cx), (cy) + 6, 6, 6, "B" },       \
-	{ GP_Y, ROUND, (cx) - 6, (cy), 6, 6, "Y" }, { GP_A, ROUND, (cx) + 6, (cy), 6, 6, "A" }
-
-/* The GO Ultra, on its side */
-static const struct spot ogu_spots[] = {
-	{ GP_L2, RECT, 6, 0, 16, 2.8f, "L2" }, { GP_L1, RECT, 6, 3.1f, 16, 2.8f, "L1" },
-	{ GP_R2, RECT, 78, 0, 16, 2.8f, "R2" }, { GP_R1, RECT, 78, 3.1f, 16, 2.8f, "R1" },
-	DPAD(14, 22), FACE(86, 22),
-	{ GP_COUNT, STICK, 14, 45, 12, 12, NULL }, { GP_COUNT + 1, STICK, 86, 45, 12, 12, NULL },
-	{ GP_SELECT, RECT, 41, 43.2f, 6, 2.4f, NULL }, { GP_START, RECT, 53, 43.2f, 6, 2.4f, NULL },
-	{ GP_F1, RECT, 33, 47, 5, 3.6f, "F1" }, { GP_F2, RECT, 38.8f, 47, 5, 3.6f, "F2" },
-	{ GP_F3, RECT, 44.6f, 47, 5, 3.6f, "F3" }, { GP_F4, RECT, 50.4f, 47, 5, 3.6f, "F4" },
-	{ GP_F5, RECT, 56.2f, 47, 5, 3.6f, "F5" }, { GP_F6, RECT, 62, 47, 5, 3.6f, "F6" },
-};
-
-static const struct layout ogu_layout = {
-	100, 62, { 0, 6, 100, 56 }, { 29, 11, 42, 29 }, ogu_spots, (int)(sizeof(ogu_spots) / sizeof(ogu_spots[0])),
-};
-
-/* The Go Advance, upright, one stick */
-static const struct spot oga_spots[] = {
-	{ GP_L2, RECT, 3, 0, 13, 2.8f, "L2" }, { GP_L1, RECT, 3, 3.1f, 13, 2.8f, "L1" },
-	{ GP_R2, RECT, 48, 0, 13, 2.8f, "R2" }, { GP_R1, RECT, 48, 3.1f, 13, 2.8f, "R1" },
-	{ GP_F1, RECT, 6, 52, 6.5f, 3.6f, "F1" }, { GP_F2, RECT, 14.5f, 52, 6.5f, 3.6f, "F2" },
-	{ GP_F3, RECT, 23, 52, 6.5f, 3.6f, "F3" }, { GP_F4, RECT, 34.5f, 52, 6.5f, 3.6f, "F4" },
-	{ GP_F5, RECT, 43, 52, 6.5f, 3.6f, "F5" }, { GP_F6, RECT, 51.5f, 52, 6.5f, 3.6f, "F6" },
-	DPAD(15, 68), FACE(49, 68),
-	{ GP_SELECT, RECT, 24, 60, 6, 2.4f, NULL }, { GP_START, RECT, 34, 60, 6, 2.4f, NULL },
-	{ GP_COUNT, STICK, 32, 86, 12, 12, NULL },
-};
-
-static const struct layout oga_layout = {
-	64, 100, { 0, 6, 64, 94 }, { 6, 11, 52, 37 }, oga_spots, (int)(sizeof(oga_spots) / sizeof(oga_spots[0])),
+	float x1, y1, x2, y2;	/* all of it drawn (the shoulders out of the body) */
 };
 
 /* A label as laid out: its control, where it goes, what of it is shown */
@@ -143,13 +147,13 @@ struct side {
 };
 
 struct frame {
-	float s;		/* pixels a unit */
+	float s;		/* pixels a millimetre */
 	float x0, y0;		/* the drawing's (0, 0) */
 	lv_area_t area;		/* the object's */
 };
 
 struct padmap {
-	const struct layout *lay;
+	struct look lay;
 	bool labels;
 	uint32_t present;	/* GP_BIT of the buttons drawn; the sticks: sticks */
 	bool sticks[2];
@@ -164,10 +168,240 @@ struct padmap {
 	struct side laid_sides[2];
 };
 
+static const char *ctl_name(int ctl);
+
+/* ---- the descriptions -------------------------------------------------------- */
+
+/* A control's id ("a", "f1", "vol+", "stick"), -1 if none */
+static int id_by_name(const char *name)
+{
+	if (!strcmp(name, "stick"))
+		return GP_COUNT;
+	if (!strcmp(name, "rstick"))
+		return GP_COUNT + 1;
+	return gp_button_from_name(name);
+}
+
+/* n numbers of a value into v: false if not so many */
+static bool numbers(const char *s, float *v, int n)
+{
+	char *end;
+
+	for (int i = 0; i < n; i++) {
+		v[i] = strtof(s, &end);
+		if (end == s)
+			return false;
+		s = end;
+	}
+	while (*s == ' ' || *s == '\t')
+		s++;
+	return !*s;
+}
+
+static void spot_add(struct look *lk, int id, enum shape shape, float x, float y, float w, float h,
+		     const char *text)
+{
+	struct spot *sp;
+
+	if (lk->n >= SPOTS_MAX)
+		return;
+	sp = &lk->spots[lk->n++];
+	sp->id = (int8_t)id;
+	sp->ctl = (int8_t)id;
+	sp->shape = shape;
+	sp->x = x;
+	sp->y = y;
+	sp->w = w;
+	sp->h = h;
+	snprintf(sp->text, sizeof(sp->text), "%s", text ? text : "");
+}
+
+/* A D-pad of size s and arms a wide at (x, y): its four arms, its hub */
+static void dpad_add(struct look *lk, float x, float y, float s, float a)
+{
+	float l = (s - a) / 2;	/* an arm's length from the hub */
+
+	spot_add(lk, GP_UP, SH_ARM, x, y - a / 2 - l / 2, a, l, NULL);
+	spot_add(lk, GP_DOWN, SH_ARM, x, y + a / 2 + l / 2, a, l, NULL);
+	spot_add(lk, GP_LEFT, SH_ARM, x - a / 2 - l / 2, y, l, a, NULL);
+	spot_add(lk, GP_RIGHT, SH_ARM, x + a / 2 + l / 2, y, l, a, NULL);
+	spot_add(lk, -1, SH_HUB, x, y, a, a, NULL);
+}
+
+static bool hex_colors(const char *v, lv_color_t *a, lv_color_t *b)
+{
+	unsigned x, y;
+
+	if (sscanf(v, "%6x %6x", &x, &y) != 2)
+		return false;
+	*a = lv_color_hex(x);
+	*b = lv_color_hex(y);
+	return true;
+}
+
+/* One line of [controls]: "id shape x y w h [text]" */
+static const char *control_line(struct look *lk, char *line)
+{
+	static const char *const shapes[] = { "circle", "pill", "rect", "dpad", "stick", "shoulder", "grille" };
+	static const enum shape as[] = { SH_CIRCLE, SH_PILL, SH_RECT, SH_ARM, SH_STICK, SH_SHOULDER, SH_GRILLE };
+	char *save = NULL, *idn = strtok_r(line, " \t", &save), *shn = strtok_r(NULL, " \t", &save);
+	char *text;
+	float v[4];
+	int id = -1, sh = -1;
+
+	if (!idn || !shn)
+		return "id shape x y w h [text]";
+	for (int i = 0; i < (int)(sizeof(shapes) / sizeof(shapes[0])); i++)
+		if (!strcmp(shn, shapes[i]))
+			sh = i;
+	if (sh < 0)
+		return "an unknown shape";
+	for (int i = 0; i < 4; i++) {
+		char *t = strtok_r(NULL, " \t", &save), *end;
+
+		v[i] = t ? strtof(t, &end) : 0;
+		if (!t || *end)
+			return "id shape x y w h [text]";
+	}
+	text = strtok_r(NULL, "", &save);
+	if (v[2] <= 0 || v[3] <= 0)
+		return "a size not positive";
+	if (as[sh] == SH_ARM) {
+		if (strcmp(idn, "dpad") || v[3] >= v[2])
+			return "a dpad: id dpad, its arms narrower than it";
+		dpad_add(lk, v[0], v[1], v[2], v[3]);
+		return NULL;
+	}
+	if (as[sh] == SH_GRILLE) {
+		if (strcmp(idn, "-"))
+			return "a grille: id -";
+	} else if ((id = id_by_name(idn)) < 0) {
+		return "an unknown id";
+	} else if ((as[sh] == SH_STICK) != (id >= GP_COUNT)) {
+		return "a stick is stick or rstick, drawn as a stick";
+	}
+	spot_add(lk, id, as[sh], v[0], v[1], v[2], v[3], text);
+	return NULL;
+}
+
+/* The description of name into lk: false (said once, as a check's problem)
+ * if there is none or it does not read */
+static bool look_read(const char *name, struct look *lk)
+{
+	const struct ui_device_text *t;
+	const char *p, *why = NULL;
+	char line[160];
+	int no = 0, section = 0;	/* 1 [device], 2 [controls] */
+
+	memset(lk, 0, sizeof(*lk));
+	for (t = ui_device_texts; t->name && strcmp(t->name, name); t++)
+		;
+	if (!t->name) {
+		LOGW("ui-check", "padmap: no description of the device \"%s\"", name);
+		return false;
+	}
+	snprintf(lk->name, sizeof(lk->name), "%s", name);
+	lk->pad = !strcmp(name, "pad");
+	for (p = t->text; *p && !why;) {
+		size_t n = strcspn(p, "\n");
+		char *c, *v;
+
+		no++;
+		snprintf(line, sizeof(line), "%.*s", (int)(n < sizeof(line) ? n : sizeof(line) - 1), p);
+		p += n + (p[n] == '\n');
+		if ((c = strpbrk(line, "#;")))
+			*c = '\0';
+		for (c = line + strlen(line); c > line && (c[-1] == ' ' || c[-1] == '\t' || c[-1] == '\r'); c--)
+			c[-1] = '\0';
+		for (c = line; *c == ' ' || *c == '\t'; c++)
+			;
+		if (!*c)
+			continue;
+		if (*c == '[') {
+			section = !strcmp(c, "[device]") ? 1 : !strcmp(c, "[controls]") ? 2 : 0;
+			if (!section)
+				why = "an unknown section";
+			continue;
+		}
+		if (section == 2) {
+			why = control_line(lk, c);
+			continue;
+		}
+		if (section != 1 || !(v = strchr(c, '='))) {
+			why = "not key = value in [device]";
+			continue;
+		}
+		*v = '\0';
+		for (char *e = v - 1; e >= c && (*e == ' ' || *e == '\t'); e--)
+			*e = '\0';
+		for (v++; *v == ' ' || *v == '\t'; v++)
+			;
+		if (!strcmp(c, "name"))
+			snprintf(lk->title, sizeof(lk->title), "%s", v);
+		else if (!strcmp(c, "body"))
+			why = numbers(v, &lk->w, 3) && lk->w > 0 && lk->h > 0 ? NULL : "body: width height radius";
+		else if (!strcmp(c, "part"))
+			why = lk->n_parts < PARTS_MAX && numbers(v, lk->part[lk->n_parts++], 5) ? NULL :
+			      "part: x y width height radius";
+		else if (!strcmp(c, "frame"))
+			why = numbers(v, lk->frame, 5) ? NULL : "frame: x y width height radius";
+		else if (!strcmp(c, "screen"))
+			why = (lk->screen = numbers(v, lk->panel, 5)) ? NULL : "screen: x y width height radius";
+		else if (!strcmp(c, "color"))
+			why = hex_colors(v, &lk->body, &lk->key) ? NULL : "color: two RRGGBB";
+		else if (strcmp(c, "driver") && strcmp(c, "sticks") && strcmp(c, "absent") && strcmp(c, "hidden") &&
+			 strcmp(c, "guess"))
+			why = "an unknown key";	/* those for tests/devices.py only */
+	}
+	if (!why && (lk->w <= 0 || !lk->n))
+		why = "no body or no controls";
+	if (why) {
+		LOGW("ui-check", "padmap: the description of \"%s\", line %d: %s", name, no, why);
+		return false;
+	}
+	/* what is drawn: the body, its parts, every control */
+	lk->x1 = lk->y1 = 0;
+	lk->x2 = lk->w;
+	lk->y2 = lk->h;
+	for (int i = 0; i < lk->n_parts; i++) {
+		const float *q = lk->part[i];
+
+		lk->x1 = LV_MIN(lk->x1, q[0] - q[2] / 2);
+		lk->y1 = LV_MIN(lk->y1, q[1] - q[3] / 2);
+		lk->x2 = LV_MAX(lk->x2, q[0] + q[2] / 2);
+		lk->y2 = LV_MAX(lk->y2, q[1] + q[3] / 2);
+	}
+	for (int i = 0; i < lk->n; i++) {
+		const struct spot *sp = &lk->spots[i];
+
+		lk->x1 = LV_MIN(lk->x1, sp->x - sp->w / 2);
+		lk->y1 = LV_MIN(lk->y1, sp->y - sp->h / 2);
+		lk->x2 = LV_MAX(lk->x2, sp->x + sp->w / 2);
+		lk->y2 = LV_MAX(lk->y2, sp->y + sp->h / 2);
+	}
+	return true;
+}
+
+/* Which device to draw (see the top) */
+static const char *look_name(void)
+{
+	const char *env = getenv("BARE_APP_DEVICE");
+	const struct gui_ctx *c = view_ctx();
+	const struct platform *pf = view_platform();
+
+	if (env && *env)
+		return env;
+	if (c && (c->input.devices & INPUT_DEV_PAD))
+		return "pad";
+	return pf && pf->look ? pf->look : "pad";
+}
+
 /* ---- geometry ------------------------------------------------------------------ */
 
 static struct frame frame_of(lv_obj_t *obj, const struct padmap *pm, float part)
 {
+	const struct look *lk = &pm->lay;
+	float bw = lk->x2 - lk->x1, bh = lk->y2 - lk->y1;
 	struct frame f;
 	int32_t w, h;
 	float dw;
@@ -177,9 +411,9 @@ static struct frame frame_of(lv_obj_t *obj, const struct padmap *pm, float part)
 	h = lv_area_get_height(&f.area);
 	/* with labels the device takes the middle, the columns the sides */
 	dw = pm->labels ? w * part : (float)w;
-	f.s = LV_MIN(dw / pm->lay->w, (float)h / pm->lay->h);
-	f.x0 = f.area.x1 + (w - pm->lay->w * f.s) / 2;
-	f.y0 = f.area.y1 + (h - pm->lay->h * f.s) / 2;
+	f.s = LV_MIN(dw / bw, (float)h / bh);
+	f.x0 = f.area.x1 + (w - bw * f.s) / 2 - lk->x1 * f.s;
+	f.y0 = f.area.y1 + (h - bh * f.s) / 2 - lk->y1 * f.s;
 	return f;
 }
 
@@ -193,18 +427,34 @@ static lv_area_t box(const struct frame *f, float x, float y, float w, float h)
 	return a;
 }
 
+/* Its middle and size: the area */
+static lv_area_t mid_box(const struct frame *f, const float *v)
+{
+	return box(f, v[0] - v[2] / 2, v[1] - v[3] / 2, v[2], v[3]);
+}
+
 static lv_area_t spot_area(const struct frame *f, const struct spot *sp)
 {
-	if (sp->shape == RECT)
-		return box(f, sp->x, sp->y, sp->w, sp->h);
 	return box(f, sp->x - sp->w / 2, sp->y - sp->h / 2, sp->w, sp->h);
 }
 
-static bool drawn(const struct padmap *pm, int ctl)
+static bool is_round(const struct spot *sp)
 {
-	if (ctl >= GP_COUNT)
-		return pm->sticks[ctl - GP_COUNT];
-	return pm->present & GP_BIT(ctl);
+	return sp->shape == SH_CIRCLE || sp->shape == SH_STICK;
+}
+
+static bool is_decor(const struct spot *sp)
+{
+	return sp->id < 0;
+}
+
+static bool drawn(const struct padmap *pm, const struct spot *sp)
+{
+	if (is_decor(sp) || pm->lay.pad)
+		return true;	/* a pad's own: all of them */
+	if (sp->id >= GP_COUNT)
+		return pm->sticks[sp->id - GP_COUNT];
+	return pm->present & GP_BIT(sp->id);
 }
 
 /* ---- the labels' layout --------------------------------------------------------- */
@@ -382,7 +632,7 @@ static bool misses(const struct spot *sp, lv_area_t a, int32_t pad, float x0, fl
 {
 	float dx = x1 - x0, dy = y1 - y0, len2 = dx * dx + dy * dy;
 
-	if (sp->shape != RECT) {
+	if (is_round(sp)) {
 		float cx = (a.x1 + a.x2) / 2.0f, cy = (a.y1 + a.y2) / 2.0f, r = (a.x2 - a.x1 + 1) / 2.0f + pad;
 		float t = len2 > 0 ? ((cx - x0) * dx + (cy - y0) * dy) / len2 : 0;
 		float px, py;
@@ -415,10 +665,11 @@ static bool misses(const struct spot *sp, lv_area_t a, int32_t pad, float x0, fl
 static bool segment_clear(const struct padmap *pm, const struct frame *f, int ctl, int32_t x0, int32_t y0,
 			  int32_t x1, int32_t y1, int *across)
 {
-	for (int i = 0; i < pm->lay->n; i++) {
-		const struct spot *sp = &pm->lay->spots[i];
+	for (int i = 0; i < pm->lay.n; i++) {
+		const struct spot *sp = &pm->lay.spots[i];
 
-		if (sp->ctl == ctl || !drawn(pm, sp->ctl) ||
+		/* the decorations are no obstacle (the D-pad's hub, a grille) */
+		if ((ctl >= 0 && sp->ctl == ctl) || is_decor(sp) || !drawn(pm, sp) ||
 		    misses(sp, spot_area(f, sp), LEADER_PAD, (float)x0, (float)y0, (float)x1, (float)y1))
 			continue;
 		if (across)
@@ -490,17 +741,17 @@ static int leader_ends(const struct side *s, const struct callout *c, lv_point_t
  * rectangle: what a bent leader goes round */
 static lv_area_t cluster_area(const struct padmap *pm, const struct frame *f, int at, int ctl)
 {
-	lv_area_t a = spot_area(f, &pm->lay->spots[at]);
+	lv_area_t a = spot_area(f, &pm->lay.spots[at]);
 	int32_t near = ui_px(3) + 1;
 	bool grew = true;
 
 	while (grew) {
 		grew = false;
-		for (int i = 0; i < pm->lay->n; i++) {
-			const struct spot *sp = &pm->lay->spots[i];
+		for (int i = 0; i < pm->lay.n; i++) {
+			const struct spot *sp = &pm->lay.spots[i];
 			lv_area_t b = spot_area(f, sp);
 
-			if (sp->ctl == ctl || !drawn(pm, sp->ctl) || (b.x1 >= a.x1 && b.x2 <= a.x2 && b.y1 >= a.y1 &&
+			if ((ctl >= 0 && sp->ctl == ctl) || is_decor(sp) || !drawn(pm, sp) || (b.x1 >= a.x1 && b.x2 <= a.x2 && b.y1 >= a.y1 &&
 								    b.y2 <= a.y2))
 				continue;
 			if (b.x1 > a.x2 + near || b.x2 < a.x1 - near || b.y1 > a.y2 + near || b.y2 < a.y1 - near)
@@ -617,8 +868,8 @@ static int side_cuts(const struct side *s, const struct padmap *pm)
  * said */
 static int lay_out(const struct padmap *pm, const struct frame *f, const lv_font_t *font, struct side sides[2])
 {
-	int32_t gap = ui_px(6), mid = (int32_t)(f->x0 + pm->lay->w * f->s / 2);
-	int32_t dev_x1 = (int32_t)f->x0, dev_x2 = (int32_t)(f->x0 + pm->lay->w * f->s);
+	int32_t gap = ui_px(6), mid = (int32_t)(f->x0 + pm->lay.w * f->s / 2);
+	int32_t dev_x1 = (int32_t)(f->x0 + pm->lay.x1 * f->s), dev_x2 = (int32_t)(f->x0 + pm->lay.x2 * f->s);
 	int32_t top = f->area.y1, bottom = f->area.y2 + 1;
 	int cuts = 0;
 
@@ -628,13 +879,13 @@ static int lay_out(const struct padmap *pm, const struct frame *f, const lv_font
 	sides[1].x1 = dev_x2 + gap;
 	sides[1].x2 = f->area.x2;
 	sides[1].right = true;
-	for (int i = 0; i < pm->lay->n; i++) {
-		const struct spot *sp = &pm->lay->spots[i];
+	for (int i = 0; i < pm->lay.n; i++) {
+		const struct spot *sp = &pm->lay.spots[i];
 		struct callout *c;
 		lv_area_t a;
 		int s;
 
-		if (!drawn(pm, sp->ctl) || !pm->label[sp->ctl][0])
+		if (sp->ctl < 0 || !drawn(pm, sp) || !pm->label[sp->ctl][0])
 			continue;
 		a = spot_area(f, sp);
 		s = (a.x1 + a.x2) / 2 >= mid;
@@ -643,7 +894,7 @@ static int lay_out(const struct padmap *pm, const struct frame *f, const lv_font
 		c->ax = s ? a.x2 : a.x1;	/* the edge towards its column */
 		c->ay = (a.y1 + a.y2) / 2;
 		c->area = a;
-		c->round = sp->shape != RECT;
+		c->round = is_round(sp);
 	}
 	for (int s = 0; s < 2; s++) {
 		struct side *sd = &sides[s];
@@ -800,31 +1051,69 @@ static void line(lv_layer_t *layer, int32_t x1, int32_t y1, int32_t x2, int32_t 
 	lv_draw_line(layer, &d);
 }
 
+static void draw_grille(lv_layer_t *layer, const struct frame *f, const struct look *lk, const struct spot *sp)
+{
+	/* holes about 2 mm apart, every other row shifted half way */
+	int cols = LV_MAX((int)(sp->w / 2.2f), 1), rows = LV_MAX((int)(sp->h / 2.2f), 1);
+	float d = LV_MAX(0.8f, 2.0f / f->s);	/* a hole: 0.8 mm, at least 2 px */
+	lv_color_t hole = lv_color_darken(lk->body, LV_OPA_50);
+
+	for (int r = 0; r < rows; r++)
+		for (int c = 0; c < cols - (r & 1); c++) {
+			float x = sp->x - sp->w / 2 + (c + 0.5f + (r & 1) * 0.5f) * sp->w / cols;
+			float y = sp->y - sp->h / 2 + (r + 0.5f) * sp->h / rows;
+			lv_area_t a = box(f, x - d / 2, y - d / 2, d, d);
+
+			rect(layer, &a, hole, LV_RADIUS_CIRCLE, hole, 0);
+		}
+}
+
 static void draw_spot(lv_layer_t *layer, const struct frame *f, const struct padmap *pm, const struct spot *sp)
 {
+	const struct look *lk = &pm->lay;
 	lv_area_t a = spot_area(f, sp);
-	bool lit = pm->focus == sp->ctl;
-	lv_color_t bg = lit ? UI_COLOR_ACCENT : COLOR_KEY, ink = lit ? COLOR_INK : lv_color_white();
-	int32_t r = sp->shape == RECT ? (int32_t)(f->s * 1.2f) : LV_RADIUS_CIRCLE;
+	bool lit = sp->ctl >= 0 && pm->focus == sp->ctl;
+	lv_color_t bg = lit ? UI_COLOR_ACCENT : lk->key;
+	int32_t r = sp->shape == SH_CIRCLE || sp->shape == SH_PILL ? LV_RADIUS_CIRCLE :
+		    LV_MAX((int32_t)(f->s * LV_MIN(sp->w, sp->h) / 4), 1);
 
-	if (sp->shape == STICK) {
-		lv_area_t knob = box(f, sp->x - sp->w / 4, sp->y - sp->h / 4, sp->w / 2, sp->h / 2);
+	switch (sp->shape) {
+	case SH_GRILLE:
+		draw_grille(layer, f, lk, sp);
+		return;
+	case SH_STICK: {
+		lv_area_t knob = box(f, sp->x - sp->w * 0.32f, sp->y - sp->h * 0.32f, sp->w * 0.64f, sp->h * 0.64f);
 
-		/* in focus: the whole stick filled, its knob dark in it */
-		rect(layer, &a, lit ? UI_COLOR_ACCENT : COLOR_BODY, LV_RADIUS_CIRCLE, lit ? UI_COLOR_ACCENT : COLOR_KEY,
-		     LV_MAX((int32_t)(f->s * 1.2f), 2));
-		rect(layer, &knob, lit ? COLOR_INK : COLOR_KEY, LV_RADIUS_CIRCLE, bg, 0);
+		/* its well darker than the body, the cap a control's colour; in
+		 * focus: the whole stick filled, its cap dark in it */
+		rect(layer, &a, lit ? UI_COLOR_ACCENT : lv_color_darken(lk->body, LV_OPA_40), LV_RADIUS_CIRCLE,
+		     lit ? UI_COLOR_ACCENT : lv_color_lighten(lk->body, LV_OPA_10), LV_MAX((int32_t)f->s, 1));
+		rect(layer, &knob, lit ? COLOR_INK : lk->key, LV_RADIUS_CIRCLE, bg, 0);
 		return;
 	}
+	case SH_HUB:
+		rect(layer, &a, lk->key, 0, lk->key, 0);	/* the arms' middle */
+		return;
+	case SH_ARM:
+		r = LV_MAX((int32_t)(f->s * 0.8f), 1);
+		break;
+	default:
+		break;
+	}
 	rect(layer, &a, bg, r, bg, 0);
-	if (sp->text && lv_area_get_height(&a) >= lv_font_get_line_height(ui_font(UI_TEXT_COMPACT)) * 3 / 5) {
+	if (sp->text[0]) {
 		const lv_font_t *font = ui_font(UI_TEXT_COMPACT);
 		int32_t lh = lv_font_get_line_height(font);
 		lv_area_t t = a;
+		lv_point_t size;
 
+		/* on it if it fits there */
+		lv_text_get_size(&size, sp->text, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+		if (lv_area_get_height(&a) < lh * 3 / 5 || lv_area_get_width(&a) < size.x)
+			return;
 		t.y1 = (a.y1 + a.y2 + 1 - lh) / 2;
 		t.y2 = t.y1 + lh - 1;
-		text_in(layer, &t, sp->text, font, ink, LV_TEXT_ALIGN_CENTER, 0);
+		text_in(layer, &t, sp->text, font, COLOR_INK, LV_TEXT_ALIGN_CENTER, 0);
 	}
 }
 
@@ -867,22 +1156,44 @@ static void on_draw(lv_event_t *e)
 	lv_obj_t *obj = lv_event_get_current_target_obj(e);
 	struct padmap *pm = lv_obj_get_user_data(obj);
 	lv_layer_t *layer = lv_event_get_layer(e);
-	const struct layout *l = pm->lay;
+	const struct look *lk = &pm->lay;
+	lv_color_t edge = lv_color_lighten(lk->body, LV_OPA_20);
 	struct side *sides;
 	struct frame f;
 	lv_area_t a;
 
 	layout(obj, pm, &f, &sides);
-
-	a = box(&f, l->body[0], l->body[1], l->body[2], l->body[3]);
-	rect(layer, &a, COLOR_BODY, (int32_t)(f.s * 9), UI_COLOR_LINE, 1);
-	a = box(&f, l->screen[0], l->screen[1], l->screen[2], l->screen[3]);
-	rect(layer, &a, UI_COLOR_BG2, (int32_t)(f.s * 1.5f), UI_COLOR_LINE, 1);
 	if (pm->labels)
-		draw_labels(layer, pm, sides);	/* the leaders under the controls */
-	for (int i = 0; i < l->n; i++)
-		if (drawn(pm, l->spots[i].ctl))
-			draw_spot(layer, &f, pm, &l->spots[i]);
+		draw_labels(layer, pm, sides);	/* the leaders under the device */
+	/* the shoulders behind the body's top edge, then the body */
+	for (int i = 0; i < lk->n; i++)
+		if (lk->spots[i].shape == SH_SHOULDER && drawn(pm, &lk->spots[i]))
+			draw_spot(layer, &f, pm, &lk->spots[i]);
+	for (int i = 0; i < lk->n_parts; i++) {
+		a = mid_box(&f, lk->part[i]);
+		rect(layer, &a, lk->body, (int32_t)(f.s * lk->part[i][4]), edge, 1);
+	}
+	a = box(&f, 0, 0, lk->w, lk->h);
+	rect(layer, &a, lk->body, (int32_t)(f.s * lk->r), edge, 1);
+	for (int i = 0; i < lk->n_parts; i++) {
+		/* a grip's line under the body: the body over it, without its own edge there */
+		lv_area_t g = mid_box(&f, lk->part[i]);
+
+		g.x1 += 1;
+		g.x2 -= 1;
+		g.y2 = LV_MIN(g.y2, a.y2 - 1);
+		if (g.y1 < a.y2 - 1)
+			rect(layer, &g, lk->body, 0, lk->body, 0);
+	}
+	if (lk->screen) {
+		a = mid_box(&f, lk->frame);
+		rect(layer, &a, COLOR_FRAME, (int32_t)(f.s * lk->frame[4]), COLOR_FRAME, 0);
+		a = mid_box(&f, lk->panel);
+		rect(layer, &a, COLOR_PANEL, (int32_t)(f.s * lk->panel[4]), UI_COLOR_LINE, 1);
+	}
+	for (int i = 0; i < lk->n; i++)
+		if (lk->spots[i].shape != SH_SHOULDER && drawn(pm, &lk->spots[i]))
+			draw_spot(layer, &f, pm, &lk->spots[i]);
 }
 
 /* For the check (widgets/list.c): each label drawn, its room and its text,
@@ -906,7 +1217,7 @@ static void texts(lv_obj_t *obj, void (*each)(lv_obj_t *obj, const lv_area_t *ro
 			each(obj, &a, c->text, c->font, c->lines > 1);
 			if (!leader_clear(pm, &f, &sides[s], c, &across))
 				LOGW("ui-check", "screen %d: a leader across a control drawn (%s's across %s): \"%s\"",
-				     screens_shown(), ctl_name(c->ctl), ctl_name(pm->lay->spots[across].ctl), c->text);
+				     screens_shown(), ctl_name(c->ctl), ctl_name(pm->lay.spots[across].id), c->text);
 		}
 }
 
@@ -919,23 +1230,43 @@ lv_obj_t *ui_padmap_create(lv_obj_t *parent, uint32_t buttons, bool left_stick, 
 {
 	lv_obj_t *obj = lv_obj_create(parent);
 	struct padmap *pm = lv_malloc_zeroed(sizeof(*pm));
+	const char *name = look_name();
 
 	lv_obj_remove_style_all(obj);
 	lv_obj_set_scrollable(obj, false);
 	lv_obj_set_clickable(obj, false);
 	if (!pm)
 		return obj;
-	pm->lay = right_stick ? &ogu_layout : &oga_layout;
+	if (!look_read(name, &pm->lay) && strcmp(name, "pad") && !look_read("pad", &pm->lay)) {
+		lv_free(pm);
+		return obj;	/* nothing to draw (said) */
+	}
 	pm->labels = labels;
 	pm->present = buttons;
 	pm->sticks[0] = left_stick;
 	pm->sticks[1] = right_stick;
 	pm->focus = -1;
+	/* a pad's buttons: those of the device they press (Start: F1 on the GO Ultra) */
+	if (pm->lay.pad)
+		for (int i = 0; i < pm->lay.n; i++) {
+			struct spot *sp = &pm->lay.spots[i];
+
+			if (sp->id >= 0 && sp->id < GP_COUNT)
+				sp->ctl = (int8_t)input_pad_as(sp->id);
+		}
 	lv_obj_set_user_data(obj, pm);
 	lv_obj_add_event_cb(obj, on_draw, LV_EVENT_DRAW_MAIN, NULL);
 	lv_obj_add_event_cb(obj, on_delete, LV_EVENT_DELETE, NULL);
 	ui_list_texts(obj, texts);
-	LOGD("padmap", "%s, %s", pm->lay == &ogu_layout ? "two sticks" : "one stick", labels ? "labels" : "no labels");
+	LOGD("padmap", "%s (%s), %s", pm->lay.name, pm->lay.title, labels ? "labels" : "no labels");
+	/* tests: what is drawn, as the description says it (tests/devices.py) */
+	for (int i = 0; i < pm->lay.n; i++) {
+		const struct spot *sp = &pm->lay.spots[i];
+
+		if (!is_decor(sp) && drawn(pm, sp))
+			LOGD("padmap", "control %s %s %.1f %.1f %.1f %.1f as %s", ctl_name(sp->id), shape_names[sp->shape],
+			     (double)sp->x, (double)sp->y, (double)sp->w, (double)sp->h, ctl_name(sp->ctl));
+	}
 	return obj;
 }
 
@@ -979,12 +1310,12 @@ bool ui_padmap_where(lv_obj_t *obj, int ctl, lv_area_t *out)
 	struct side *sides;
 	struct frame f;
 
-	if (!pm || ctl < 0 || ctl >= CTLS || !drawn(pm, ctl))
+	if (!pm || ctl < 0 || ctl >= CTLS)
 		return false;
 	layout(obj, pm, &f, &sides);
-	for (int i = 0; i < pm->lay->n; i++)
-		if (pm->lay->spots[i].ctl == ctl) {
-			*out = spot_area(&f, &pm->lay->spots[i]);
+	for (int i = 0; i < pm->lay.n; i++)
+		if (pm->lay.spots[i].ctl == ctl && drawn(pm, &pm->lay.spots[i])) {
+			*out = spot_area(&f, &pm->lay.spots[i]);
 			return true;
 		}
 	return false;

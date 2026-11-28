@@ -871,6 +871,23 @@ float input_axis(enum gp_axis a)
 	return a >= 0 && a < GP_AXIS_COUNT ? in.axes[a] : 0;
 }
 
+static int8_t pad_as[GP_COUNT];
+static bool pad_as_known;
+
+void input_pad_as_set(const int8_t as[GP_COUNT])
+{
+	pad_as_known = as != NULL;
+	if (as)
+		memcpy(pad_as, as, sizeof(pad_as));
+}
+
+enum gp_button input_pad_as(enum gp_button b)
+{
+	if (b < 0 || b >= GP_COUNT)
+		return GP_NONE;
+	return pad_as_known ? (enum gp_button)pad_as[b] : b;
+}
+
 void input_declare(uint32_t buttons, uint32_t axes)
 {
 	in.buttons_present |= buttons;

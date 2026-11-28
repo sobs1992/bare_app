@@ -180,4 +180,7 @@ const struct platform platform_ogu = {
 	/* one memory lane trained at the edge of its eye (bit 42) */
 	.ddr_calibrate = "/usr/sbin/ddr-calibrate",
 	.ddr_tune = "/usr/sbin/ddr-tune",
+	.look = "ogu",
+	.card_dir = "/games",
+	.data_dir = "/data",
 };

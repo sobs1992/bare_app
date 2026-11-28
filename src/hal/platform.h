@@ -127,6 +127,15 @@ struct platform {
 	/* The sticks' tune until the input test saves one (core/input.h),
 	 * NULL: core/input's own default */
 	const struct input_stick_tune *stick_tune;
+	/* The device the controls screen draws: its description's name
+	 * (src/gui/devices/<look>.ini: "ogu", "oga"); an external pad
+	 * connected draws "pad"'s. NULL: "pad" */
+	const char *look;
+	/* Where the games card and the device's own memory for the games'
+	 * saves are mounted (the settings' list of games: their space), NULL
+	 * none (BARE_APP_CARD_DIR, BARE_APP_DATA_DIR instead: the tests) */
+	const char *card_dir;
+	const char *data_dir;
 };
 
 /* By name if given, otherwise by /proc/device-tree/compatible, otherwise "pc" */

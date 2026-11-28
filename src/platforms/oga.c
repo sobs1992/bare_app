@@ -133,4 +133,7 @@ const struct platform platform_oga = {
 	 * 55 such touches, pushes and flicks pass 20..70 ms later. */
 	.stick_tune = &(const struct input_stick_tune){
 		.deadzone = 0.15f, .deadzone_down = 0.25f, .sensitivity = 1, .touch_filter = true },
+	.look = "oga",
+	.card_dir = "/games",
+	.data_dir = "/data",
 };

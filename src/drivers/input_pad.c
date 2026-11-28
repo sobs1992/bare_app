@@ -519,6 +519,19 @@ static void *pad_open(const void *params, struct mainloop *ml)
 		return NULL;
 	p->ml = ml;
 	p->keys = pp && pp->keys ? pp->keys : pad_keys_default;
+	{
+		/* what each of a pad's buttons is here: its key's in p->keys */
+		int8_t as[GP_COUNT];
+
+		memset(as, GP_NONE, sizeof(as));
+		for (const struct evdev_key_map *d = pad_keys_default; d->code; d++)
+			for (const struct evdev_key_map *k = p->keys; k->code; k++)
+				if (k->code == d->code) {
+					as[d->button] = (int8_t)k->button;
+					break;
+				}
+		input_pad_as_set(as);
+	}
 	for (int i = 0; i < INPUT_PADS; i++)
 		p->pad[i].fd = -1;
 #ifdef CONFIG_INPUT_HOTPLUG
@@ -539,6 +552,7 @@ static void pad_close(void *h)
 	for (int i = 0; i < INPUT_PADS; i++)
 		detach(&p->pad[i]);
 	input_report_devices(INPUT_DEV_PAD, 0);
+	input_pad_as_set(NULL);
 	free(p);
 }
 

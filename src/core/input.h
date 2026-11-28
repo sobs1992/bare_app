@@ -255,6 +255,17 @@ void input_report_devices(uint32_t which, uint32_t present);
 uint32_t input_devices(void);
 void input_set_devices_cb(void (*cb)(uint32_t devices));
 
+/*
+ * An external pad's buttons as the platform makes them (input_pad's table:
+ * on the GO Ultra a pad's Start is F1, the game's menu): b as the kernel's
+ * gamepad API names a pad's button by default (pad_keys_default: GP_START
+ * its Start, GP_MENU its Home) -> the button of ours it presses here,
+ * GP_NONE none. No pad driver: each as it is named. For the drawing of the
+ * controls (widgets/padmap.c): the pad's Start says what F1 does.
+ */
+void input_pad_as_set(const int8_t as[GP_COUNT]);	/* NULL: as named */
+enum gp_button input_pad_as(enum gp_button b);
+
 /* What the hardware has: drivers declare it when a device appears */
 void input_declare(uint32_t buttons, uint32_t axes);	/* GP_BIT() masks, added up */
 uint32_t input_buttons_present(void);

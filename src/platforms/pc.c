@@ -75,6 +75,7 @@ const struct platform platform_pc = {
 	.quit_combo = GP_BIT(GP_F6),
 	.config_path = "~/.config/bare_app.conf",
 	.battery_log = "~/.config/bare_app-battery",
+	.look = "oga",	/* 480x320: the Go Advance's screen */
 };
 
 const struct platform platform_pc_mem = {
@@ -98,6 +99,7 @@ const struct platform platform_pc_mem = {
 #endif
 	.backlight = { &backlight_sim, NULL },
 	.quit_combo = GP_BIT(GP_F6),
+	.look = "oga",	/* 480x320: the Go Advance's screen */
 };
 
 const struct platform platform_pc_wide = {
@@ -121,6 +123,7 @@ const struct platform platform_pc_wide = {
 #endif
 	.backlight = { &backlight_sim, NULL },
 	.quit_combo = GP_BIT(GP_F6),
+	.look = "ogu",	/* 854x480: the GO Ultra's */
 };
 
 #ifdef CONFIG_BLUETOOTH_BLUEZ
@@ -136,5 +139,6 @@ const struct platform platform_pc_bt = {
 #endif
 	.bt = { &bt_bluez, &(const struct bt_bluez_params){ .agent = false } },
 	.quit_combo = GP_BIT(GP_F6),
+	.look = "ogu",	/* 854x480: the GO Ultra's */
 };
 #endif

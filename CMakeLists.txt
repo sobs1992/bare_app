@@ -272,6 +272,19 @@ if(CONFIG_VIEW_LVGL)
 					 src/gui/view/lvgl/screens/controls.c
 					 src/gui/view/lvgl/screens/options.c)
 	endif()
+	# the devices the controls screen draws (widgets/padmap.c): their
+	# descriptions, data in files of their own, in the program
+	file(GLOB DEVICE_FILES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/devices/*.ini)
+	list(SORT DEVICE_FILES)
+	set(DEVICE_TEXTS ${CMAKE_CURRENT_BINARY_DIR}/device_texts.c)
+	string(REPLACE ";" "|" device_list "${DEVICE_FILES}")	# one argument
+	add_custom_command(OUTPUT ${DEVICE_TEXTS}
+		COMMAND ${CMAKE_COMMAND} -DOUT=${DEVICE_TEXTS} "-DFILES=${device_list}"
+			-P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_devices.cmake
+		VERBATIM
+		DEPENDS ${DEVICE_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_devices.cmake
+		COMMENT "the devices' descriptions")
+	list(APPEND LVGL_SOURCES ${DEVICE_TEXTS})
 	if(CONFIG_SCREEN_USB_DISK)
 		list(APPEND LVGL_SOURCES src/gui/view/lvgl/screens/usb_disk.c)
 	endif()
