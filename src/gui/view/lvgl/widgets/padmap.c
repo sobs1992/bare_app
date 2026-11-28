@@ -971,7 +971,7 @@ static enum edge edge_of(const struct look *lk, const struct spot *sp)
 #define BAND_LINES 2
 /* The hint line's font for the labels unless the compact one lets the
  * device be this many times larger */
-#define SMALL_FONT_GAIN 0.85f
+#define SMALL_FONT_GAIN 0.97f
 
 /* The width of a label's text broken as fit() broke it: its longest line */
 static int32_t text_width(const char *t, const lv_font_t *font)
@@ -1087,7 +1087,7 @@ static void band_place(const struct padmap *pm, const struct frame *f, struct si
  * it (top, bottom: their lines), the columns at its sides; how many labels
  * are cut or not said */
 static int lay_out(const struct padmap *pm, const struct frame *f, const lv_font_t *font, struct side sides[EDGES],
-		   int top_lines, int bottom_lines)
+		   int top_lines, int bottom_lines, int ways)
 {
 	int32_t gap = ui_px(6), lh = lv_font_get_line_height(font);
 	int32_t dev_x1 = (int32_t)(f->x0 + pm->lay.x1 * f->s), dev_x2 = (int32_t)(f->x0 + pm->lay.x2 * f->s);
@@ -1170,7 +1170,11 @@ static int lay_out(const struct padmap *pm, const struct frame *f, const lv_font
 					else if (b.y1 > g.y2)
 						below = LV_MIN(below, b.y1 - g.y2);
 				}
-				c->key = above > below ? g.y1 - (above + 1) / 2 : g.y2 + (below + 1) / 2;
+				/* ways: 0 where there is more room, 1 over, 2 under (arrange()
+				 * tries each) */
+				bool over = ways == 1 || (ways == 0 && above > below);
+
+				c->key = over ? g.y1 - (above + 1) / 2 : g.y2 + (below + 1) / 2;
 			}
 		}
 	}
@@ -1288,7 +1292,7 @@ static int band_lines(const struct padmap *pm, const struct frame *f, const lv_f
 static void arrange(lv_obj_t *obj, const struct padmap *pm, struct frame *f, struct side sides[EDGES])
 {
 	const lv_font_t *fonts[2] = { UI_FONT_SMALL, ui_font(UI_TEXT_COMPACT) };
-	int best_k = 0, best_p = PARTS - 1, fewest = 1 << 30, best_t = 0, best_b = 0;
+	int best_k = 0, best_p = PARTS - 1, fewest = 1 << 30, best_t = 0, best_b = 0, best_w = 0, ways = 0;
 	float best_s = 0;
 
 	if (!pm->labels) {
@@ -1308,7 +1312,17 @@ static void arrange(lv_obj_t *obj, const struct padmap *pm, struct frame *f, str
 			t = band_lines(pm, f, fonts[k], E_TOP);
 			b = band_lines(pm, f, fonts[k], E_BOTTOM);
 			*f = frame_of(obj, pm, device_parts[p], t * lh + (t ? ui_px(6) : 0), b * lh + (b ? ui_px(6) : 0));
-			cuts = lay_out(pm, f, fonts[k], sides, t, b);
+			cuts = INT32_MAX;
+			for (int w = 0; w < 3 && cuts; w++) {
+				int n = lay_out(pm, f, fonts[k], sides, t, b, w);
+
+				if (n < cuts) {
+					cuts = n;
+					ways = w;
+				}
+			}
+			if (cuts && ways != 2)
+				lay_out(pm, f, fonts[k], sides, t, b, ways);	/* the best of them laid again */
 			if (!cuts && k == 0 && f->s >= best_s * SMALL_FONT_GAIN)
 				return;	/* the hint line's font, the device large enough */
 			if (!cuts && (fewest || f->s > best_s)) {
@@ -1320,6 +1334,7 @@ static void arrange(lv_obj_t *obj, const struct padmap *pm, struct frame *f, str
 				best_p = p;
 				best_t = t;
 				best_b = b;
+				best_w = ways;
 				break;	/* the largest of this font */
 			}
 			if (cuts && fewest && cuts < fewest) {
@@ -1328,12 +1343,13 @@ static void arrange(lv_obj_t *obj, const struct padmap *pm, struct frame *f, str
 				best_p = p;
 				best_t = t;
 				best_b = b;
+				best_w = ways;
 			}
 		}
 	*f = frame_of(obj, pm, device_parts[best_p],
 		      best_t * lv_font_get_line_height(fonts[best_k]) + (best_t ? ui_px(6) : 0),
 		      best_b * lv_font_get_line_height(fonts[best_k]) + (best_b ? ui_px(6) : 0));
-	lay_out(pm, f, fonts[best_k], sides, best_t, best_b);
+	lay_out(pm, f, fonts[best_k], sides, best_t, best_b, best_w);
 }
 
 static const char *ctl_name(int ctl);
