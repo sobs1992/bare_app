@@ -142,6 +142,12 @@ struct side {
 	bool right;
 };
 
+struct frame {
+	float s;		/* pixels a unit */
+	float x0, y0;		/* the drawing's (0, 0) */
+	lv_area_t area;		/* the object's */
+};
+
 struct padmap {
 	const struct layout *lay;
 	bool labels;
@@ -150,15 +156,15 @@ struct padmap {
 	char label[CTLS][LABEL_MAX];
 	bool kept[CTLS];	/* bare_app's, not the game's: grey */
 	int focus;		/* a ctl, -1 none */
+	/* the layout as last arranged (arrange()): it depends on the object's
+	 * area and the labels, not on the focus (a key that moves it only
+	 * repaints) */
+	bool laid;
+	struct frame laid_f;
+	struct side laid_sides[2];
 };
 
 /* ---- geometry ------------------------------------------------------------------ */
-
-struct frame {
-	float s;		/* pixels a unit */
-	float x0, y0;		/* the drawing's (0, 0) */
-	lv_area_t area;		/* the object's */
-};
 
 static struct frame frame_of(lv_obj_t *obj, const struct padmap *pm, float part)
 {
@@ -720,6 +726,21 @@ static void arrange(lv_obj_t *obj, const struct padmap *pm, struct frame *f, str
 	lay_out(pm, f, fonts[best_k], sides);
 }
 
+/* The layout of pm for obj's area now: arranged again only when that or a
+ * label changed */
+static void layout(lv_obj_t *obj, struct padmap *pm, struct frame *f, struct side **sides)
+{
+	lv_area_t a;
+
+	lv_obj_get_coords(obj, &a);
+	if (!pm->laid || memcmp(&a, &pm->laid_f.area, sizeof(a))) {
+		arrange(obj, pm, &pm->laid_f, pm->laid_sides);
+		pm->laid = true;
+	}
+	*f = pm->laid_f;
+	*sides = pm->laid_sides;
+}
+
 /* ---- drawing ---------------------------------------------------------------------- */
 
 static void rect(lv_layer_t *layer, const lv_area_t *a, lv_color_t bg, int32_t radius, lv_color_t border,
@@ -832,11 +853,11 @@ static void on_draw(lv_event_t *e)
 	struct padmap *pm = lv_obj_get_user_data(obj);
 	lv_layer_t *layer = lv_event_get_layer(e);
 	const struct layout *l = pm->lay;
-	struct side sides[2];
+	struct side *sides;
 	struct frame f;
 	lv_area_t a;
 
-	arrange(obj, pm, &f, sides);
+	layout(obj, pm, &f, &sides);
 
 	a = box(&f, l->body[0], l->body[1], l->body[2], l->body[3]);
 	rect(layer, &a, COLOR_BODY, (int32_t)(f.s * 9), UI_COLOR_LINE, 1);
@@ -857,12 +878,12 @@ static void texts(lv_obj_t *obj, void (*each)(lv_obj_t *obj, const lv_area_t *ro
 					      const lv_font_t *font, bool wrap))
 {
 	struct padmap *pm = lv_obj_get_user_data(obj);
-	struct side sides[2];
+	struct side *sides;
 	struct frame f;
 
 	if (!pm || !pm->labels)
 		return;
-	arrange(obj, pm, &f, sides);
+	layout(obj, pm, &f, &sides);
 	for (int s = 0; s < 2; s++)
 		for (int i = 0; i < sides[s].n; i++) {
 			const struct callout *c = &sides[s].c[i];
@@ -927,6 +948,7 @@ void ui_padmap_label(lv_obj_t *obj, int ctl, const char *text, bool kept)
 		return;
 	snprintf(pm->label[ctl], sizeof(pm->label[ctl]), "%s", text);
 	pm->kept[ctl] = kept;
+	pm->laid = false;	/* arranged again at the next draw */
 	lv_obj_invalidate(obj);
 	LOGD("padmap", "%s = %s%s", ctl_name(ctl), text, kept ? " (kept)" : "");
 }
@@ -946,12 +968,12 @@ void ui_padmap_focus(lv_obj_t *obj, int ctl)
 bool ui_padmap_where(lv_obj_t *obj, int ctl, lv_area_t *out)
 {
 	struct padmap *pm = lv_obj_get_user_data(obj);
-	struct side sides[2];
+	struct side *sides;
 	struct frame f;
 
 	if (!pm || ctl < 0 || ctl >= CTLS || !drawn(pm, ctl))
 		return false;
-	arrange(obj, pm, &f, sides);
+	layout(obj, pm, &f, &sides);
 	for (int i = 0; i < pm->lay->n; i++)
 		if (pm->lay->spots[i].ctl == ctl) {
 			*out = spot_area(&f, &pm->lay->spots[i]);
