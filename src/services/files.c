@@ -453,26 +453,6 @@ static int64_t ahead(const unsigned char *p, size_t n, int (*index)(unsigned cha
 }
 
 
-/* A word of small letters p[i..j) against Russian's spelling: "й" after a
- * consonant, "ъ", "ь", "ы" first, "ъ" but before "е ё ю я", four letters
- * or more without a vowel (KOI8-R's capitals read as Windows-1251: И is
- * "й", З "ъ", А "б": "йзтщ" is its "ИГРЫ") */
-static bool spelled_wrong(const unsigned char *p, size_t i, size_t j)
-{
-	bool vowel = false;
-
-	if (p[i] == 0xfa || p[i] == 0xfc || p[i] == 0xfb)
-		return true;
-	for (size_t k = i; k < j; k++) {
-		vowel |= cp_vowel(p[k]);
-		if (p[k] == 0xe9 && k > i && !cp_vowel(p[k - 1]))
-			return true;
-		if (p[k] == 0xfa && (k + 1 == j || !strchr("\xe5\xb8\xfe\xff", p[k + 1])))
-			return true;
-	}
-	return j - i >= 4 && !vowel;	/* "вкл", "ндс" are abbreviations */
-}
-
 /*
  * Windows-1251 or not (B-2's review 5 and its recheck). The games of this
  * device are Windows': a real Windows-1251 text refused is worse than
@@ -486,6 +466,8 @@ static bool spelled_wrong(const unsigned char *p, size_t i, size_t j)
  *     Cyrillic letters (CP866's small letters: б в е к п read so);
  *   - words torn by signs (cp_tearing_sign() between two letters: CP866's
  *     small letters, ISO-8859-5's capitals) in more than a tenth of them;
+ *     a Ukrainian letter, a sign or a no-break space inside a word while
+ *     the text reads more Russian as CP866;
  *   - MacCyrillic's capitals: a byte 0x80..0x9F starting a word of small
  *     letters while no word of it is capitalised; its "ё", "я" (Windows-1251's
  *     "Ю", "Я"; "Э" its "Ё") right after a small letter in more than one
@@ -498,10 +480,11 @@ static bool spelled_wrong(const unsigned char *p, size_t i, size_t j)
  *     ("пРИВЕТ"); more than half of their Cyrillic letters capitals, or the
  *     text in one case, or a capital after a small letter in one of them
  *     (ISO-8859-5's small letters: "ТХабШп" is its "версия") while it reads
- *     less Russian so than as KOI8-R or as ISO-8859-5 (letters by their
- *     frequency in Russian: "УПИТБОЕОЙЕ ЙЗТЩ" is "сохранение игры" in
- *     KOI8-R; a real title "НАСТРОЙКИ", a real "КамАЗ" read more Russian as
- *     they are).
+ *     less Russian so than as KOI8-R or as ISO-8859-5 ("УПИТБОЕОЙЕ ЙЗТЩ" is
+ *     "сохранение игры" in KOI8-R; a real title "НАСТРОЙКИ", a real "КамАЗ"
+ *     read more Russian as they are).
+ * How Russian a reading is: by the pairs of letters next to each other
+ * (ru_pairs.h), by the letters alone for fewer than two pairs (ahead()).
  * Words of mixed case ("ГГц", "МБ") say nothing.
  */
 enum files_text_enc files_text_encoding(const char *s, size_t n)
@@ -509,7 +492,7 @@ enum files_text_enc files_text_encoding(const char *s, size_t n)
 	const unsigned char *p = (const unsigned char *)s;
 	bool word = false;
 	size_t cyr = 0, ukr = 0, words = 0, torn = 0, mac_capitals = 0, capitalised = 0;
-	size_t words4 = 0, inverted = 0, upper4 = 0, letters4 = 0, upper = 0, lower = 0, runs = 0, mac_small = 0, small_words = 0, wrong = 0;
+	size_t words4 = 0, inverted = 0, upper4 = 0, letters4 = 0, upper = 0, lower = 0, runs = 0, mac_small = 0;
 	size_t odd4 = 0, inside = 0;
 
 	if (files_utf8_valid(s, n))
@@ -554,10 +537,6 @@ enum files_text_enc files_text_encoding(const char *s, size_t n)
 		upper += up;
 		lower += (j - i) - up;
 		runs++;
-		if (!up) {
-			small_words++;
-			wrong += spelled_wrong(p, i, j);
-		}
 		for (size_t k = i + 1; k < j; k++)
 			if (p[k] >= 0xdd && p[k] <= 0xdf && cp_letter(p[k - 1]) && !cp_upper(p[k - 1])) {
 				mac_small++;
@@ -581,12 +560,11 @@ enum files_text_enc files_text_encoding(const char *s, size_t n)
 	if (!word || inverted * 20 > words4 || (mac_capitals && !capitalised) || mac_small * 20 > runs)
 		return FILES_TEXT_OTHER;
 	/* when a sign is there, the letters say which it is: capitals mostly, a
-	 * capital after a small letter, capitals only (KOI8-R's small letters,
-	 * ISO-8859-5's); small letters only (KOI8-R's capitals, or Russian's spelling broken);
-	 * Ukrainian letters, signs or spaces inside words (CP866's) */
-	if ((2 * upper4 > letters4 || !lower || odd4) && (ahead(p, n, koi_index) > 0 || ahead(p, n, iso_index) > 0))
-		return FILES_TEXT_OTHER;
-	if (!upper && (ahead(p, n, koi_index) > 0 || wrong * 5 > small_words))
+	 * capital after a small letter, one case only (KOI8-R's small letters
+	 * or capitals, ISO-8859-5's small letters); Ukrainian letters, signs or
+	 * spaces inside words (CP866's) */
+	if ((2 * upper4 > letters4 || !lower || !upper || odd4) &&
+	    (ahead(p, n, koi_index) > 0 || ahead(p, n, iso_index) > 0))
 		return FILES_TEXT_OTHER;
 	if ((ukr || torn || inside) && ahead(p, n, cp866_index) > 0)
 		return FILES_TEXT_OTHER;
