@@ -78,11 +78,22 @@ void screens_deinit(void);
 void screens_rebuild(void);
 int screens_shown(void);	/* enum screen_id, -1 none */
 
-/* backend.c */
+/* widgets/notify.c: the one notification (invariant 8): a plate under the
+ * status bar, over games too. ui_note(): an icon and a line (tone: the
+ * icon's colour); ui_note_full(): a second line (a path), for ms (0: the
+ * usual time); ui_toast(): a text whose first character may be a symbol
+ * (its icon) and whose second line the detail; ui_note_volume(): the
+ * volume of an output (the same plate changed while it shows); ui_note_hold():
+ * a key held, the bar fills in ms (0: let go); ui_note_card(): the game's
+ * hint, lines at the bottom in the same look */
+enum ui_note_tone { UI_NOTE_INFO, UI_NOTE_OK, UI_NOTE_WARN };
+void ui_note(const char *symbol, enum ui_note_tone tone, const char *text);
+void ui_note_full(const char *symbol, enum ui_note_tone tone, const char *text, const char *detail, int ms);
 void ui_toast(const char *text);
-/* Volume level over everything, of which sink (its name before it);
- * repeated calls update the same box */
-void ui_volume_osd(int percent, enum audio_sink sink);
+void ui_note_volume(int percent, enum audio_sink sink);
+void ui_note_hold(const char *symbol, const char *text, int ms);
+void ui_note_card(const char *text);
+void ui_note_deinit(void);
 /* LV_SYMBOL_MUTE / VOLUME_MID / VOLUME_MAX for a level */
 const char *ui_volume_symbol(int percent);
 /* Status icons: a symbol's label exactly as wide as its glyph (ui_icon_w),
@@ -105,6 +116,11 @@ lv_obj_t *ui_icon_line_create(lv_obj_t *parent, const lv_font_t *font, const cha
 			      const char *str, lv_obj_t **text);
 lv_obj_t *ui_volume_icon_create(lv_obj_t *parent, const lv_font_t *font);
 void ui_volume_icon_set(lv_obj_t *icon, int percent);
+/* A network's signal in 4 steps (ui_wifi_bars(): 1..4 of a percent), as
+ * wide as the icon slot, the steps lit in the label colour, the rest dim */
+int ui_wifi_bars(int signal);
+lv_obj_t *ui_wifi_icon_create(lv_obj_t *parent, const lv_font_t *font);
+void ui_wifi_icon_set(lv_obj_t *icon, int bars);
 /* How far a focus frame reaches out of its object: keep that much free */
 struct ui_frame {
 	int32_t hor, ver;

@@ -375,7 +375,7 @@ static void update_wifi(struct quick *q, const struct gui_ctx *c)
 {
 	struct qrow *r = &q->rows[Q_WIFI];
 	bool there = c->wifi.available;
-	const char *text;
+	char buf[WIFI_SSID_MAX + 32];
 
 #ifndef CONFIG_WIFI
 	there = false;
@@ -384,15 +384,8 @@ static void update_wifi(struct quick *q, const struct gui_ctx *c)
 	q->wifi_on = c->wifi.enabled && c->wifi.link != WIFI_OFF;
 	if (!there)
 		return;
-	if (!q->wifi_on)
-		text = tr(S_WIFI_OFF);
-	else if (c->wifi.link == WIFI_CONNECTED)
-		text = c->wifi.ssid;
-	else if (c->wifi.link == WIFI_CONNECTING)
-		text = "...";
-	else
-		text = tr(S_WIFI_DISCONNECTED);
-	ui_set_text(r->value, text);
+	ui_wifi_state(c, buf, sizeof(buf));	/* the words of the Wi-Fi screen (B4) */
+	ui_set_text(r->value, buf);
 }
 
 /* Off, on, the device connected (how many, more than one); with an adapter
@@ -401,8 +394,7 @@ static void update_bt(struct quick *q, const struct gui_ctx *c)
 {
 	struct qrow *r = &q->rows[Q_BT];
 	bool there = c->bt.available && c->bt.adapter;
-	char what[64], text[80];
-	const char *t = tr(S_ON);
+	char text[96];
 
 #ifndef CONFIG_SCREEN_BLUETOOTH
 	there = false;
@@ -410,17 +402,7 @@ static void update_bt(struct quick *q, const struct gui_ctx *c)
 	lv_obj_set_hidden(r->obj, !there);
 	if (!there)
 		return;
-	if (!c->bt.enabled || !c->bt.powered) {
-		t = tr(S_OFF);
-	} else if (c->bt.connected > 1) {
-		snprintf(what, sizeof(what), tr(S_BT_CONNECTED_N_FMT), c->bt.connected);
-		t = what;
-	} else {
-		for (int i = 0; i < c->bt.count; i++)
-			if (c->bt.devs[i].connected)
-				t = c->bt.devs[i].name;
-	}
-	snprintf(text, sizeof(text), "%s", t);
+	ui_bt_state(c, text, sizeof(text));	/* the words and icons of the Bluetooth screen (B4) */
 	ui_set_text(r->value, text);
 }
 

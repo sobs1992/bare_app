@@ -60,6 +60,8 @@ extern const struct widget_ops home_screen, settings_screen, input_test_screen, 
 	game_screen, wifi_screen, wifi_key_screen, usb_disk_screen, controls_screen, motion_screen,
 	options_screen, library_screen, files_screen, tasks_screen, media_screen, battery_screen,
 	bluetooth_screen, update_screen, install_screen, memcal_screen, web_screen;
+/* NOTIFY_WIFI_WRONG_KEY: the Wi-Fi screen, if up, says it in the network's row */
+void wifi_screen_wrong_key(void);
 /* A game screen is up: it says a low battery itself (screens/game.c) */
 bool game_screen_battery(void);
 /* NOTIFY_GAME_HEAL for the game's screen: enum game_heal_result, what was done */
@@ -73,6 +75,57 @@ void home_game_ended(void);
 /* The quick menu's "Close the game": the game minimised, home asks whether
  * to close it (on its tile, as X there); Cancel goes back to the game */
 void home_close_game_ask(void);
+
+/* widgets/keyboard.c: the one on-screen keyboard (invariant 9). The owner
+ * gives it its gamepad input (ui_kb_input(): true if used); done(ud, text)
+ * on F1, Start or the done key (the owner closes it if it takes the text),
+ * cancel(ud) on B. ui_kb_open(): a panel over the whole screen with the
+ * header (symbol, title), the field, the keys, the footer; ui_kb_open_for():
+ * the keys and the footer at the bottom for a text of the owner's (the
+ * editor's, multiline: the done key makes a new line), ui_kb_height() high.
+ * secret: the text not in the log (a Wi-Fi key) */
+struct ui_kb_cfg {
+	const char *symbol, *title, *placeholder, *text;
+	const char *done_text, *cancel_text;	/* the footer's, NULL: OK, Cancel */
+	int max_len;
+	bool multiline, secret;
+	void (*done)(void *ud, const char *text);
+	void (*cancel)(void *ud);
+	void *ud;
+};
+struct ui_kb;
+struct ui_kb *ui_kb_open(lv_obj_t *scr, const struct ui_kb_cfg *cfg);
+struct ui_kb *ui_kb_open_for(lv_obj_t *scr, lv_obj_t *ta, const struct ui_kb_cfg *cfg);
+bool ui_kb_input(struct ui_kb *kb, const struct gp_event *ev);
+lv_obj_t *ui_kb_textarea(struct ui_kb *kb);
+void ui_kb_close(struct ui_kb *kb);
+/* its objects deleted with the screen already (a widget's deinit) */
+void ui_kb_forget(struct ui_kb *kb);
+int32_t ui_kb_height(void);
+int32_t ui_kb_row_h(void);
+int32_t ui_kb_keys_h(void);
+#define UI_KB_ROW_CELLS 1.75f	/* a row of keys at most this many cells high */
+
+/* widgets/padmap.c: the device drawn (B7) for the controls: its buttons
+ * (GP_BIT), sticks; labels beside it or none (a small screen). A control:
+ * a gp_button, UI_PADMAP_LSTICK, UI_PADMAP_RSTICK. kept: bare_app's, grey */
+#define UI_PADMAP_LSTICK GP_COUNT
+#define UI_PADMAP_RSTICK (GP_COUNT + 1)
+lv_obj_t *ui_padmap_create(lv_obj_t *parent, uint32_t buttons, bool left_stick, bool right_stick, bool labels);
+void ui_padmap_label(lv_obj_t *pm, int ctl, const char *text, bool kept);
+void ui_padmap_focus(lv_obj_t *pm, int ctl);
+bool ui_padmap_where(lv_obj_t *pm, int ctl, lv_area_t *out);
+
+/* widgets/covers.c: covers made for a tile once (B9): size x size, round
+ * corners of radius. ui_cover_make(): decodes and scales one now (false: no
+ * room); ui_cover_get(): the picture, NULL not made (or not decoded);
+ * ui_cover_known(): made or tried; ui_covers_screen(): a screen of tiles
+ * is built (what it takes stays); ui_covers_drop(): all of them go */
+bool ui_cover_make(const char *path, int32_t size, int32_t radius);
+const lv_image_dsc_t *ui_cover_get(const char *path, int32_t size, int32_t radius);
+bool ui_cover_known(const char *path, int32_t size, int32_t radius);
+void ui_covers_screen(void);
+void ui_covers_drop(void);
 
 /* widgets/console.c: what every screen shares (the grid: lvgl_view.h) */
 /* A new screen: the background, the header with symbol and title, a line under it */
@@ -102,8 +155,20 @@ enum ui_row_kind {
  * UI fonts by tools/gen_font.py --icons; Montserrat alone has none */
 #ifdef CONFIG_UI_FONT_CYRILLIC
 #define UI_SYMBOL_GAMEPAD "\xEF\x84\x9B"
+/* the same way (B-2): headphones U+F025, a lock U+F023, a pointer U+F245,
+ * a phone U+F10B, a laptop U+F109 */
+#define UI_SYMBOL_HEADPHONES "\xEF\x80\xA5"
+#define UI_SYMBOL_LOCK "\xEF\x80\xA3"
+#define UI_SYMBOL_POINTER "\xEF\x89\x85"
+#define UI_SYMBOL_PHONE "\xEF\x84\x8B"
+#define UI_SYMBOL_LAPTOP "\xEF\x84\x89"
 #else
 #define UI_SYMBOL_GAMEPAD LV_SYMBOL_KEYBOARD
+#define UI_SYMBOL_HEADPHONES LV_SYMBOL_AUDIO
+#define UI_SYMBOL_LOCK LV_SYMBOL_EYE_CLOSE
+#define UI_SYMBOL_POINTER LV_SYMBOL_GPS
+#define UI_SYMBOL_PHONE LV_SYMBOL_CALL
+#define UI_SYMBOL_LAPTOP LV_SYMBOL_DRIVE
 #endif
 /* The sound (B1, one code for the settings and the quick menu): the volume
  * of the output heard now (-1: none to set), whether the output can be
@@ -119,6 +184,16 @@ lv_color_t ui_value_color(enum ui_row_kind kind);
  * dots if longer (B12: a value never goes under the name, except
  * information that must be read whole) */
 void ui_value_one_line(lv_obj_t *value);
+/* B4: Wi-Fi's and Bluetooth's state in words (settings, quick menu, their
+ * screens): "Off", the network, "Connecting…"; "On", the device (its kind's
+ * icon before its name), "connected: 2" */
+void ui_wifi_state(const struct gui_ctx *c, char *buf, size_t size);
+void ui_bt_state(const struct gui_ctx *c, char *buf, size_t size);
+const char *ui_bt_kind_symbol(enum bt_kind k);
+/* A group's caption in a list (a spinner after it, hidden), the empty
+ * list's words in the middle of the body under its first row */
+lv_obj_t *ui_group_create(lv_obj_t *list, lv_obj_t **text, lv_obj_t **spinner);
+lv_obj_t *ui_empty_create(lv_obj_t *screen, lv_obj_t **title, lv_obj_t **detail);
 void console_row_info(lv_obj_t *row);
 void console_row_disabled(lv_obj_t *row, bool off);
 /* A button as printed on the device: arrows, "A", "L1", "Select", "F1"; GP_NONE a dash */

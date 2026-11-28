@@ -8,18 +8,11 @@
 #include "core/util.h"
 
 #define TAG "lvgl"
-#define TOAST_MS 2500
-#define OSD_MS 1500
 #define FOCUS_WIDTH 3
 #define FOCUS_PAD 3
 
 static lv_display_t *disp;
 static lv_style_t focus_style;
-static struct {
-	lv_obj_t *box, *sink, *icon, *bar, *value;
-	lv_timer_t *timer;
-} osd;
-static lv_obj_t *hold_box;
 
 static uint32_t tick(void)
 {
@@ -29,43 +22,6 @@ static uint32_t tick(void)
 static void log_cb(lv_log_level_t level, const char *buf)
 {
 	LOGI(TAG, "%s%s", level >= LV_LOG_LEVEL_WARN ? "! " : "", buf);
-}
-
-static void toast_done(lv_timer_t *t)
-{
-	lv_obj_delete(lv_timer_get_user_data(t));
-}
-
-void ui_toast(const char *text)
-{
-	lv_obj_t *box = lv_label_create(lv_layer_top());
-	int32_t max = lv_obj_get_width(lv_layer_top()) - 2 * ui_margin();
-	lv_point_t size;
-	lv_timer_t *t;
-
-	lv_obj_set_style_bg_opa(box, LV_OPA_90, 0);
-	lv_obj_set_style_bg_color(box, lv_color_hex(0x30343c), 0);
-	lv_obj_set_style_radius(box, ui_px(8), 0);
-	lv_obj_set_style_pad_all(box, ui_px(10), 0);
-	lv_obj_set_style_text_font(box, UI_FONT_MID, 0);
-	/* a long one in lines within the screen's margins: the width set, so
-	 * that the height is the lines' (a max_width alone sized it for the
-	 * unwrapped text and cut the third line off) */
-	lv_text_get_size(&size, text, UI_FONT_MID, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-	if (size.x + 2 * ui_px(10) > max)
-		lv_obj_set_width(box, max);
-	lv_obj_set_style_text_align(box, LV_TEXT_ALIGN_CENTER, 0);
-	lv_label_set_text(box, text);
-	lv_obj_align(box, LV_ALIGN_BOTTOM_MID, 0, -footer_height());
-	t = lv_timer_create(toast_done, TOAST_MS, box);
-	lv_timer_set_repeat_count(t, 1);
-}
-
-static void osd_done(lv_timer_t *t)
-{
-	(void)t;
-	lv_obj_delete(osd.box);
-	memset(&osd, 0, sizeof(osd));	/* the one-shot timer deletes itself */
 }
 
 const char *ui_volume_symbol(int percent)
@@ -298,79 +254,86 @@ void ui_volume_icon_set(lv_obj_t *icon, int percent)
 	lv_obj_invalidate(icon);
 }
 
-void ui_volume_osd(int percent, enum audio_sink sink)
+/*
+ * A Wi-Fi network's signal (B4): the Wi-Fi symbol's shape in four steps, a
+ * dot and three arcs over it, drawn as wide as the icon slot and as high
+ * as the Wi-Fi glyph; the steps lit by the signal, the rest dim (as the
+ * volume icon's arcs). The icon's user data: steps lit + 1.
+ */
+int ui_wifi_bars(int signal)
 {
-	static const enum str_id sink_names[AUDIO_SINK_COUNT] = {
-		[AUDIO_SINK_SPEAKER] = S_OUT_SPEAKER, [AUDIO_SINK_HEADPHONES] = S_OUT_HEADPHONES,
-		[AUDIO_SINK_BT] = S_BT,
-	};
+	return signal >= 70 ? 4 : signal >= 45 ? 3 : signal >= 20 ? 2 : 1;
+}
 
-	if (!osd.box) {
-		osd.box = lv_obj_create(lv_layer_top());
-		lv_obj_remove_style_all(osd.box);
-		lv_obj_set_size(osd.box, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-		lv_obj_set_style_bg_opa(osd.box, LV_OPA_90, 0);
-		lv_obj_set_style_bg_color(osd.box, lv_color_hex(0x30343c), 0);
-		lv_obj_set_style_radius(osd.box, ui_px(8), 0);
-		lv_obj_set_style_pad_all(osd.box, ui_px(10), 0);
-		lv_obj_set_style_pad_column(osd.box, ui_px(12), 0);
-		lv_obj_set_flex_flow(osd.box, LV_FLEX_FLOW_ROW);
-		lv_obj_set_flex_align(osd.box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
-				      LV_FLEX_ALIGN_CENTER);
-		/* which volume it is: the speaker's, the headphones', Bluetooth's */
-		osd.sink = lv_label_create(osd.box);
-		lv_obj_set_style_text_font(osd.sink, UI_FONT_MID, 0);
-		lv_obj_set_style_text_color(osd.sink, UI_COLOR_DIM, 0);
-		/* as wide at every level */
-		osd.icon = ui_volume_icon_create(osd.box, UI_FONT_MID);
-		osd.bar = lv_bar_create(osd.box);
-		lv_obj_set_size(osd.bar, ui_px(180), ui_px(10));
-		osd.value = lv_label_create(osd.box);
-		lv_obj_set_style_text_font(osd.value, UI_FONT_MID, 0);
-		lv_obj_set_width(osd.value, ui_px(56));
-		lv_obj_align(osd.box, LV_ALIGN_TOP_MID, 0, ui_header_h() + ui_px(8));
-		osd.timer = lv_timer_create(osd_done, OSD_MS, NULL);
-		lv_timer_set_repeat_count(osd.timer, 1);
-	} else {
-		lv_timer_reset(osd.timer);
+static void on_wifi_draw(lv_event_t *e)
+{
+	lv_obj_t *box = lv_event_get_current_target_obj(e);
+	lv_layer_t *layer = lv_event_get_layer(e);
+	const lv_font_t *font = lv_obj_get_style_text_font(box, 0);
+	int lit = (int)(intptr_t)lv_obj_get_user_data(box) - 1;
+	struct vol_geom v = vol_geom(box, font);
+	lv_color_t on = lv_obj_get_style_text_color(box, 0), dim = lv_color_hex(0x4a505c);
+	lv_area_t a;
+	float cx, cy, w = LV_MAX(v.u * 1.6f, 1.5f);
+	static const float radius[3] = { 4.6f, 8.4f, 12.2f };
+
+	lv_obj_get_coords(box, &a);
+	cx = (a.x1 + a.x2 + 1) / 2.0f;
+	cy = v.y0 + 14.0f * v.u;	/* the dot's middle: near the glyph's bottom */
+	{
+		lv_draw_rect_dsc_t d;
+		float r = 1.5f * v.u;
+		lv_area_t dot = { (int32_t)(cx - r + 0.5f), (int32_t)(cy - r + 0.5f), (int32_t)(cx + r + 0.5f) - 1,
+				  (int32_t)(cy + r + 0.5f) - 1 };
+
+		lv_draw_rect_dsc_init(&d);
+		d.bg_color = lit >= 1 ? on : dim;
+		d.radius = LV_RADIUS_CIRCLE;
+		lv_draw_rect(layer, &d, &dot);
 	}
-	ui_set_text(osd.sink, tr(sink_names[sink < AUDIO_SINK_COUNT ? sink : AUDIO_SINK_SPEAKER]));
-	ui_volume_icon_set(osd.icon, percent);
-	lv_bar_set_value(osd.bar, percent, LV_ANIM_OFF);
-	lv_label_set_text_fmt(osd.value, "%d%%", percent);
+	for (int i = 0; i < 3; i++) {
+		lv_draw_arc_dsc_t d;
+
+		lv_draw_arc_dsc_init(&d);
+		d.center.x = (int32_t)(cx + 0.5f);
+		d.center.y = (int32_t)(cy + 0.5f);
+		d.radius = (uint16_t)(radius[i] * v.u + w / 2 + 0.5f);
+		d.width = (int32_t)(w + 0.5f);
+		d.start_angle = 225;
+		d.end_angle = 315;
+		d.rounded = 1;
+		d.color = lit >= i + 2 ? on : dim;
+		lv_draw_arc(layer, &d);
+	}
+}
+
+lv_obj_t *ui_wifi_icon_create(lv_obj_t *parent, const lv_font_t *font)
+{
+	lv_obj_t *box = lv_obj_create(parent);
+
+	lv_obj_remove_style_all(box);
+	lv_obj_set_style_text_font(box, font, 0);
+	lv_obj_set_size(box, ui_icon_slot_w(font), lv_font_get_line_height(font));
+	lv_obj_set_scrollable(box, false);
+	lv_obj_set_clickable(box, false);
+	lv_obj_add_event_cb(box, on_wifi_draw, LV_EVENT_DRAW_MAIN, NULL);
+	lv_obj_set_user_data(box, (void *)(intptr_t)5);
+	return box;
+}
+
+void ui_wifi_icon_set(lv_obj_t *icon, int bars)
+{
+	if ((int)(intptr_t)lv_obj_get_user_data(icon) == bars + 1)
+		return;
+	lv_obj_set_user_data(icon, (void *)(intptr_t)(bars + 1));
+	lv_obj_invalidate(icon);
 }
 
 /* The quit combo or the power key is held: the bar fills up until it acts;
  * ms 0: let go, or done */
 static void hold(enum str_id text, int ms)
 {
-	lv_obj_t *label, *bar;
-
-	if (hold_box)
-		lv_obj_delete(hold_box);
-	hold_box = NULL;
-	if (ms <= 0)
-		return;
-	hold_box = lv_obj_create(lv_layer_top());
-	lv_obj_remove_style_all(hold_box);
-	lv_obj_set_size(hold_box, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-	lv_obj_set_style_bg_opa(hold_box, LV_OPA_90, 0);
-	lv_obj_set_style_bg_color(hold_box, lv_color_hex(0x30343c), 0);
-	lv_obj_set_style_text_color(hold_box, lv_color_white(), 0);
-	lv_obj_set_style_radius(hold_box, ui_px(8), 0);
-	lv_obj_set_style_pad_all(hold_box, ui_px(14), 0);
-	lv_obj_set_style_pad_row(hold_box, ui_px(12), 0);
-	lv_obj_set_flex_flow(hold_box, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(hold_box, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
-			      LV_FLEX_ALIGN_CENTER);
-	label = lv_label_create(hold_box);
-	lv_obj_set_style_text_font(label, UI_FONT_MID, 0);
-	lv_label_set_text_fmt(label, LV_SYMBOL_POWER "  %s", tr(text));
-	bar = lv_bar_create(hold_box);
-	lv_obj_set_size(bar, ui_px(240), ui_px(10));
-	lv_obj_set_style_anim_duration(bar, ms, 0);
-	lv_bar_set_value(bar, 100, LV_ANIM_ON);
-	lv_obj_center(hold_box);
+	ui_note_hold(LV_SYMBOL_POWER, tr(text), ms);
 }
 
 /*
@@ -478,18 +441,15 @@ static void backend_notify(const struct gui_notify *n)
 		if (game_screen_battery())
 			return;	/* the game's screen warns in its own way */
 #endif
-		lv_snprintf(text, sizeof(text), "%s  ", LV_SYMBOL_WARNING);
-		lv_snprintf(text + strlen(text), sizeof(text) - strlen(text), tr(S_BATTERY_LOW_FMT),
-			    n->value);
-		break;
+		lv_snprintf(text, sizeof(text), tr(S_BATTERY_LOW_FMT), n->value);
+		ui_note(LV_SYMBOL_BATTERY_EMPTY, UI_NOTE_WARN, text);
+		return;
 	case NOTIFY_CHARGER:
-		if (n->value)
-			lv_snprintf(text, sizeof(text), LV_SYMBOL_CHARGE "  %s", tr(S_CHARGER_CONNECTED));
-		else
-			lv_snprintf(text, sizeof(text), "%s", tr(S_CHARGER_DISCONNECTED));
-		break;
+		ui_note(n->value ? LV_SYMBOL_CHARGE : LV_SYMBOL_BATTERY_FULL, UI_NOTE_INFO,
+			tr(n->value ? S_CHARGER_CONNECTED : S_CHARGER_DISCONNECTED));
+		return;
 	case NOTIFY_VOLUME:
-		ui_volume_osd(NOTIFY_VOLUME_PERCENT(n->value), NOTIFY_VOLUME_SINK(n->value));
+		ui_note_volume(NOTIFY_VOLUME_PERCENT(n->value), NOTIFY_VOLUME_SINK(n->value));
 		return;
 	case NOTIFY_QUIT_HOLD:
 		hold(S_QUIT_HOLD, n->value);
@@ -513,46 +473,47 @@ static void backend_notify(const struct gui_notify *n)
 #endif
 		return;
 	case NOTIFY_WIFI_CONNECTED:
-		lv_snprintf(text, sizeof(text), LV_SYMBOL_WIFI "  %s", tr(S_WIFI_JOINED));
-		break;
+		ui_note(LV_SYMBOL_WIFI, UI_NOTE_OK, tr(S_WIFI_JOINED));
+		return;
 	case NOTIFY_WIFI_WRONG_KEY:
-		lv_snprintf(text, sizeof(text), LV_SYMBOL_WARNING "  %s", tr(S_WIFI_WRONG_KEY));
-		break;
+#ifdef CONFIG_SCREEN_WIFI
+		wifi_screen_wrong_key();
+#endif
+		ui_note(LV_SYMBOL_WARNING, UI_NOTE_WARN, tr(S_WIFI_WRONG_KEY));
+		return;
 	case NOTIFY_WIFI_FAILED:
-		lv_snprintf(text, sizeof(text), LV_SYMBOL_WARNING "  %s", tr(S_WIFI_FAILED));
-		break;
+		ui_note(LV_SYMBOL_WARNING, UI_NOTE_WARN, tr(S_WIFI_FAILED));
+		return;
 	case NOTIFY_BT_PAIRED:
 	case NOTIFY_BT_CONNECTED:
-		lv_snprintf(text, sizeof(text), LV_SYMBOL_BLUETOOTH "  ");
-		lv_snprintf(text + strlen(text), sizeof(text) - strlen(text),
-			    tr(n->kind == NOTIFY_BT_PAIRED ? S_BT_PAIRED_FMT :
-			       n->value ? S_BT_CONNECTED_FMT : S_BT_DISCONNECTED_FMT), n->str);
-		break;
+		/* what happened, the device under it (a name: never cut short) */
+		ui_note_full(LV_SYMBOL_BLUETOOTH, n->value || n->kind == NOTIFY_BT_PAIRED ? UI_NOTE_OK : UI_NOTE_INFO,
+			     tr(n->kind == NOTIFY_BT_PAIRED ? S_STATE_PAIRED : n->value ? S_STATE_CONNECTED
+											    : S_NOTE_DISCONNECTED),
+			     n->str, 0);
+		return;
 	case NOTIFY_BT_FAILED: {
 		int err = NOTIFY_BT_FAIL_ERROR(n->value);
 		bool pairing = NOTIFY_BT_FAIL_PAIRING(n->value);
 
-		lv_snprintf(text, sizeof(text), LV_SYMBOL_WARNING "  ");
-		lv_snprintf(text + strlen(text), sizeof(text) - strlen(text),
-			    tr(err == BT_ERR_NO_ANSWER ? S_BT_NO_ANSWER_FMT :
-			       err == BT_ERR_REFUSED ? S_BT_REFUSED_FMT :
-			       pairing ? S_BT_PAIR_FAILED_FMT : S_BT_CONNECT_FAILED_FMT), n->str);
-		break;
+		ui_note_full(LV_SYMBOL_WARNING, UI_NOTE_WARN,
+			     tr(err == BT_ERR_NO_ANSWER ? S_NOTE_NO_ANSWER : err == BT_ERR_REFUSED ? S_NOTE_REFUSED :
+				pairing ? S_NOTE_PAIR_FAILED : S_NOTE_CONNECT_FAILED), n->str, 0);
+		return;
 	}
 	case NOTIFY_UPDATE_FAILED:
-		lv_snprintf(text, sizeof(text), LV_SYMBOL_WARNING "  %s", tr(S_UPD_LAST_FAILED));
-		break;
+		ui_note_full(LV_SYMBOL_WARNING, UI_NOTE_WARN, tr(S_UPD_LAST_FAILED), tr(S_UPD_LAST_FAILED_WHY), 6000);
+		return;
 	case NOTIFY_REPORT:
-		if (n->value)
-			lv_snprintf(text, sizeof(text), LV_SYMBOL_OK "  %s\n%s",
-				    tr(n->value == 1 ? S_REPORT_SAVED : S_REPORT_SAVED_DATA), n->str);
+		if (n->value)	/* where: a path to read, under it */
+			ui_note_full(LV_SYMBOL_OK, UI_NOTE_OK, tr(n->value == 1 ? S_REPORT_SAVED : S_REPORT_SAVED_DATA),
+				     n->str, 6000);
 		else
-			lv_snprintf(text, sizeof(text), LV_SYMBOL_WARNING "  %s", tr(S_REPORT_FAILED));
-		break;
+			ui_note(LV_SYMBOL_WARNING, UI_NOTE_WARN, tr(S_REPORT_FAILED));
+		return;
 	default:
 		return;
 	}
-	ui_toast(text);
 }
 
 static int backend_process(void)
@@ -564,11 +525,11 @@ static int backend_process(void)
 
 static void backend_deinit(void)
 {
+	ui_note_deinit();
 	screens_deinit();
 	ui_list_deinit();
 	port_input_deinit();
 	lv_deinit();
-	memset(&osd, 0, sizeof(osd));
 	lv_style_reset(&focus_style);
 	disp = NULL;
 }

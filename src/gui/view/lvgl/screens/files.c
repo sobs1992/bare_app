@@ -17,15 +17,17 @@
  * a directory counted alone shows its size in its row from then on. The games card is mounted read-only: a job
  * that writes there asks first (once while the screen is open) and the
  * card is writable only while it runs (files_job_on_card()); a file of the
- * card is edited as any other. Names are typed on the on-screen keyboard
- * (the D-pad walks its keys, A types, X erases) or on a USB keyboard.
+ * card is edited as any other. Names are typed on the one on-screen
+ * keyboard (widgets/keyboard.c: its field and keys over the screen) or on
+ * a USB keyboard.
  *
  * The editor takes a text file of up to EDIT_MAX bytes in UTF-8, or in
  * Windows-1251 (files_text_encoding(): the Russian games' files; the title
  * says "CP1251", it is saved in it again, a character it has no byte for
  * is refused); another one it does not open, saying why (B11: no letter
  * lost without a word). The D-pad moves the
- * cursor, A a new line, X erases, Y shows the keyboard, F1 saves, B closes
+ * cursor, A a new line, X erases, Y shows the keyboard (the same keyboard,
+ * its keys under the text: B puts them away), F1 saves, B closes
  * (asking to save the changes); a USB keyboard types as on a computer
  * (Ctrl+S saves, Esc closes). The panels draw only the rows on the screen,
  * however long the directory is, and read their directory again when it
@@ -108,7 +110,7 @@ struct files {
 	char media[PATH_MAX];		/* the file for the viewer */
 	bool card_ok;			/* yes to that, while the screen is open */
 	/* a name typed */
-	lv_obj_t *name_box, *name_ta, *kb, *kb_hint;
+	struct ui_kb *kb;		/* the keyboard: a name, or the editor's */
 	enum files_op name_op;		/* MKDIR, MKFILE, RENAME */
 	bool shift;			/* a USB keyboard's Shift, Ctrl */
 	bool ctrl;
@@ -588,70 +590,6 @@ static void cursor_show(lv_obj_t *ta)
 	lv_obj_set_style_anim_duration(ta, 0, LV_PART_CURSOR | LV_STATE_FOCUSED);
 	lv_obj_add_state(ta, LV_STATE_FOCUSED);
 	lv_textarea_set_cursor_pos(ta, lv_textarea_get_cursor_pos(ta));
-}
-
-static void on_kb_event(lv_event_t *e);
-
-/* The keyboard for ta, or hidden from it (ta keeps its cursor: the keyboard
- * takes the focused state away from the text it leaves, and gives it to the
- * one it gets, cursor_show() then again for the steady cursor); its hint above it
- * for the editor (a name's box has the hint inside) */
-static void kb_show(struct files *f, lv_obj_t *ta, bool show)
-{
-	if (show && !f->kb) {
-		f->kb = lv_keyboard_create(f->scr);
-		lv_obj_set_style_text_font(f->kb, UI_FONT_MID, 0);
-		lv_obj_set_size(f->kb, LV_PCT(100), lv_display_get_vertical_resolution(NULL) * 45 / 100);
-		lv_obj_align(f->kb, LV_ALIGN_BOTTOM_MID, 0, -footer_height());
-		ui_focus_style(f->kb);
-		lv_group_remove_obj(f->kb);	/* the screen drives it (on_input) */
-		/* as if focused by keys: the chosen key is lit */
-		lv_obj_add_state(f->kb, LV_STATE_FOCUSED | LV_STATE_FOCUS_KEY);
-		lv_obj_set_style_bg_color(f->kb, UI_COLOR_ACCENT, LV_PART_ITEMS | LV_STATE_FOCUSED);
-		lv_obj_set_style_bg_color(f->kb, UI_COLOR_ACCENT, LV_PART_ITEMS | LV_STATE_FOCUS_KEY);
-		lv_obj_set_style_bg_opa(f->kb, LV_OPA_COVER, LV_PART_ITEMS | LV_STATE_FOCUSED);
-		lv_obj_set_style_bg_opa(f->kb, LV_OPA_COVER, LV_PART_ITEMS | LV_STATE_FOCUS_KEY);
-		lv_obj_set_style_text_color(f->kb, COLOR_ROW_INK, LV_PART_ITEMS | LV_STATE_FOCUSED);
-		lv_obj_set_style_text_color(f->kb, COLOR_ROW_INK, LV_PART_ITEMS | LV_STATE_FOCUS_KEY);
-		lv_buttonmatrix_set_selected_button(f->kb, 1);	/* "q", not the mode key */
-		/* its own OK and hide keys */
-		lv_obj_add_event_cb(f->kb, on_kb_event, LV_EVENT_READY, f);
-		lv_obj_add_event_cb(f->kb, on_kb_event, LV_EVENT_CANCEL, f);
-		f->kb_hint = text(f->scr, UI_FONT_SMALL, UI_COLOR_DIM);
-		lv_label_set_text(f->kb_hint, tr(S_FILES_KB_HINT));
-		lv_obj_align_to(f->kb_hint, f->kb, LV_ALIGN_OUT_TOP_LEFT, ui_margin(), -ui_px(2));
-	}
-	if (f->kb) {
-		lv_keyboard_set_textarea(f->kb, show ? ta : NULL);
-		lv_obj_set_hidden(f->kb, !show);
-		if (ta)
-			cursor_show(ta);
-		lv_obj_set_hidden(f->kb_hint, !show || f->mode == M_NAME || f->name_box);
-		if (show) {
-			lv_obj_move_foreground(f->kb);
-			/* on "q" each time: not on the hide key it was left on */
-			lv_buttonmatrix_set_selected_button(f->kb, 1);
-		}
-	}
-}
-
-/* A button on the keyboard: the D-pad walks its keys, A presses one (the
- * keyboard's own handler types it, switches the letters...) */
-static void kb_button(struct files *f, enum gp_button b)
-{
-	uint32_t key = b == GP_UP ? LV_KEY_UP : b == GP_DOWN ? LV_KEY_DOWN : b == GP_LEFT ? LV_KEY_LEFT
-		     : b == GP_RIGHT ? LV_KEY_RIGHT : 0;
-
-	if (key) {
-		lv_obj_send_event(f->kb, LV_EVENT_KEY, &key);
-		return;
-	}
-	if (b == GP_A) {
-		uint32_t sel = lv_buttonmatrix_get_selected_button(f->kb);
-
-		if (sel != LV_BUTTONMATRIX_BUTTON_NONE)
-			lv_obj_send_event(f->kb, LV_EVENT_VALUE_CHANGED, &sel);
-	}
 }
 
 /* ---- jobs --------------------------------------------------------------- */
@@ -1277,50 +1215,50 @@ static void menu_choose(struct files *f)
 
 static void name_hide(struct files *f)
 {
-	statusbar_set_title(f->bar, LV_SYMBOL_DIRECTORY, tr(S_FILES));
 	view_input_keys(f, f->ed != NULL);
-	kb_show(f, NULL, false);
-	if (f->name_box)
-		lv_obj_delete(f->name_box);
-	f->name_box = f->name_ta = NULL;
+	ui_kb_close(f->kb);
+	f->kb = NULL;
+}
+
+static void name_done(struct files *f, const char *typed);
+
+static void on_name_done(void *ud, const char *text)
+{
+	name_done(ud, text);
+}
+
+static void on_name_cancel(void *ud)
+{
+	struct files *f = ud;
+
+	name_hide(f);
+	set_mode(f, M_PANELS);
 }
 
 static void name_ask(struct files *f, enum files_op op, const char *start)
 {
-	lv_obj_t *l;
+	struct ui_kb_cfg cfg = {
+		.symbol = LV_SYMBOL_EDIT,
+		.title = tr(op == FILES_RENAME ? S_FILES_RENAME : op == FILES_MKDIR ? S_FILES_NEW_DIR : S_FILES_NEW_FILE),
+		.placeholder = tr(S_FILES_NAME), .text = start, .max_len = FILES_NAME_MAX - 1,
+		.done = on_name_done, .cancel = on_name_cancel, .ud = f,
+	};
 
 	f->name_op = op;
-	/* what is done in the header: the box stays small above the keyboard */
-	statusbar_set_title(f->bar, LV_SYMBOL_EDIT, tr(op == FILES_RENAME ? S_FILES_RENAME
-						     : op == FILES_MKDIR ? S_FILES_NEW_DIR : S_FILES_NEW_FILE));
-	f->name_box = dialog_box(f, lv_display_get_horizontal_resolution(NULL) - 2 * ui_margin());
-	lv_obj_set_style_pad_all(f->name_box, ui_px(6), 0);
-	lv_obj_set_style_pad_row(f->name_box, ui_px(3), 0);
-	lv_obj_align(f->name_box, LV_ALIGN_TOP_MID, 0, ui_header_h() + ui_px(4));
-	f->name_ta = lv_textarea_create(f->name_box);
-	lv_group_remove_obj(f->name_ta);
-	lv_textarea_set_one_line(f->name_ta, true);
-	lv_textarea_set_max_length(f->name_ta, FILES_NAME_MAX - 1);
-	lv_textarea_set_placeholder_text(f->name_ta, tr(S_FILES_NAME));
-	lv_obj_set_style_text_font(f->name_ta, UI_FONT_MID, 0);
-	lv_obj_set_width(f->name_ta, LV_PCT(100));
-	lv_textarea_set_text(f->name_ta, start);
-	cursor_show(f->name_ta);
-	l = text(f->name_box, UI_FONT_SMALL, UI_COLOR_DIM);
-	lv_label_set_text(l, tr(S_FILES_KB_HINT));
-	kb_show(f, f->name_ta, true);
+	ui_kb_close(f->kb);
+	f->kb = ui_kb_open(f->scr, &cfg);
 	view_input_keys(f, true);
 	set_mode(f, M_NAME);
 }
 
-static void name_done(struct files *f)
+static void name_done(struct files *f, const char *typed)
 {
 	struct panel *p = &f->p[f->active];
 	const struct file_entry *e = entry_of(p, p->cur);
-	const char *name = lv_textarea_get_text(f->name_ta);
+	char name[FILES_NAME_MAX];
 	struct files_job *j;
-	char keep[FILES_NAME_MAX];
 
+	snprintf(name, sizeof(name), "%s", typed);	/* the field goes with the keyboard */
 	if (!*name || strchr(name, '/') || !strcmp(name, ".") || !strcmp(name, "..")) {
 		toast_err(*name ? name : "\"\"", EINVAL);
 		return;
@@ -1341,9 +1279,8 @@ static void name_done(struct files *f)
 		return;
 	snprintf(j->name, sizeof(j->name), "%s", name);
 	snprintf(j->dir, sizeof(j->dir), "%s", p->dir);
-	snprintf(keep, sizeof(keep), "%s", name);
 	name_hide(f);
-	post(f, j, keep);
+	post(f, j, name);
 }
 
 /* ---- the editor ------------------------------------------------------------ */
@@ -1371,11 +1308,11 @@ static void on_ta_changed(lv_event_t *e)
 static void editor_layout(struct files *f)
 {
 	lv_area_t a;
-	int32_t kb_h = f->ed_kb ? lv_display_get_vertical_resolution(NULL) * 45 / 100 + lv_font_get_line_height(UI_FONT_SMALL) : 0;
-
 	ui_body_area(&a);
+	if (f->ed_kb)	/* the keys and their footer under the text */
+		a.y2 = lv_display_get_vertical_resolution(NULL) - ui_kb_height() - ui_cell() / 4 - 1;
 	lv_obj_set_pos(f->ed, a.x1, a.y1);
-	lv_obj_set_size(f->ed, lv_area_get_width(&a), LV_MAX(lv_area_get_height(&a) - kb_h, ui_cell() * 2));
+	lv_obj_set_size(f->ed, lv_area_get_width(&a), LV_MAX(lv_area_get_height(&a), ui_cell() * 2));
 }
 
 static void editor_open(struct files *f, const char *path)
@@ -1439,7 +1376,9 @@ static void editor_close(struct files *f)
 {
 	char dir[PATH_MAX];
 
-	kb_show(f, NULL, false);
+	ui_kb_close(f->kb);
+	f->kb = NULL;
+	f->ed_kb = false;
 	if (f->ed)
 		lv_obj_delete(f->ed);
 	f->ed = f->ed_ta = NULL;
@@ -1504,10 +1443,30 @@ static void editor_ask(struct files *f)
 	set_mode(f, M_EDITOR_ASK);
 }
 
+static void editor_kb(struct files *f, bool on);
+
+static void on_editor_kb_done(void *ud, const char *text)
+{
+	(void)text;
+	editor_save(ud, false);	/* F1 saves, the keys stay */
+}
+
+static void on_editor_kb_cancel(void *ud)
+{
+	editor_kb(ud, false);
+}
+
+/* The keyboard's keys under the text, or away (B, Y before) */
 static void editor_kb(struct files *f, bool on)
 {
-	f->ed_kb = on;
-	kb_show(f, f->ed_ta, on);
+	struct ui_kb_cfg cfg = {
+		.done_text = tr(S_EDITOR_SAVE), .cancel_text = tr(S_EDITOR_HIDE), .multiline = true,
+		.done = on_editor_kb_done, .cancel = on_editor_kb_cancel, .ud = f,
+	};
+
+	ui_kb_close(f->kb);
+	f->kb = on ? ui_kb_open_for(f->scr, f->ed_ta, &cfg) : NULL;
+	f->ed_kb = f->kb != NULL;
 	editor_layout(f);
 	hints(f);
 }
@@ -1568,12 +1527,17 @@ static char key_char(int code, bool shift)
 	return (shift ? shifted : plain)[code];
 }
 
-/* A key of a USB keyboard into what has the text (a name, the editor) */
+/* A key of a USB keyboard into what has the text (a name: the keyboard's
+ * field, ui_kb_input(); the editor's text) */
 static void on_key(struct files *f, const struct gp_event *ev)
 {
-	lv_obj_t *ta = f->mode == M_NAME ? f->name_ta : f->mode == M_EDITOR ? f->ed_ta : NULL;
+	lv_obj_t *ta = f->mode == M_EDITOR ? f->ed_ta : NULL;
 	char c;
 
+	if (f->mode == M_NAME && f->kb) {
+		ui_kb_input(f->kb, ev);	/* the keyboard's field */
+		return;
+	}
 	if (ev->code == KEY_LEFTSHIFT || ev->code == KEY_RIGHTSHIFT) {
 		f->shift = ev->pressed;
 		return;
@@ -1591,10 +1555,7 @@ static void on_key(struct files *f, const struct gp_event *ev)
 	}
 	switch (ev->code) {
 	case KEY_ESC:
-		if (f->mode == M_NAME) {
-			name_hide(f);
-			set_mode(f, M_PANELS);
-		} else if (f->ed_modified) {
+		if (f->ed_modified) {
 			editor_ask(f);
 		} else {
 			editor_close(f);
@@ -1602,17 +1563,15 @@ static void on_key(struct files *f, const struct gp_event *ev)
 		return;
 	case KEY_ENTER:
 	case KEY_KPENTER:
-		if (f->mode == M_NAME)
-			name_done(f);
-		else if (!f->ed_readonly)
+		if (!f->ed_readonly)
 			lv_textarea_add_char(ta, '\n');
 		return;
 	case KEY_BACKSPACE:
-		if (f->mode == M_NAME || !f->ed_readonly)
+		if (!f->ed_readonly)
 			lv_textarea_delete_char(ta);
 		return;
 	case KEY_DELETE:
-		if (f->mode == M_NAME || !f->ed_readonly)
+		if (!f->ed_readonly)
 			lv_textarea_delete_char_forward(ta);
 		return;
 	case KEY_LEFT:  lv_textarea_cursor_left(ta); return;
@@ -1644,7 +1603,7 @@ static void on_key(struct files *f, const struct gp_event *ev)
 		break;
 	}
 	c = key_char(ev->code, f->shift);
-	if (c && (f->mode == M_NAME || !f->ed_readonly))
+	if (c && !f->ed_readonly)
 		lv_textarea_add_char(ta, (uint32_t)(unsigned char)c);
 }
 
@@ -1720,20 +1679,7 @@ static void editor_button(struct files *f, enum gp_button b)
 		editor_save(f, false);
 		return;
 	}
-	if (f->ed_kb) {
-		switch (b) {
-		case GP_B:
-		case GP_Y:
-			editor_kb(f, false);
-			return;
-		case GP_X:
-			lv_textarea_delete_char(f->ed_ta);
-			return;
-		default:
-			kb_button(f, b);
-			return;
-		}
-	}
+
 	switch (b) {
 	case GP_UP:    lv_textarea_cursor_up(f->ed_ta); break;
 	case GP_DOWN:  lv_textarea_cursor_down(f->ed_ta); break;
@@ -1792,23 +1738,17 @@ static void on_input(const struct gp_event *ev, void *ud)
 			ask_answer(f, b == GP_A);
 		break;
 	case M_NAME:
-		if (b == GP_B && !ev->repeat) {
-			name_hide(f);
-			set_mode(f, M_PANELS);
-		} else if ((b == GP_F1 || b == GP_START) && !ev->repeat) {
-			name_done(f);
-		} else if (b == GP_X) {
-			lv_textarea_delete_char(f->name_ta);
-		} else {
-			kb_button(f, b);
-		}
+		ui_kb_input(f->kb, ev);
 		break;
 	case M_BUSY:
 		if (b == GP_B && !ev->repeat)
 			gui_action_post(ACT_FILES_CANCEL, 0);
 		break;
 	case M_EDITOR:
-		editor_button(f, b);
+		if (f->ed_kb && f->kb)
+			ui_kb_input(f->kb, ev);	/* the keyboard's own: B puts it away, F1 saves */
+		else
+			editor_button(f, b);
 		break;
 	case M_EDITOR_ASK:
 		if (ev->repeat || (b != GP_A && b != GP_X && b != GP_B))
@@ -1827,23 +1767,6 @@ static void on_input(const struct gp_event *ev, void *ud)
 			set_mode(f, M_PANELS);
 		}
 		break;
-	}
-}
-
-/* The keyboard's own OK and hide keys */
-static void on_kb_event(lv_event_t *e)
-{
-	struct files *f = lv_event_get_user_data(e);
-
-	if (lv_event_get_code(e) == LV_EVENT_READY && f->mode == M_NAME)
-		name_done(f);
-	else if (lv_event_get_code(e) == LV_EVENT_CANCEL) {
-		if (f->mode == M_NAME) {
-			name_hide(f);
-			set_mode(f, M_PANELS);
-		} else if (f->mode == M_EDITOR) {
-			editor_kb(f, false);
-		}
 	}
 }
 
@@ -1990,6 +1913,7 @@ static void files_deinit(void *self)
 
 	keep(f);
 	view_input_release(f);
+	ui_kb_forget(f->kb);	/* its panel goes with the screen */
 	lv_timer_delete(f->watch);
 	if (f->waiting)	/* leaving while it runs: it stops */
 		gui_action_post(ACT_FILES_CANCEL, 0);

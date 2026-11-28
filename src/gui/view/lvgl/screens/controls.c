@@ -11,10 +11,14 @@
  * then the stick's sensitivity for the game (50..200 %, Left and Right by
  * 5 %, X back to 100 %; ACT_SET_STICK_SENS; on top of the device's own of
  * the input test).
- * Each row says what its button is for in the game (game_control_label()
- * of the button it gives the game), each stick's rows what the stick is
- * for; the hint line at the bottom (invariant 11) says it for the row in
- * focus, whole. A value other than the default (the device's button for
+ * The device drawn at the left (widgets/padmap.c, B7): on a big screen
+ * each of its controls says what it does in the game beside it
+ * (game_control_label() of the button it gives the game, the stick's
+ * own), what bare_app keeps (the minimise button, the quick menu, the
+ * volume) in grey; a change of a row changes its label at once. The
+ * control of the row in focus is lit. The hint line at the bottom
+ * (invariant 11) says what the row in focus is for, whole (on a small
+ * screen the drawing has no labels: there it says the action). A value other than the default (the device's button for
  * itself, not inverted, 100 %, the game's gyro) has a dot before it, and X
  * (only there) sets it back (invariant 10).
  *
@@ -34,13 +38,14 @@
 #include "games/game.h"
 #include "gui/action.h"
 
-#define NAME_CELLS 4		/* the device's button */
+#define NAME_CELLS 3		/* the device's button */
+#define VALUE_CELLS 4		/* the game's */
 
 struct controls {
 	struct game_ref game;
 	char key[GAME_KEY_SIZE];
-	lv_obj_t *list, *footer, *reset, *hint;
-	lv_obj_t *rows[GP_COUNT], *values[GP_COUNT], *labels[GP_COUNT];
+	lv_obj_t *list, *footer, *reset, *hint, *pad;	/* pad: the drawing */
+	lv_obj_t *rows[GP_COUNT], *values[GP_COUNT];
 	int8_t shown[GP_COUNT];		/* the button shown in each row, -2 nothing yet */
 	lv_obj_t *axis_rows[GP_AXIS_COUNT], *axis_values[GP_AXIS_COUNT];
 	int8_t axis_shown[GP_AXIS_COUNT];	/* inverted shown: 1, 0, -1 nothing yet */
@@ -148,8 +153,24 @@ static const char *hint_of(const struct controls *c, lv_obj_t *row)
 	return t ? t : "";
 }
 
+/* The control of the drawing a row is about: its button, its stick */
+static int pad_ctl(struct controls *c, lv_obj_t *row)
+{
+	int b = row_button(c, row), a = row_axis(c, row), s = row_stick(c, row);
+
+	if (b >= 0)
+		return b;
+	if (a >= 0)
+		return a / 2 ? UI_PADMAP_RSTICK : UI_PADMAP_LSTICK;
+	if (s >= 0)
+		return s ? UI_PADMAP_RSTICK : UI_PADMAP_LSTICK;
+	return -1;
+}
+
 static void hints(struct controls *c, lv_obj_t *row)
 {
+	if (c->pad)
+		ui_padmap_focus(c->pad, pad_ctl(c, row));
 	if (row && row == c->reset)
 		footer_set(c->footer, "B", tr(S_BACK), "A", tr(S_RESET), NULL);
 	else if (changed(c, row))
@@ -299,19 +320,42 @@ static const char *what(const struct controls *c, int ctl)
 	return l ? l : "";
 }
 
-/* What a row's control does in the game: dim, the rest of the row, cut */
-static lv_obj_t *what_label(lv_obj_t *row)
+/* A row's name: the rest of it, one line, cut */
+static lv_obj_t *name_label(lv_obj_t *row)
 {
 	lv_obj_t *l = lv_label_create(row);
 
 	lv_obj_set_flex_grow(l, 1);
-	lv_obj_set_style_pad_left(l, ui_cell(), 0);
-	lv_obj_set_style_text_color(l, UI_COLOR_DIM, 0);
+	lv_obj_set_style_text_font(l, UI_FONT_MID, 0);
 	lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
-	/* one line: cut, not wrapped */
-	lv_obj_set_height(l, lv_font_get_line_height(lv_obj_get_style_text_font(l, 0)));
-	lv_label_set_text(l, "");
+	lv_obj_set_height(l, lv_font_get_line_height(UI_FONT_MID));
 	return l;
+}
+
+/* The drawing's labels: what each control does in the game now, what
+ * bare_app keeps of them (grey) */
+static void pad_labels(struct controls *c)
+{
+	const struct platform *pf = view_platform();
+	enum gp_button minimize = game_minimize_button(c->game, pf);
+	bool volume = game_trigger_volume(c->game, pf);
+
+	if (!c->pad)
+		return;
+	for (int b = 0; b < GP_COUNT; b++) {
+		int to = c->map.to[b];
+
+		if (c->rows[b])
+			ui_padmap_label(c->pad, b, to == GP_NONE ? ui_button_name(GP_NONE) : what(c, to), false);
+		else if ((int)b == (int)minimize)
+			ui_padmap_label(c->pad, b, tr(S_PAD_MINIMISE), true);
+		else if (pf && (pf->quit_combo & GP_BIT(b)))
+			ui_padmap_label(c->pad, b, tr(S_PAD_QUICK), true);
+		else if (volume && (b == GP_L2 || b == GP_R2))
+			ui_padmap_label(c->pad, b, tr(S_PAD_VOLUME), true);
+	}
+	ui_padmap_label(c->pad, UI_PADMAP_LSTICK, what(c, GAME_STICK_LEFT), false);
+	ui_padmap_label(c->pad, UI_PADMAP_RSTICK, what(c, GAME_STICK_RIGHT), false);
 }
 
 static lv_obj_t *row_new(struct controls *c, lv_group_t *group)
@@ -352,10 +396,26 @@ static void *controls_init(lv_obj_t *parent, lv_obj_t **root)
 	c->list = screen_body(scr);
 	lv_obj_set_style_pad_row(c->list, 0, 0);
 	c->hint = ui_hint_create(scr, c->list);
-	ui_list(c->list);
 	*root = scr;
-	if (!c->game.def)
+	if (!c->game.def) {
+		ui_list(c->list);
 		return c;
+	}
+	{
+		/* the drawing at the left, the list at the right (B7) */
+		uint32_t axes = axes_listed(), present = input_buttons_present();
+		int32_t x = lv_obj_get_style_x(c->list, 0), w = lv_obj_get_style_width(c->list, 0);
+		int32_t pad_w = w * (ui_big() ? 61 : 36) / 100, gap = ui_cell() / 2;
+
+		c->pad = ui_padmap_create(scr, present ? present : GP_BIT(GP_COUNT) - 1,
+					  axes & (GP_BIT(GP_AXIS_LX) | GP_BIT(GP_AXIS_LY)),
+					  axes & (GP_BIT(GP_AXIS_RX) | GP_BIT(GP_AXIS_RY)), ui_big());
+		lv_obj_set_pos(c->pad, x, lv_obj_get_style_y(c->list, 0));
+		lv_obj_set_size(c->pad, pad_w, lv_obj_get_style_height(c->list, 0));
+		lv_obj_set_x(c->list, x + pad_w + gap);
+		lv_obj_set_width(c->list, w - pad_w - gap);
+	}
+	ui_list(c->list);
 
 	listed = buttons_listed(c->game);
 	for (b = 0; b < GP_COUNT; b++) {
@@ -373,10 +433,10 @@ static void *controls_init(lv_obj_t *parent, lv_obj_t **root)
 		lv_obj_set_style_text_color(label, UI_COLOR_DIM, 0);
 		lv_label_set_text(label, "\xc2\xbb");	/* » */
 		c->values[b] = lv_label_create(r);
-		lv_obj_set_style_pad_left(c->values[b], ui_cell(), 0);
-		lv_obj_set_width(c->values[b], (NAME_CELLS + 1) * ui_cell());
+		lv_obj_set_style_pad_left(c->values[b], ui_cell() / 2, 0);
+		lv_obj_set_width(c->values[b], VALUE_CELLS * ui_cell());
 		lv_obj_set_style_text_font(c->values[b], UI_FONT_MID, 0);
-		c->labels[b] = what_label(r);
+		lv_label_set_long_mode(c->values[b], LV_LABEL_LONG_MODE_DOTS);
 	}
 	listed = axes_listed();
 	for (b = 0; b < GP_AXIS_COUNT; b++) {
@@ -386,12 +446,9 @@ static void *controls_init(lv_obj_t *parent, lv_obj_t **root)
 		if (listed & GP_BIT(b)) {
 			r = c->axis_rows[b] = row_new(c, group);
 			lv_obj_add_event_cb(r, on_key, LV_EVENT_KEY, c);
-			label = lv_label_create(r);
-			lv_obj_set_style_text_font(label, UI_FONT_MID, 0);
+			label = name_label(r);
 			lv_label_set_text_fmt(label, "%s: %s", tr(st ? S_RIGHT_STICK : S_LEFT_STICK),
 					      tr(b == GP_AXIS_LX || b == GP_AXIS_RX ? S_INVERT_X : S_INVERT_Y));
-			label = what_label(r);
-			lv_label_set_text(label, what(c, st ? GAME_STICK_RIGHT : GAME_STICK_LEFT));
 			c->axis_values[b] = lv_label_create(r);
 			lv_obj_set_style_text_font(c->axis_values[b], UI_FONT_MID, 0);
 		}
@@ -400,9 +457,7 @@ static void *controls_init(lv_obj_t *parent, lv_obj_t **root)
 			continue;
 		r = c->stick_rows[st] = row_new(c, group);
 		lv_obj_add_event_cb(r, on_key, LV_EVENT_KEY, c);
-		label = lv_label_create(r);
-		lv_obj_set_flex_grow(label, 1);
-		lv_obj_set_style_text_font(label, UI_FONT_MID, 0);
+		label = name_label(r);
 		lv_label_set_text_fmt(label, "%s: %s", tr(st ? S_RIGHT_STICK : S_LEFT_STICK),
 				      tr(S_STICK_SENS));
 		c->stick_values[st] = lv_label_create(r);
@@ -416,17 +471,13 @@ static void *controls_init(lv_obj_t *parent, lv_obj_t **root)
 	}
 	c->gyro_row = row_new(c, group);
 	lv_obj_add_event_cb(c->gyro_row, on_key, LV_EVENT_KEY, c);
-	label = lv_label_create(c->gyro_row);
-	lv_obj_set_flex_grow(label, 1);
-	lv_obj_set_style_text_font(label, UI_FONT_MID, 0);
+	label = name_label(c->gyro_row);
 	lv_label_set_text(label, tr(S_GYRO));
 	c->gyro_value = lv_label_create(c->gyro_row);
 	lv_obj_set_style_text_font(c->gyro_value, UI_FONT_MID, 0);
 	c->sens_row = row_new(c, group);
 	lv_obj_add_event_cb(c->sens_row, on_key, LV_EVENT_KEY, c);
-	label = lv_label_create(c->sens_row);
-	lv_obj_set_flex_grow(label, 1);
-	lv_obj_set_style_text_font(label, UI_FONT_MID, 0);
+	label = name_label(c->sens_row);
 	lv_label_set_text(label, tr(S_GYRO_SENS));
 	c->sens_value = lv_label_create(c->sens_row);
 	lv_obj_set_style_text_font(c->sens_value, UI_FONT_MID, 0);
@@ -456,7 +507,6 @@ static void controls_update(void *self, const struct gui_ctx *ctx, uint32_t chan
 			continue;
 		c->shown[b] = (int8_t)to;
 		ui_set_value(c->values[b], ui_button_name(to), to != b);
-		lv_label_set_text(c->labels[b], what(c, to));
 		lv_obj_set_style_text_color(c->values[b], ui_value_color(UI_ROW_CHOICE), 0);
 	}
 	for (b = 0; b < GP_AXIS_COUNT; b++) {
@@ -497,6 +547,7 @@ static void controls_update(void *self, const struct gui_ctx *ctx, uint32_t chan
 		}
 		lv_obj_set_style_text_color(c->sens_value, ui_value_color(UI_ROW_CHOICE), 0);
 	}
+	pad_labels(c);
 	/* X comes and goes with the mark of the row in focus */
 	if (lv_group_get_focused(c->group) && lv_obj_get_screen(lv_group_get_focused(c->group)) ==
 	    lv_obj_get_screen(c->list))

@@ -1,37 +1,47 @@
 /*
- * Bluetooth (CTX_BT): on/off, the paired devices, the ones nearby. A on a
- * device nearby pairs it (then connects), on a paired one connects or
- * disconnects it; X twice forgets a paired one. Devices are looked for
- * while the screen is open (ACT_BT_DISCOVER).
+ * Bluetooth (CTX_BT), laid out as Wi-Fi's (B4): the switch first, then the
+ * devices in groups with a caption each, "Connected", "Paired" (the others
+ * paired), "Devices nearby" (heard, not paired; a spinner after it while
+ * devices are looked for: all the time the screen is open,
+ * ACT_BT_DISCOVER); a group with nothing in it is not shown. A row: the
+ * device's kind (a pad, headphones, a speaker, a keyboard, a mouse...),
+ * its name, its state in grey at the right ("Connected · 80 %", "Paired",
+ * "Pairing…", "Connecting…"). Nothing to list: what is so in the middle of
+ * the body. The hint line says how to pair what the row in focus is, or
+ * how to forget it.
+ *
+ * A on a device nearby pairs it (then connects), on a paired one connects
+ * or disconnects it; X twice forgets a paired one.
  *
  * Pairing that needs the user (bt.request) puts a box over the list with
  * the code: to type on the keyboard being paired (B cancels), or to
  * compare with the one the device shows (A yes, B no). It has the keys
  * while it is up and goes when the request does.
  *
- * Rows are made once and reused, one set per section; the focus stays on
- * the device it was on when the list changes.
+ * Rows are made once and reused, put in the groups' order each time; the
+ * focus stays on the device it was on when the list changes.
  */
 #include <stdlib.h>
 #include <string.h>
 
 #include "../widget.h"
+#include "core/log.h"
 #include "core/util.h"
 #include "gui/action.h"
 
 #define FORGET_MS 3000		/* X twice within this time */
 
-enum section { PAIRED, NEARBY, SECTIONS };
+enum group { G_CONNECTED, G_PAIRED, G_NEARBY, GROUPS };
 
 struct bt_screen {
-	lv_obj_t *scr, *head, *sw, *status, *footer;
-	lv_obj_t *header[SECTIONS], *empty[SECTIONS];
-	lv_obj_t *rows[SECTIONS][BT_MAX_DEVS], *icons[SECTIONS][BT_MAX_DEVS];
-	lv_obj_t *names[SECTIONS][BT_MAX_DEVS], *infos[SECTIONS][BT_MAX_DEVS];
-	struct bt_dev devs[SECTIONS][BT_MAX_DEVS];	/* what the rows show */
-	int count[SECTIONS];
+	lv_obj_t *scr, *body, *head, *sw, *footer, *hint;
+	lv_obj_t *group[GROUPS], *group_text[GROUPS], *spinner;
+	lv_obj_t *empty, *empty_title, *empty_detail;
+	lv_obj_t *rows[BT_MAX_DEVS], *icons[BT_MAX_DEVS], *names[BT_MAX_DEVS], *states[BT_MAX_DEVS];
+	struct bt_dev devs[BT_MAX_DEVS];	/* what the rows show, in their order */
+	int count;
 	bool on;
-	int forget_sec, forget_row;	/* X pressed once on it, -1 none */
+	int forget_row;		/* X pressed once on it, -1 none */
 	uint32_t forget_at;
 	/* the pairing box */
 	lv_obj_t *backdrop, *box, *ask_text, *ask_code, *ask_typed, *ask_hint;
@@ -39,49 +49,42 @@ struct bt_screen {
 	enum bt_ask ask;
 };
 
-static const char *kind_symbol(enum bt_kind k)
+static enum group group_of(const struct bt_dev *d)
 {
-	switch (k) {
-	case BT_GAMEPAD:    return LV_SYMBOL_PLAY;
-	case BT_KEYBOARD:   return LV_SYMBOL_KEYBOARD;
-	case BT_MOUSE:      return LV_SYMBOL_GPS;	/* an arrow, as the pointer */
-	case BT_HEADPHONES: return LV_SYMBOL_AUDIO;
-	case BT_SPEAKER:    return LV_SYMBOL_VOLUME_MAX;
-	case BT_PHONE:      return LV_SYMBOL_CALL;
-	case BT_COMPUTER:   return LV_SYMBOL_DRIVE;
-	default:            return LV_SYMBOL_BLUETOOTH;
-	}
+	return d->paired && d->connected ? G_CONNECTED : d->paired ? G_PAIRED : G_NEARBY;
 }
 
-static bool find_row(struct bt_screen *b, lv_obj_t *obj, int *sec, int *row)
+static int row_index(struct bt_screen *b, lv_obj_t *obj)
 {
-	int s, i;
+	for (int i = 0; i < b->count; i++)
+		if (b->rows[i] == obj)
+			return i;
+	return -1;
+}
 
-	for (s = 0; s < SECTIONS; s++)
-		for (i = 0; i < b->count[s]; i++)
-			if (b->rows[s][i] == obj) {
-				*sec = s;
-				*row = i;
-				return true;
-			}
-	return false;
+static const char *pair_hint(enum bt_kind k)
+{
+	return tr(k == BT_GAMEPAD ? S_BT_HINT_PAD : k == BT_HEADPHONES || k == BT_SPEAKER ? S_BT_HINT_AUDIO
+										      : S_BT_HINT_OTHER);
 }
 
 static void update_footer(struct bt_screen *b)
 {
 	lv_group_t *g = lv_obj_get_group(b->head);
 	lv_obj_t *f = g ? lv_group_get_focused(g) : NULL;
+	int i = row_index(b, f);
 	const struct bt_dev *d;
-	int s, i;
 
-	if (!find_row(b, f, &s, &i)) {
+	if (i < 0) {
 		if (f == b->head && !lv_obj_has_state(b->sw, LV_STATE_DISABLED))
 			footer_set(b->footer, "B", tr(S_BACK), "A", tr(S_CHANGE), NULL);
 		else
 			footer_set(b->footer, "B", tr(S_BACK), NULL);
+		ui_hint_set(b->hint, f == b->head && b->on ? tr(S_BT_HINT_SWITCH) : "");
 		return;
 	}
-	d = &b->devs[s][i];
+	d = &b->devs[i];
+	ui_hint_set(b->hint, d->paired ? tr(S_HINT_FORGET) : pair_hint(d->kind));
 	if (d->busy != BT_IDLE)
 		footer_set(b->footer, "B", tr(S_BACK), NULL);
 	else if (!d->paired)
@@ -103,12 +106,12 @@ static void on_head_click(lv_event_t *e)
 static void on_click(lv_event_t *e)
 {
 	struct bt_screen *b = lv_event_get_user_data(e);
+	int i = row_index(b, lv_event_get_current_target(e));
 	const struct bt_dev *d;
-	int s, i;
 
-	if (!find_row(b, lv_event_get_current_target(e), &s, &i))
+	if (i < 0)
 		return;
-	d = &b->devs[s][i];
+	d = &b->devs[i];
 	if (d->busy != BT_IDLE)
 		return;
 	if (!d->paired)
@@ -120,22 +123,20 @@ static void on_click(lv_event_t *e)
 static void on_key(lv_event_t *e)
 {
 	struct bt_screen *b = lv_event_get_user_data(e);
+	int i = row_index(b, lv_event_get_current_target(e));
 	char text[96];
-	int s, i;
 
-	if (lv_event_get_key(e) != UI_LV_KEY_ALT || !find_row(b, lv_event_get_current_target(e), &s, &i) ||
-	    !b->devs[s][i].paired || b->devs[s][i].busy != BT_IDLE)
+	if (lv_event_get_key(e) != UI_LV_KEY_ALT || i < 0 || !b->devs[i].paired || b->devs[i].busy != BT_IDLE)
 		return;
-	if (b->forget_sec == s && b->forget_row == i && lv_tick_elaps(b->forget_at) < FORGET_MS) {
-		gui_action_post_str(ACT_BT_FORGET, b->devs[s][i].addr);
+	if (b->forget_row == i && lv_tick_elaps(b->forget_at) < FORGET_MS) {
+		gui_action_post_str(ACT_BT_FORGET, b->devs[i].addr);
 		b->forget_row = -1;
 		return;
 	}
-	b->forget_sec = s;
 	b->forget_row = i;
 	b->forget_at = lv_tick_get();
-	lv_snprintf(text, sizeof(text), tr(S_BT_FORGET_AGAIN_FMT), b->devs[s][i].name);
-	ui_toast(text);
+	lv_snprintf(text, sizeof(text), tr(S_BT_FORGET_AGAIN_FMT), b->devs[i].name);
+	ui_note(LV_SYMBOL_TRASH, UI_NOTE_INFO, text);
 }
 
 /* The body is a list: it brings the row in whole itself */
@@ -153,31 +154,6 @@ static lv_obj_t *dim_label(lv_obj_t *parent, bool wrap)
 	if (wrap)
 		lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
 	return l;
-}
-
-static void make_section(struct bt_screen *b, lv_obj_t *body, enum section s)
-{
-	lv_obj_t *r, *label;
-	int i;
-
-	b->header[s] = dim_label(body, false);
-	lv_obj_set_style_margin_top(b->header[s], ui_px(8), 0);
-	b->empty[s] = dim_label(body, true);
-	for (i = 0; i < BT_MAX_DEVS; i++) {
-		r = b->rows[s][i] = console_row(body);
-		lv_group_add_obj(lv_group_get_default(), r);
-		lv_obj_add_event_cb(r, on_click, LV_EVENT_CLICKED, b);
-		lv_obj_add_event_cb(r, on_key, LV_EVENT_KEY, b);
-		lv_obj_add_event_cb(r, on_focused, LV_EVENT_FOCUSED, b);
-		b->icons[s][i] = ui_icon_slot_create(r, UI_FONT_MID, LV_SYMBOL_BLUETOOTH);
-		label = b->names[s][i] = lv_label_create(r);
-		lv_obj_set_flex_grow(label, 1);
-		lv_obj_set_style_text_font(label, UI_FONT_MID, 0);
-		lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
-		b->infos[s][i] = lv_label_create(r);
-		lv_obj_set_style_text_color(b->infos[s][i], UI_COLOR_DIM, 0);
-		lv_obj_set_hidden(r, true);
-	}
 }
 
 /* ---- the pairing box ------------------------------------------------------ */
@@ -290,66 +266,98 @@ static void ask_update(struct bt_screen *b, const struct gui_ctx *c)
 static void *bt_init(lv_obj_t *parent, lv_obj_t **root)
 {
 	struct bt_screen *b = calloc(1, sizeof(*b));
-	lv_obj_t *body, *r;
+	lv_obj_t *body, *r, *label;
 
 	(void)parent;
 	if (!b)
 		return NULL;
 	b->forget_row = -1;
 	b->scr = console_screen(LV_SYMBOL_BLUETOOTH, tr(S_BT));
-	body = screen_body(b->scr);
+	body = b->body = screen_body(b->scr);
 	lv_obj_set_style_pad_row(body, 0, 0);
+	b->footer = footer_create(b->scr);
+	b->hint = ui_hint_create(b->scr, body);
 
 	ui_list(body);	/* whole rows, a bar while some are out */
 
-	/* the switch in a row of the list: the row takes the focus (the
-	 * frame of every row, inside the screen), A turns it over */
+	/* the switch first, in a row of the list: the row takes the focus
+	 * (the frame of every row, inside the screen), A turns it over */
 	r = b->head = console_row(body);
-	lv_obj_set_style_pad_column(r, ui_px(16), 0);
 	lv_group_add_obj(lv_group_get_default(), r);
 	lv_obj_add_event_cb(r, on_head_click, LV_EVENT_CLICKED, b);
 	lv_obj_add_event_cb(r, on_focused, LV_EVENT_FOCUSED, b);
+	ui_icon_slot_create(r, UI_FONT_MID, LV_SYMBOL_BLUETOOTH);
+	label = lv_label_create(r);
+	lv_obj_set_flex_grow(label, 1);
+	lv_obj_set_style_text_font(label, UI_FONT_MID, 0);
+	lv_label_set_text(label, tr(S_BT));
 	b->sw = lv_switch_create(r);
 	lv_group_remove_obj(b->sw);
 	lv_obj_set_clickable(b->sw, false);
 	lv_obj_set_size(b->sw, ui_px(50), ui_px(26));
-	b->status = lv_label_create(r);
-	lv_obj_set_flex_grow(b->status, 1);
-	lv_obj_set_style_text_font(b->status, UI_FONT_MID, 0);
-	lv_label_set_long_mode(b->status, LV_LABEL_LONG_MODE_DOTS);
 
-	make_section(b, body, PAIRED);
-	make_section(b, body, NEARBY);
-	b->footer = footer_create(b->scr);
+	for (int g = 0; g < GROUPS; g++) {
+		b->group[g] = ui_group_create(body, &b->group_text[g], g == G_NEARBY ? &b->spinner : NULL);
+		lv_label_set_text(b->group_text[g], tr(g == G_CONNECTED ? S_GROUP_CONNECTED : g == G_PAIRED ?
+						      S_BT_GROUP_PAIRED : S_BT_NEARBY));
+		lv_obj_set_hidden(b->group[g], true);
+	}
+	for (int i = 0; i < BT_MAX_DEVS; i++) {
+		r = b->rows[i] = console_row(body);
+		lv_group_add_obj(lv_group_get_default(), r);
+		lv_obj_add_event_cb(r, on_click, LV_EVENT_CLICKED, b);
+		lv_obj_add_event_cb(r, on_key, LV_EVENT_KEY, b);
+		lv_obj_add_event_cb(r, on_focused, LV_EVENT_FOCUSED, b);
+		b->icons[i] = ui_icon_slot_create(r, UI_FONT_MID, LV_SYMBOL_BLUETOOTH);
+		label = b->names[i] = lv_label_create(r);
+		lv_obj_set_flex_grow(label, 1);
+		lv_obj_set_style_text_font(label, UI_FONT_MID, 0);
+		lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
+		lv_obj_set_height(label, lv_font_get_line_height(UI_FONT_MID));
+		b->states[i] = lv_label_create(r);
+		lv_obj_set_style_text_font(b->states[i], UI_FONT_SMALL, 0);
+		lv_obj_set_style_text_color(b->states[i], UI_COLOR_DIM, 0);
+		lv_obj_set_hidden(r, true);
+	}
+	b->empty = ui_empty_create(b->scr, &b->empty_title, &b->empty_detail);
 
 	gui_action_post(ACT_BT_DISCOVER, 1);
 	*root = b->scr;
 	return b;
 }
 
-static void show_row(struct bt_screen *b, enum section s, int i, const struct bt_dev *d)
+static void show_row(struct bt_screen *b, int i, const struct bt_dev *d)
 {
-	char info[64];
-	const char *state = NULL;
+	char state[64];
 
-	if (!lv_obj_is_hidden(b->rows[s][i]) && !memcmp(&b->devs[s][i], d, sizeof(*d)))
+	if (!lv_obj_is_hidden(b->rows[i]) && !memcmp(&b->devs[i], d, sizeof(*d)))
 		return;
-	b->devs[s][i] = *d;
-	ui_set_text(b->icons[s][i], kind_symbol(d->kind));
-	lv_obj_set_style_text_color(b->icons[s][i], d->connected ? UI_COLOR_ACCENT : UI_COLOR_DIM, 0);
-	ui_set_text(b->names[s][i], d->name);
+	b->devs[i] = *d;
+	ui_set_text(b->icons[i], ui_bt_kind_symbol(d->kind));
+	lv_obj_set_style_text_color(b->icons[i], d->connected ? UI_COLOR_ACCENT : lv_color_white(), 0);
+	ui_set_text(b->names[i], d->name);
 	switch (d->busy) {
-	case BT_PAIRING:       state = tr(S_BT_STATE_PAIRING); break;
-	case BT_CONNECTING:    state = tr(S_BT_STATE_CONNECTING); break;
-	case BT_DISCONNECTING: state = tr(S_BT_STATE_DISCONNECTING); break;
-	default:               state = d->connected ? tr(S_BT_STATE_CONNECTED) : ""; break;
+	case BT_PAIRING:       lv_snprintf(state, sizeof(state), "%s", tr(S_STATE_PAIRING)); break;
+	case BT_CONNECTING:    lv_snprintf(state, sizeof(state), "%s", tr(S_STATE_CONNECTING)); break;
+	case BT_DISCONNECTING: lv_snprintf(state, sizeof(state), "%s", tr(S_STATE_DISCONNECTING)); break;
+	default:
+		if (d->connected && d->battery >= 0)
+			lv_snprintf(state, sizeof(state), "%s \xc2\xb7 %d %%", tr(S_STATE_CONNECTED), d->battery);
+		else if (d->connected || d->paired)
+			lv_snprintf(state, sizeof(state), "%s", tr(d->connected ? S_STATE_CONNECTED : S_STATE_PAIRED));
+		else
+			state[0] = '\0';	/* nearby, nothing going on */
+		break;
 	}
-	if (d->connected && d->busy == BT_IDLE && d->battery >= 0)
-		lv_snprintf(info, sizeof(info), "%s   %d%%", state, d->battery);
-	else
-		lv_snprintf(info, sizeof(info), "%s", state);
-	ui_set_text(b->infos[s][i], info);
-	lv_obj_set_hidden(b->rows[s][i], false);
+	ui_set_text(b->states[i], state);
+	lv_obj_set_hidden(b->states[i], !state[0]);
+	lv_obj_set_hidden(b->rows[i], false);
+}
+
+static void put_at(lv_obj_t *obj, int at)
+{
+	if (lv_obj_get_index(obj) != at)
+		lv_obj_move_to_index(obj, at);
 }
 
 static void update_list(struct bt_screen *b, const struct gui_ctx *c)
@@ -357,35 +365,37 @@ static void update_list(struct bt_screen *b, const struct gui_ctx *c)
 	lv_group_t *g = lv_obj_get_group(b->head);
 	lv_obj_t *focused = g ? lv_group_get_focused(g) : NULL, *want = NULL;
 	char focus_addr[BT_ADDR_MAX + 1] = "";
-	int was_sec = -1, was_row = -1, s, i, n[SECTIONS] = { 0 };
-	struct bt_dev split[SECTIONS][BT_MAX_DEVS];
+	int was = row_index(b, focused), i, k = 0, at = 1, n[GROUPS] = { 0 };
+	int total = b->on ? c->bt.count : 0;
 
-	if (find_row(b, focused, &was_sec, &was_row))
-		memcpy(focus_addr, b->devs[was_sec][was_row].addr, sizeof(focus_addr));
-	for (i = 0; b->on && i < c->bt.count; i++) {
-		s = c->bt.devs[i].paired ? PAIRED : NEARBY;
-		split[s][n[s]++] = c->bt.devs[i];
-	}
-	for (s = 0; s < SECTIONS; s++) {
-		b->count[s] = n[s];
-		for (i = 0; i < BT_MAX_DEVS; i++) {
-			if (i < n[s])
-				show_row(b, s, i, &split[s][i]);
-			else
-				lv_obj_set_hidden(b->rows[s][i], true);
+	if (was >= 0)
+		memcpy(focus_addr, b->devs[was].addr, sizeof(focus_addr));
+	for (int gr = 0; gr < GROUPS; gr++) {
+		for (i = 0; i < total; i++)
+			if (group_of(&c->bt.devs[i]) == (enum group)gr)
+				n[gr]++;
+		lv_obj_set_hidden(b->group[gr], !n[gr] && !(gr == G_NEARBY && c->bt.discovering && total));
+		put_at(b->group[gr], at++);
+		for (i = 0; i < total && k < BT_MAX_DEVS; i++) {
+			if (group_of(&c->bt.devs[i]) != (enum group)gr)
+				continue;
+			show_row(b, k, &c->bt.devs[i]);
+			put_at(b->rows[k], at++);
+			k++;
 		}
 	}
-	if (was_sec >= 0) {
-		/* stay on the same device (it may have moved to the other
-		 * section); if it is gone, on the same place */
-		for (s = 0; s < SECTIONS && !want; s++)
-			for (i = 0; i < n[s] && !want; i++)
-				if (!strcmp(b->devs[s][i].addr, focus_addr))
-					want = b->rows[s][i];
-		if (!want && n[was_sec])
-			want = b->rows[was_sec][MIN(was_row, n[was_sec] - 1)];
-		if (!want && n[!was_sec])
-			want = b->rows[!was_sec][0];
+	b->count = k;
+	for (i = k; i < BT_MAX_DEVS; i++)
+		lv_obj_set_hidden(b->rows[i], true);
+	lv_obj_set_hidden(b->spinner, !c->bt.discovering);
+	if (was >= 0) {
+		/* stay on the same device (it may have moved to another group);
+		 * if it is gone, on the same place */
+		for (i = 0; i < b->count && !want; i++)
+			if (!strcmp(b->devs[i].addr, focus_addr))
+				want = b->rows[i];
+		if (!want && b->count)
+			want = b->rows[MIN(was, b->count - 1)];
 		if (!want)
 			want = b->head;
 		if (want != focused) {
@@ -395,24 +405,24 @@ static void update_list(struct bt_screen *b, const struct gui_ctx *c)
 		}
 	}
 
-	lv_obj_set_hidden(b->header[PAIRED], !b->on);
-	ui_set_text(b->header[PAIRED], tr(S_BT_PAIRED));
-	ui_set_text(b->empty[PAIRED], tr(S_BT_NONE_PAIRED));
-	lv_obj_set_hidden(b->empty[PAIRED], !b->on || n[PAIRED] > 0);
-	lv_obj_set_hidden(b->header[NEARBY], !b->on);
-	lv_label_set_text_fmt(b->header[NEARBY], "%s%s%s", tr(S_BT_NEARBY), c->bt.discovering ? ", " : "",
-			      c->bt.discovering ? tr(S_SEARCHING) : "");
-	/* off or without an adapter the status line says so */
-	ui_set_text(b->empty[NEARBY], tr(c->bt.available && c->bt.adapter ? S_BT_PAIR_HINT : S_BT_NO_DAEMON));
-	lv_obj_set_hidden(b->empty[NEARBY], (b->on && n[NEARBY] > 0) ||
-					     (c->bt.available && c->bt.adapter && !b->on));
+	/* nothing to list: what is so, in the middle */
+	lv_obj_set_hidden(b->empty, total > 0);
+	if (!c->bt.available || !c->bt.adapter) {
+		ui_set_text(b->empty_title, tr(S_BT_EMPTY_NONE));
+		ui_set_text(b->empty_detail, tr(S_BT_EMPTY_NONE_WHY));
+	} else {
+		ui_set_text(b->empty_title, tr(!b->on ? S_BT_EMPTY_OFF : S_BT_EMPTY_SEARCHING));
+		ui_set_text(b->empty_detail, "");
+	}
+	lv_obj_set_hidden(b->empty_detail, !*lv_label_get_text(b->empty_detail));
+	LOGD("bt", "%d devices: %d connected, %d paired, %d nearby%s", total, n[G_CONNECTED], n[G_PAIRED],
+	     n[G_NEARBY], c->bt.discovering ? ", looking" : "");
 	update_footer(b);
 }
 
 static void bt_update(void *self, const struct gui_ctx *c, uint32_t changed)
 {
 	struct bt_screen *b = self;
-	char text[96];
 	bool ready = c->bt.available && c->bt.adapter;
 
 	(void)changed;
@@ -420,19 +430,6 @@ static void bt_update(void *self, const struct gui_ctx *c, uint32_t changed)
 	lv_obj_set_state(b->sw, LV_STATE_CHECKED, c->bt.enabled);
 	lv_obj_set_state(b->sw, LV_STATE_DISABLED, !ready);
 	console_row_disabled(b->head, !ready);	/* no adapter: grey all over */
-	if (!c->bt.available)
-		ui_set_text(b->status, tr(S_BT_UNAVAILABLE));
-	else if (!c->bt.adapter)
-		ui_set_text(b->status, tr(S_BT_NO_ADAPTER));
-	else if (!b->on)
-		ui_set_text(b->status, tr(S_BT_OFF));
-	else {
-		if (c->bt.connected)
-			lv_snprintf(text, sizeof(text), tr(S_BT_CONNECTED_N_FMT), c->bt.connected);
-		else
-			lv_snprintf(text, sizeof(text), "%s", tr(S_BT_ON));
-		ui_set_text(b->status, text);
-	}
 	update_list(b, c);
 	ask_update(b, c);
 }

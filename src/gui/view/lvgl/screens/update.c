@@ -243,7 +243,12 @@ static void *update_init(lv_obj_t *parent, lv_obj_t **root)
 	u->hint = ui_hint_create(u->scr, u->list);
 	ui_list(u->list);	/* the rows of dyn too: whole, the focused one in view */
 	*root = u->scr;
-	u->failed = note(u->list, tr(S_UPD_LAST_FAILED), UI_COLOR_WARN);
+	{
+		char text[192];
+
+		lv_snprintf(text, sizeof(text), "%s. %s.", tr(S_UPD_LAST_FAILED), tr(S_UPD_LAST_FAILED_WHY));
+		u->failed = note(u->list, text, UI_COLOR_WARN);	/* as it was, in one sentence */
+	}
 	lv_obj_set_hidden(u->failed, true);
 	u->version = row(u, u->list, tr(S_UPD_INSTALLED), NULL, NULL);
 	u->other = row(u, u->list, tr(S_UPD_PREVIOUS), NULL, NULL);

@@ -196,6 +196,116 @@ void ui_audio_output_text(const struct gui_ctx *c, char *buf, size_t size)
 		buf[0] = '\0';
 }
 
+/* B4: the words of Wi-Fi's and Bluetooth's state, the same in the
+ * settings, the quick menu and their screens */
+void ui_wifi_state(const struct gui_ctx *c, char *buf, size_t size)
+{
+	if (!c->wifi.available)
+		snprintf(buf, size, "%s", tr(S_STATE_NO_ADAPTER));
+	else if (!c->wifi.enabled || c->wifi.link == WIFI_OFF)
+		snprintf(buf, size, "%s", tr(S_OFF));
+	else if (c->wifi.link == WIFI_CONNECTED)
+		snprintf(buf, size, "%s", c->wifi.ssid);
+	else if (c->wifi.link == WIFI_CONNECTING)
+		snprintf(buf, size, "%s", tr(S_STATE_CONNECTING));
+	else
+		snprintf(buf, size, "%s", tr(S_STATE_NOT_CONNECTED));
+}
+
+const char *ui_bt_kind_symbol(enum bt_kind k)
+{
+	switch (k) {
+	case BT_GAMEPAD:    return UI_SYMBOL_GAMEPAD;
+	case BT_KEYBOARD:   return LV_SYMBOL_KEYBOARD;
+	case BT_MOUSE:      return UI_SYMBOL_POINTER;
+	case BT_HEADPHONES: return UI_SYMBOL_HEADPHONES;
+	case BT_SPEAKER:    return LV_SYMBOL_VOLUME_MAX;
+	case BT_PHONE:      return UI_SYMBOL_PHONE;
+	case BT_COMPUTER:   return UI_SYMBOL_LAPTOP;
+	default:            return LV_SYMBOL_BLUETOOTH;
+	}
+}
+
+void ui_bt_state(const struct gui_ctx *c, char *buf, size_t size)
+{
+	if (!c->bt.available || !c->bt.adapter) {
+		snprintf(buf, size, "%s", tr(S_STATE_NO_ADAPTER));
+	} else if (!c->bt.enabled || !c->bt.powered) {
+		snprintf(buf, size, "%s", tr(S_OFF));
+	} else if (c->bt.connected > 1) {
+		snprintf(buf, size, tr(S_BT_CONNECTED_N_FMT), c->bt.connected);
+	} else {
+		snprintf(buf, size, "%s", tr(S_ON));
+		for (int i = 0; i < c->bt.count; i++)	/* the one connected: its kind and name */
+			if (c->bt.devs[i].connected)
+				snprintf(buf, size, "%s %s", ui_bt_kind_symbol(c->bt.devs[i].kind), c->bt.devs[i].name);
+	}
+}
+
+/* A group's caption in a list (B4): small, dim, a spinner after it while
+ * something is looked for (hidden until then) */
+lv_obj_t *ui_group_create(lv_obj_t *list, lv_obj_t **text, lv_obj_t **spinner)
+{
+	lv_obj_t *g = lv_obj_create(list), *l, *sp;
+	int32_t h = lv_font_get_line_height(UI_FONT_SMALL);
+
+	lv_obj_remove_style_all(g);
+	lv_obj_set_size(g, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_style_pad_top(g, ui_px(8), 0);
+	lv_obj_set_style_pad_left(g, ui_cell() / 2, 0);
+	lv_obj_set_style_pad_column(g, ui_px(8), 0);
+	lv_obj_set_flex_flow(g, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(g, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_scrollable(g, false);
+	lv_obj_set_clickable(g, false);
+	l = lv_label_create(g);
+	lv_obj_set_style_text_font(l, UI_FONT_SMALL, 0);
+	lv_obj_set_style_text_color(l, UI_COLOR_DIM, 0);
+	lv_label_set_text(l, "");
+	sp = lv_spinner_create(g);
+	lv_obj_set_size(sp, h * 3 / 4, h * 3 / 4);
+	lv_spinner_set_anim_params(sp, 1000, 270);
+	lv_obj_set_style_arc_width(sp, LV_MAX(ui_px(2), 2), LV_PART_MAIN);
+	lv_obj_set_style_arc_width(sp, LV_MAX(ui_px(2), 2), LV_PART_INDICATOR);
+	lv_obj_set_style_arc_color(sp, UI_COLOR_LINE, LV_PART_MAIN);
+	lv_obj_set_style_arc_color(sp, UI_COLOR_ACCENT, LV_PART_INDICATOR);
+	lv_obj_set_hidden(sp, true);
+	if (text)
+		*text = l;
+	if (spinner)
+		*spinner = sp;
+	return g;
+}
+
+/* What an empty list says (B4), in the middle of the body under its first
+ * row: a line and a dim one under it */
+lv_obj_t *ui_empty_create(lv_obj_t *screen, lv_obj_t **title, lv_obj_t **detail)
+{
+	lv_obj_t *box = lv_obj_create(screen), *t, *d;
+	lv_area_t a;
+
+	ui_body_area(&a);
+	a.y1 += 2 * ui_cell() + ui_cell() / 2;	/* under the switch's row */
+	lv_obj_remove_style_all(box);
+	lv_obj_set_pos(box, a.x1, a.y1);
+	lv_obj_set_size(box, lv_area_get_width(&a), lv_area_get_height(&a));
+	lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_flex_align(box, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_row(box, ui_px(4), 0);
+	lv_obj_set_scrollable(box, false);
+	lv_obj_set_clickable(box, false);
+	t = lv_label_create(box);
+	lv_obj_set_style_text_font(t, UI_FONT_MID, 0);
+	lv_obj_set_style_text_color(t, lv_color_hex(0xc8ccd4), 0);
+	d = lv_label_create(box);
+	lv_obj_set_style_text_color(d, UI_COLOR_DIM, 0);
+	lv_label_set_text(t, "");
+	lv_label_set_text(d, "");
+	*title = t;
+	*detail = d;
+	return box;
+}
+
 void console_row_info(lv_obj_t *row)
 {
 	lv_obj_set_style_border_width(row, 0, 0);

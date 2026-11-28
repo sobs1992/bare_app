@@ -86,8 +86,7 @@ struct game_screen {
 	lv_timer_t *wait;	/* for the first frame */
 	unsigned dark_ticks;	/* WAIT_MS ticks since frames came, all black */
 	int battery_next;	/* battery_levels[] index not warned at yet */
-	lv_obj_t *battery_warn, *battery_corner;	/* on the top layer */
-	lv_timer_t *battery_timer;	/* takes the warning away */
+	lv_obj_t *battery_corner;	/* on the top layer */
 	bool gyro_default;	/* game_gyro() */
 	int fps_limit;		/* the frame limit given to the game */
 	int fps_default;	/* game_fps_limit() */
@@ -122,53 +121,15 @@ bool game_screen_battery(void)
 
 /* ---- the battery ---------------------------------------------------------- */
 
-static void battery_warn_hide(struct game_screen *g)
-{
-	if (g->battery_timer)
-		lv_timer_delete(g->battery_timer);
-	g->battery_timer = NULL;
-	if (g->battery_warn)
-		lv_obj_delete(g->battery_warn);
-	g->battery_warn = NULL;
-}
-
-static void on_battery_timer(lv_timer_t *t)
-{
-	struct game_screen *g = lv_timer_get_user_data(t);
-
-	battery_warn_hide(g);
-}
-
-static lv_obj_t *battery_box(lv_color_t bg)
-{
-	lv_obj_t *box = lv_label_create(lv_layer_top());
-
-	lv_obj_set_style_bg_opa(box, LV_OPA_90, 0);
-	lv_obj_set_style_bg_color(box, bg, 0);
-	lv_obj_set_style_radius(box, ui_px(8), 0);
-	lv_obj_set_style_text_color(box, lv_color_white(), 0);
-	lv_obj_set_style_text_font(box, UI_FONT_MID, 0);
-	return box;
-}
-
+/* The warning goes with the screen (a notification of its own kind: the
+ * plate of widgets/notify.c, for BATTERY_WARN_MS) */
 static void battery_warn_show(struct game_screen *g, int capacity)
 {
 	char text[160];
-	int n;
 
-	battery_warn_hide(g);
-	n = lv_snprintf(text, sizeof(text), "%s  ", LV_SYMBOL_BATTERY_EMPTY);
-	n += lv_snprintf(text + n, sizeof(text) - n, tr(S_BATTERY_LOW_FMT), capacity);
-	lv_snprintf(text + n, sizeof(text) - n, "\n%s", tr(S_BATTERY_PLUG_IN));
-	g->battery_warn = battery_box(lv_color_hex(0xb3261e));
-	lv_obj_set_style_pad_hor(g->battery_warn, ui_px(16), 0);
-	lv_obj_set_style_pad_ver(g->battery_warn, ui_px(10), 0);
-	lv_obj_set_style_text_align(g->battery_warn, LV_TEXT_ALIGN_CENTER, 0);
-	lv_label_set_text(g->battery_warn, text);
-	lv_obj_align(g->battery_warn, LV_ALIGN_TOP_MID, 0, ui_px(12));
-	g->battery_timer = lv_timer_create(on_battery_timer, BATTERY_WARN_MS, g);
-	lv_timer_set_repeat_count(g->battery_timer, 1);
-	lv_timer_set_auto_delete(g->battery_timer, false);
+	(void)g;
+	lv_snprintf(text, sizeof(text), tr(S_BATTERY_LOW_FMT), capacity);
+	ui_note_full(LV_SYMBOL_BATTERY_EMPTY, UI_NOTE_WARN, text, tr(S_BATTERY_PLUG_IN), BATTERY_WARN_MS);
 }
 
 static void battery_corner(struct game_screen *g, int capacity)
@@ -211,7 +172,6 @@ static void battery_follow(struct game_screen *g, const struct gui_ctx *c)
 	if (!low) {
 		/* a charger (or no battery): from the start again */
 		g->battery_next = 0;
-		battery_warn_hide(g);
 		battery_corner(g, -1);
 		return;
 	}
@@ -539,7 +499,7 @@ static void show_hint(struct game_screen *g)
 	const struct gui_ctx *c = view_ctx();
 
 	if (c && c->settings.game_hint)
-		ui_toast(game_hint(g->game, view_platform()));
+		ui_note_card(game_hint(g->game, view_platform()));
 }
 
 static void on_wait(lv_timer_t *t)
@@ -739,7 +699,6 @@ static void game_deinit(void *self)
 
 	if (g->wait)
 		lv_timer_delete(g->wait);
-	battery_warn_hide(g);
 	battery_corner(g, -1);
 	game_shown = false;
 	if (shown == g)

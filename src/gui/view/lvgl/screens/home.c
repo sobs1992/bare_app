@@ -297,6 +297,11 @@ struct home {
 	int32_t tile;		/* side */
 	bool library;		/* the library: the tiles in a grid, no round buttons */
 	int cols;		/* the library's tiles a row */
+	/* the covers (widgets/covers.c, B9): made one a tick, the focused
+	 * tile's nearest first, the title shown until then */
+	lv_obj_t *cover_img[MENU_MAX + 1];
+	const char *cover_path[MENU_MAX + 1];
+	lv_timer_t *covers;
 };
 
 static struct home *home;	/* one home screen at a time */
@@ -457,6 +462,31 @@ static int32_t focus_reach(void)
 	return 2 * ui_px(4);
 }
 
+/* One cover made a tick (B9), the one nearest the focused tile first: a
+ * frame waits for one decoding at most; done, the timer goes */
+static void covers_tick(lv_timer_t *t)
+{
+	int best = -1;
+
+	for (int i = 0; i < home->n_tiles; i++)
+		if (home->cover_path[i] && (best < 0 || abs(i - home->last_tile) < abs(best - home->last_tile)))
+			best = i;
+	if (best < 0) {
+		lv_timer_delete(t);
+		home->covers = NULL;
+		return;
+	}
+	if (ui_cover_make(home->cover_path[best], home->tile, ui_px(12))) {
+		const lv_image_dsc_t *img = ui_cover_get(home->cover_path[best], home->tile, ui_px(12));
+
+		if (img) {
+			lv_image_set_src(home->cover_img[best], img);
+			lv_obj_set_hidden(home->cover_img[best], false);
+		}
+	}
+	home->cover_path[best] = NULL;
+}
+
 static void focus_frame(lv_obj_t *obj, int32_t radius)
 {
 	lv_obj_set_style_radius(obj, radius, 0);
@@ -475,8 +505,7 @@ static lv_obj_t *tile_new(lv_obj_t *parent, const struct entry *en, bool minimiz
 
 	lv_obj_remove_style_all(t);
 	lv_obj_set_size(t, home->tile, home->tile);
-	focus_frame(t, ui_px(12));
-	lv_obj_set_style_clip_corner(t, true, 0);
+	focus_frame(t, ui_px(12));	/* the cover's corners are round in itself (B9) */
 	lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
 	lv_obj_set_style_bg_color(t, c, 0);
 	lv_obj_set_style_bg_grad_color(t, lv_color_darken(c, LV_OPA_50), 0);
@@ -484,12 +513,9 @@ static lv_obj_t *tile_new(lv_obj_t *parent, const struct entry *en, bool minimiz
 	lv_obj_set_style_text_color(t, lv_color_white(), 0);
 	lv_obj_set_scrollable(t, false);
 
-	if (cover && snprintf(src, sizeof(src), "A:%s", cover) < (int)sizeof(src)) {
-		o = lv_image_create(t);
-		lv_image_set_src(o, src);
-		lv_obj_set_size(o, LV_PCT(100), LV_PCT(100));
-		lv_image_set_inner_align(o, LV_IMAGE_ALIGN_COVER);
-	} else if (!en->game.def) {	/* "All games": its symbol over its name */
+	if (cover && !en->game.def)
+		cover = NULL;
+	if (!en->game.def) {	/* "All games": its symbol over its name */
 		lv_obj_set_style_bg_color(t, COLOR_ROUND, 0);
 		lv_obj_set_style_bg_grad_color(t, lv_color_darken(COLOR_ROUND, LV_OPA_50), 0);
 		o = lv_label_create(t);
@@ -503,6 +529,8 @@ static lv_obj_t *tile_new(lv_obj_t *parent, const struct entry *en, bool minimiz
 		lv_label_set_text(o, title);
 		lv_obj_align(o, LV_ALIGN_CENTER, 0, ui_cell());
 	} else {
+		/* the title on its colour: for good without a cover, until its
+		 * cover is made with one (then the picture over it) */
 		o = lv_label_create(t);
 		lv_obj_set_width(o, home->tile - ui_cell());
 		lv_label_set_long_mode(o, LV_LABEL_LONG_MODE_WRAP);
@@ -514,12 +542,25 @@ static lv_obj_t *tile_new(lv_obj_t *parent, const struct entry *en, bool minimiz
 		lv_obj_set_style_text_opa(o, LV_OPA_50, 0);
 		lv_label_set_text(o, LV_SYMBOL_PLAY);
 		lv_obj_align(o, LV_ALIGN_TOP_LEFT, ui_px(10), ui_px(8));
+		if (cover && home->n_tiles <= MENU_MAX) {
+			const lv_image_dsc_t *img = ui_cover_get(cover, home->tile, ui_px(12));
+
+			o = lv_image_create(t);
+			lv_obj_set_size(o, home->tile, home->tile);
+			if (img)
+				lv_image_set_src(o, img);
+			else if (!ui_cover_known(cover, home->tile, ui_px(12)))
+				home->cover_path[home->n_tiles] = cover;	/* made by covers_tick() */
+			lv_obj_set_hidden(o, !img);
+			home->cover_img[home->n_tiles] = o;
+		}
 	}
 	if (en->game.def && game_missing_text(en->game, src, sizeof(src))) {
 		/* dimmed under a veil: the focus frame stays bright */
 		o = lv_obj_create(t);
 		lv_obj_remove_style_all(o);
 		lv_obj_set_size(o, LV_PCT(100), LV_PCT(100));
+		lv_obj_set_style_radius(o, ui_px(12), 0);
 		lv_obj_set_style_bg_color(o, lv_color_black(), 0);
 		lv_obj_set_style_bg_opa(o, LV_OPA_60, 0);
 		o = lv_label_create(t);
@@ -577,6 +618,8 @@ static void on_screen_delete(lv_event_t *e)
 
 	if (h->watch)
 		lv_timer_delete(h->watch);
+	if (h->covers)
+		lv_timer_delete(h->covers);
 	if (port_input_2d() == h->group)
 		port_input_set_2d(NULL);
 	if (home == h)
@@ -708,11 +751,13 @@ static void *screen_init(lv_obj_t **root, bool library)
 		if (home->stamp != covers_stamp) {
 			lv_image_cache_drop(NULL);
 			lv_image_header_cache_drop(NULL);
+			ui_covers_drop();
 			covers_stamp = home->stamp;
 		}
 	}
 #endif
 	build_menu();
+	ui_covers_screen();
 	home->group = lv_group_get_default();
 	home->library = library;
 	if (!library) {
@@ -831,6 +876,11 @@ static void *screen_init(lv_obj_t **root, bool library)
 				    : home->button_entry[index_of(home->buttons, home->n_buttons, focus)]);
 		lv_obj_scroll_to_view(focus, LV_ANIM_OFF);
 	}
+	for (t = 0; t < home->n_tiles; t++)
+		if (home->cover_path[t]) {
+			home->covers = lv_timer_create(covers_tick, 1, NULL);
+			break;
+		}
 	*root = scr;
 	return NULL;	/* the state goes with the screen (on_screen_delete) */
 }

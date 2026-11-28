@@ -31,6 +31,14 @@
  *                   FILE is renamed FILE.taken first (the writer takes it
  *                   back by removing FILE), FILE.taken removed once the
  *                   settings are in, renamed FILE.bad if they cannot be
+ *   wifi-key SSID   the key screen for the network SSID (as A on its row
+ *                   of a new secured one): screenshots of the keyboard
+ *                   without a row that might be an open network
+ *   notify KIND VALUE [TEXT]  a notification as control posts it
+ *                   (gui/notify.h; KIND: battery-low, charger, volume,
+ *                   wifi-joined, wifi-wrong-key, wifi-failed, bt-paired,
+ *                   bt-connected, bt-failed, report, update-failed): the
+ *                   tests and the screenshots of each kind
  *   stream on|off   the stream (rtsp://, and /live.ts for the web
  *                   service) for a while without the setting `stream`
  *                   written: on starts it, it stops after a minute
@@ -53,6 +61,7 @@
 #include "core/mainloop.h"
 #include "games/game.h"
 #include "gui/action.h"
+#include "gui/notify.h"
 
 #define TAG "ctl"
 #define CTL_DEFAULT "/tmp/bare_app.ctl"
@@ -177,6 +186,35 @@ static int button_by_name(const char *name)
 	return -1;
 }
 
+/* "notify KIND VALUE [TEXT]" */
+static void notify(char *arg)
+{
+	static const struct {
+		const char *name;
+		enum notify_kind kind;
+	} kinds[] = {
+		{ "battery-low", NOTIFY_BATTERY_LOW }, { "charger", NOTIFY_CHARGER }, { "volume", NOTIFY_VOLUME },
+		{ "wifi-joined", NOTIFY_WIFI_CONNECTED }, { "wifi-wrong-key", NOTIFY_WIFI_WRONG_KEY },
+		{ "wifi-failed", NOTIFY_WIFI_FAILED }, { "bt-paired", NOTIFY_BT_PAIRED },
+		{ "bt-connected", NOTIFY_BT_CONNECTED }, { "bt-failed", NOTIFY_BT_FAILED },
+		{ "report", NOTIFY_REPORT }, { "update-failed", NOTIFY_UPDATE_FAILED },
+	};
+	char *value = strchr(arg, ' '), *text = NULL;
+
+	if (value) {
+		*value++ = '\0';
+		text = strchr(value, ' ');
+		if (text)
+			*text++ = '\0';
+	}
+	for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++)
+		if (!strcmp(arg, kinds[i].name)) {
+			gui_notify_post_str(kinds[i].kind, value ? atoi(value) : 0, text ? text : "");
+			return;
+		}
+	LOGW(TAG, "notify %s?", arg);
+}
+
 static void line(char *l)
 {
 	char *arg = strchr(l, ' ');
@@ -195,6 +233,11 @@ static void line(char *l)
 		import_settings(arg);
 	} else if (!strcmp(l, "stream") && arg && (!strcmp(arg, "on") || !strcmp(arg, "off"))) {
 		view_stream_ask(!strcmp(arg, "on"));
+	} else if (!strcmp(l, "wifi-key") && arg && *arg) {
+		gui_action_post_str(ACT_WIFI_ASK_KEY, arg);
+		gui_action_post(ACT_OPEN_SCREEN, SCREEN_WIFI_KEY);
+	} else if (!strcmp(l, "notify") && arg && *arg) {
+		notify(arg);
 	} else if (!strcmp(l, "back")) {
 		gui_action_post(ACT_BACK, 0);
 	} else if (!strcmp(l, "open") && arg && screen_by_name(arg) >= 0) {

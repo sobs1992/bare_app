@@ -1061,23 +1061,10 @@ static void update_audio(struct settings *s, const struct gui_ctx *c)
 
 static void update_wifi(struct settings *s, const struct gui_ctx *c)
 {
-	const char *text;
-	char buf[WIFI_SSID_MAX + 8];
-	bool ip = false;
+	char buf[WIFI_SSID_MAX + 32];
+	bool ip = c->wifi.available && c->wifi.enabled && c->wifi.link == WIFI_CONNECTED && c->wifi.ip[0];
 
-	if (!c->wifi.available) {
-		text = tr(S_WIFI_UNAVAILABLE);
-	} else if (!c->wifi.enabled || c->wifi.link == WIFI_OFF) {
-		text = tr(S_WIFI_OFF);
-	} else if (c->wifi.link == WIFI_CONNECTED) {
-		text = c->wifi.ssid;
-		ip = c->wifi.ip[0];
-	} else if (c->wifi.link == WIFI_CONNECTING) {
-		text = "...";
-	} else {
-		text = tr(S_WIFI_DISCONNECTED);
-	}
-	snprintf(buf, sizeof(buf), "%s", text);
+	ui_wifi_state(c, buf, sizeof(buf));	/* the words of the Wi-Fi screen (B4) */
 	set_link(&s->rows[R_WIFI], buf);
 	console_row_disabled(s->rows[R_WIFI].obj, !c->wifi.available);	/* no adapter: its screen says so */
 	lv_obj_set_hidden(s->rows[R_IP].obj, !ip);
@@ -1091,23 +1078,9 @@ static void update_wifi(struct settings *s, const struct gui_ctx *c)
 static void update_bluetooth(struct settings *s, const struct gui_ctx *c)
 {
 	bool there = c->bt.available && c->bt.adapter;
-	char what[64], buf[80];
-	const char *text = tr(S_ON);
-	int i;
+	char buf[96];
 
-	if (!there) {
-		text = tr(S_BT_NO_ADAPTER);
-	} else if (!c->bt.enabled || !c->bt.powered) {
-		text = tr(S_OFF);
-	} else if (c->bt.connected > 1) {
-		snprintf(what, sizeof(what), tr(S_BT_CONNECTED_N_FMT), c->bt.connected);
-		text = what;
-	} else {
-		for (i = 0; i < c->bt.count; i++)	/* the one connected */
-			if (c->bt.devs[i].connected)
-				text = c->bt.devs[i].name;
-	}
-	snprintf(buf, sizeof(buf), "%s", text);
+	ui_bt_state(c, buf, sizeof(buf));	/* the words and icons of the Bluetooth screen (B4) */
 	set_link(&s->rows[R_BT], buf);
 	console_row_disabled(s->rows[R_BT].obj, !there);
 	lv_obj_set_hidden(s->rows[R_BT_ADAPTER].obj, !there || !c->bt.model[0]);

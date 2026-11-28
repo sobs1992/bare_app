@@ -238,6 +238,10 @@ if(CONFIG_VIEW_LVGL)
 		src/gui/view/lvgl/widgets/power.c
 		src/gui/view/lvgl/widgets/lock.c
 		src/gui/view/lvgl/widgets/list.c
+		src/gui/view/lvgl/widgets/notify.c
+		src/gui/view/lvgl/widgets/keyboard.c
+		src/gui/view/lvgl/widgets/padmap.c
+		src/gui/view/lvgl/widgets/covers.c
 		src/gui/view/lvgl/screens/home.c
 	)
 	if(CONFIG_UI_FONT_CYRILLIC)
@@ -449,6 +453,13 @@ if(CONFIG_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
 					$<TARGET_FILE:bare_app> $<TARGET_FILE:fake_game>
 					${CMAKE_CURRENT_BINARY_DIR}/ui_settings)
 			set_tests_properties(ui_settings PROPERTIES TIMEOUT 600)
+			# B-2's components: one notification, one keyboard, the controls'
+			# drawing, the library's covers made once
+			add_test(NAME ui_widgets
+				COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/ui_widgets.py
+					$<TARGET_FILE:bare_app> $<TARGET_FILE:fake_game>
+					${CMAKE_CURRENT_BINARY_DIR}/ui_widgets)
+			set_tests_properties(ui_widgets PROPERTIES TIMEOUT 1500)
 			# whole rows and the bar of every list, at both sizes
 			add_test(NAME ui_lists
 				COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/ui_lists.py

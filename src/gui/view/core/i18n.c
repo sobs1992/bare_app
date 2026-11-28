@@ -207,8 +207,6 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_OPT_LAYER_DONE]  = { "The Workshop's changes reset" RU("Правки Мастерской сброшены") },
 	[S_AUTOBACKUP]      = { "Automatic copies of saves" RU("Автокопия сохранений") },
 	[S_WEB]             = { "The device in a browser" RU("Приставка в браузере") },
-	[S_WEB_NOTE]        = { "Open it in a computer's browser (over Wi-Fi with the PIN)."
-				RU("Откройте адрес в браузере компьютера (по Wi-Fi — с PIN).") },
 	[S_WEB_CABLE]       = { "USB cable" RU("По кабелю USB") },
 	[S_WEB_WIFI]        = { "Wi-Fi" RU("По Wi-Fi") },
 	[S_WEB_NOT_CONNECTED] = { "not connected" RU("не подключено") },
@@ -229,8 +227,7 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_UPDATE]          = { "System update" RU("Обновление системы") },
 	[S_UPD_INSTALLED]   = { "Installed" RU("Установлена") },
 	[S_UPD_PREVIOUS]    = { "Spare" RU("Запасная") },
-	[S_UPD_LAST_FAILED] = { "The last update did not start: the device went back to the version before it."
-				RU("Последнее обновление не запустилось, приставка вернулась к прежней версии.") },
+	[S_UPD_LAST_FAILED] = { "The last update did not start" RU("Последнее обновление не запустилось") },
 	[S_UPD_FILES]       = { "Updates found" RU("Найденные обновления") },
 	[S_UPD_NONE]        = { "None. Put an update file (.upd) into the updates folder of the games card "
 				"(USB disk), then open this screen again."
@@ -251,10 +248,6 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 					"запасной, к ней можно вернуться так же.") },
 	[S_UPD_RESTART]     = { "Restart now" RU("Перезагрузить сейчас") },
 	[S_UPD_RUNNING_FMT] = { "Installing the update, step %d of %d: %s" RU("Устанавливаю обновление, шаг %d из %d: %s") },
-	[S_UPD_RUNNING_NOTE] = { "The device can be used meanwhile: the system now is not changed. Do not turn "
-				 "it off until it is done."
-				 RU("Приставкой можно пользоваться, нынешняя система не меняется. Не выключайте "
-				    "её, пока установка не закончится.") },
 	[S_UPD_DONE_FMT]    = { "The update %s is installed. It starts at the next start of the device."
 				RU("Обновление %s установлено. Оно заработает после перезагрузки.") },
 	[S_UPD_FAILED_FMT]  = { "The update could not be installed: %s" RU("Не удалось установить обновление: %s") },
@@ -265,12 +258,6 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_UPD_STEP_KEEP]   = { "carrying the settings over" RU("перенос настроек") },
 	[S_UPD_STEP_BOOT]   = { "the last steps" RU("последние шаги") },
 	[S_INSTALL_GAMES]   = { "Install games" RU("Установка игр") },
-	[S_INST_HOW]        = { "Copy a game's installer from GOG (setup_....exe with its .bin files) or the game's "
-				"folder from a computer into the install folder of the games card (USB disk), then pick "
-				"it here."
-				RU("Скопируйте установщик игры из GOG (setup_….exe с его файлами .bin) или папку игры "
-				   "с компьютера в папку install на карте игр (через "
-				   "«USB-диск»), затем выберите игру здесь.") },
 	[S_INST_FOUND]      = { "In the install folder" RU("В папке install") },
 	[S_INST_EMPTY]      = { "The install folder of the games card is empty, or there is none."
 				RU("Папка install на карте игр пуста или её нет.") },
@@ -371,10 +358,6 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_REPORT_FAILED]   = { "The report could not be saved" RU("Не удалось сохранить отчёт") },
 	[S_GAME_LOG_NONE]   = { "The log could not be read." RU("Журнал прочитать не удалось.") },
 	[S_VOLUME]          = { "Volume" RU("Громкость") },
-	[S_VOL_SPEAKER]     = { "Speaker volume" RU("Громкость динамика") },
-	[S_VOL_HEADPHONES]  = { "Headphones volume" RU("Громкость наушников") },
-	[S_VOL_BT]          = { "Bluetooth volume" RU("Громкость Bluetooth") },
-	[S_VOL_NOW_FMT]     = { "now  %d%%" RU("сейчас  %d%%") },
 	[S_OUTPUT]          = { "Output" RU("Вывод звука") },
 	[S_OUT_AUTO]        = { "Auto" RU("Авто") },
 	[S_OUT_SPEAKER]     = { "Speaker" RU("Динамик") },
@@ -383,22 +366,9 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_NOW_SPEAKER]     = { "speaker" RU("динамик") },
 	[S_NOW_HEADPHONES]  = { "headphones" RU("наушники") },
 	[S_WIFI]            = { "Wi-Fi" },
-	[S_WIFI_OFF]        = { "off" RU("выключен") },
-	[S_WIFI_UNAVAILABLE] = { "not available" RU("недоступен") },
-	[S_WIFI_DISCONNECTED] = { "not connected" RU("не подключён") },
-	[S_WIFI_CONNECTING_FMT] = { "connecting to %s..." RU("подключение к %s...") },
-	[S_WIFI_NO_IP_FMT]  = { "%s, getting an address..." RU("%s, получение адреса...") },
-	[S_WIFI_NO_DAEMON]  = { "Wi-Fi is not available: no adapter, or wpa_supplicant is not running"
-				RU("Wi-Fi недоступен: нет адаптера или не запущен wpa_supplicant") },
-	[S_NETWORKS]        = { "Networks" RU("Сети") },
-	[S_SEARCHING]       = { "searching..." RU("поиск...") },
 	[S_NO_NETWORKS]     = { "No networks found" RU("Сети не найдены") },
-	[S_SAVED]           = { "saved" RU("сохранена") },
-	[S_OPEN]            = { "open" RU("открытая") },
 	[S_WIFI_FORGET_AGAIN_FMT] = { "X again: forget %s" RU("X ещё раз: забыть %s") },
 	[S_WIFI_KEY]        = { "Network key" RU("Ключ сети") },
-	[S_WIFI_KEY_HINT_FMT] = { "X  delete    %s  connect    B  back"
-				  RU("X  стереть    %s  подключить    B  назад") },
 	[S_WIFI_KEY_SHORT]  = { "The key has 8 to 63 characters" RU("В ключе от 8 до 63 символов") },
 	[S_WIFI_JOINED]     = { "Connected" RU("Подключено") },
 	[S_WIFI_WRONG_KEY]  = { "Wrong key" RU("Неверный ключ") },
@@ -529,8 +499,6 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				  RU("Это был поворот, а не наклон: ещё раз") },
 	[S_MOTION_CAL_DONE] = { "Motion sensor calibrated" RU("Датчик движения откалиброван") },
 	[S_MOTION_CAL_NONE] = { "Calibration removed" RU("Калибровка удалена") },
-	[S_MOTION_TRY]      = { "The cross follows the device (X: to the middle)"
-				RU("Крестик следует за консолью (X — в центр)") },
 	[S_PLUGGED]         = { "Plugged in" RU("Подкл.") },
 	[S_UNPLUGGED]       = { "Unplugged" RU("Откл.") },
 	[S_GYRO_INVERT_X]   = { "Invert X" RU("Инверсия X") },
@@ -642,8 +610,6 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_FILES_YES]       = { "Yes" RU("Да") },
 	[S_FILES_NO]        = { "No" RU("Нет") },
 	[S_FILES_NAME]      = { "Name" RU("Имя") },
-	[S_FILES_KB_HINT]   = { "D-pad: keys    A: type    X: erase"
-				RU("Крестовина: клавиши    A: ввод    X: стереть") },
 	[S_FILES_COPYING]   = { "Copying" RU("Копирование") },
 	[S_FILES_MOVING]    = { "Moving" RU("Перемещение") },
 	[S_FILES_DELETING]  = { "Deleting" RU("Удаление") },
@@ -852,22 +818,10 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_NOVEMBER]        = { "November" RU("ноября") },
 	[S_DECEMBER]        = { "December" RU("декабря") },
 	[S_BT]              = { "Bluetooth" },
-	[S_BT_OFF]          = { "off" RU("выключен") },
-	[S_BT_ON]           = { "on, nothing connected" RU("включён, ничего не подключено") },
-	[S_BT_UNAVAILABLE]  = { "not available" RU("недоступен") },
-	[S_BT_NO_ADAPTER]   = { "no adapter" RU("нет адаптера") },
-	[S_BT_NO_DAEMON]    = { "Bluetooth needs an adapter: plug one into the USB port"
-				RU("Для Bluetooth нужен адаптер: вставьте его в порт USB") },
 	[S_BT_CONNECTED_N_FMT] = { "connected: %d" RU("подключено: %d") },
 	[S_BT_ADAPTER]      = { "Adapter" RU("Адаптер") },
 	[S_BT_DEVICE_NAME]  = { "Device name" RU("Имя приставки") },
-	[S_BT_PAIRED]       = { "Paired devices" RU("Сопряжённые устройства") },
 	[S_BT_NEARBY]       = { "Devices nearby" RU("Устройства рядом") },
-	[S_BT_NONE_PAIRED]  = { "None yet" RU("Пока нет") },
-	[S_BT_STATE_CONNECTED] = { "connected" RU("подключено") },
-	[S_BT_STATE_PAIRING] = { "pairing..." RU("сопряжение...") },
-	[S_BT_STATE_CONNECTING] = { "connecting..." RU("подключение...") },
-	[S_BT_STATE_DISCONNECTING] = { "disconnecting..." RU("отключение...") },
 	[S_BT_PAIR]         = { "Pair" RU("Сопрячь") },
 	[S_BT_CONNECT]      = { "Connect" RU("Подключить") },
 	[S_BT_DISCONNECT]   = { "Disconnect" RU("Отключить") },
@@ -878,18 +832,6 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_BT_TYPED_FMT]    = { "typed %d of %d" RU("набрано %d из %d") },
 	[S_BT_YES]          = { "Yes" RU("Да") },
 	[S_BT_NO]           = { "No" RU("Нет") },
-	[S_BT_PAIRED_FMT]   = { "Paired: %s" RU("Сопряжено: %s") },
-	[S_BT_CONNECTED_FMT] = { "Connected: %s" RU("Подключено: %s") },
-	[S_BT_DISCONNECTED_FMT] = { "Disconnected: %s" RU("Отключено: %s") },
-	[S_BT_NO_ANSWER_FMT] = { "%s does not answer: is it on and in pairing mode?"
-				 RU("%s не отвечает: устройство включено и в режиме сопряжения?") },
-	[S_BT_REFUSED_FMT]  = { "Pairing with %s was refused" RU("Сопряжение с %s отклонено") },
-	[S_BT_PAIR_FAILED_FMT] = { "Could not pair %s" RU("Не удалось сопрячь %s") },
-	[S_BT_CONNECT_FAILED_FMT] = { "Could not connect %s" RU("Не удалось подключить %s") },
-	[S_BT_PAIR_HINT]    = { "Pads: hold the pairing button until the light blinks. "
-				"Headphones: hold the power button. Then pick it below."
-				RU("Геймпады: держите кнопку сопряжения, пока не замигает огонёк. "
-				   "Наушники: держите кнопку питания. Затем выберите его ниже.") },
 	[S_MEMCAL]          = { "Memory calibration" RU("Калибровка памяти") },
 	[S_MC_CORRECTIONS]  = { "Corrections" RU("Поправки") },
 	[S_MC_NONE]         = { "none" RU("нет") },
@@ -977,6 +919,53 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				RU("Идёт восстановление сохранений этой игры: запустите её, когда оно закончится.") },
 	[S_GAME_DELETING]   = { "The site is deleting this game from the card."
 				RU("Сайт приставки удаляет эту игру с карты.") },
+	[S_GROUP_CONNECTED] = { "Connected" RU("Подключено") },
+	[S_GROUP_SAVED]     = { "Saved" RU("Сохранённые") },
+	[S_GROUP_AVAILABLE] = { "Available" RU("Доступные") },
+	[S_BT_GROUP_PAIRED] = { "Paired" RU("Сопряжённые") },
+	[S_STATE_CONNECTED] = { "Connected" RU("Подключено") },
+	[S_STATE_CONNECTING] = { "Connecting\xe2\x80\xa6" RU("Подключение\xe2\x80\xa6") },
+	[S_STATE_GETTING_IP] = { "Getting an address\xe2\x80\xa6" RU("Получение адреса\xe2\x80\xa6") },
+	[S_STATE_SAVED]     = { "Saved" RU("Сохранена") },
+	[S_STATE_WRONG_KEY] = { "Wrong key" RU("Неверный ключ") },
+	[S_STATE_PAIRED]    = { "Paired" RU("Сопряжено") },
+	[S_STATE_PAIRING]   = { "Pairing\xe2\x80\xa6" RU("Сопряжение\xe2\x80\xa6") },
+	[S_STATE_DISCONNECTING] = { "Disconnecting\xe2\x80\xa6" RU("Отключение\xe2\x80\xa6") },
+	[S_WIFI_EMPTY_SEARCHING] = { "Looking for networks\xe2\x80\xa6" RU("Поиск сетей\xe2\x80\xa6") },
+	[S_WIFI_EMPTY_OFF]  = { "Wi-Fi is off" RU("Wi-Fi выключен") },
+	[S_WIFI_EMPTY_NONE] = { "Wi-Fi is not available" RU("Wi-Fi недоступен") },
+	[S_WIFI_EMPTY_NONE_WHY] = { "No adapter, or wpa_supplicant is not running"
+				    RU("Нет адаптера или не запущен wpa_supplicant") },
+	[S_BT_EMPTY_SEARCHING] = { "Looking for devices\xe2\x80\xa6" RU("Поиск устройств\xe2\x80\xa6") },
+	[S_BT_EMPTY_OFF]    = { "Bluetooth is off" RU("Bluetooth выключен") },
+	[S_BT_EMPTY_NONE]   = { "Plug a Bluetooth adapter in" RU("Вставьте адаптер Bluetooth") },
+	[S_BT_EMPTY_NONE_WHY] = { "into the USB port" RU("в порт USB") },
+	[S_WIFI_HINT_SWITCH] = { "Networks are looked for while this screen is open"
+				 RU("Сети ищутся, пока открыт этот экран") },
+	[S_WIFI_HINT_KEY]   = { "Needs the network's key" RU("Нужен ключ сети") },
+	[S_WIFI_HINT_OPEN]  = { "An open network: no key" RU("Открытая сеть, без ключа") },
+	[S_HINT_FORGET]     = { "Forget: X twice" RU("Забыть: X дважды") },
+	[S_HINT_CONNECTED]  = { "Connected now" RU("Подключено сейчас") },
+	[S_BT_HINT_SWITCH]  = { "Not in the list? Put it into pairing mode"
+				RU("Нет в списке? Включите на нём сопряжение") },
+	[S_BT_HINT_PAD]     = { "Pad: hold its pairing button until the light blinks"
+				RU("Геймпад: держите кнопку сопряжения, пока мигает") },
+	[S_BT_HINT_AUDIO]   = { "Headphones: hold the power button until it blinks"
+				RU("Наушники: держите кнопку питания, пока мигает") },
+	[S_BT_HINT_OTHER]   = { "Put the device into pairing mode" RU("Включите на устройстве режим сопряжения") },
+	[S_STATE_NO_ADAPTER] = { "No adapter" RU("Нет адаптера") },
+	[S_STATE_NOT_CONNECTED] = { "Not connected" RU("Не подключено") },
+	[S_UPD_LAST_FAILED_WHY] = { "Back to the version before it" RU("Приставка вернулась к прежней версии") },
+	[S_KB_PAGE]         = { "Layout" RU("Раскладка") },
+	[S_WIFI_KEY_TITLE_FMT] = { "Key of %s" RU("Ключ сети %s") },
+	[S_PAD_MINIMISE]    = { "minimise" RU("свернуть") },
+	[S_PAD_QUICK]       = { "quick menu" RU("быстрое меню") },
+	[S_PAD_VOLUME]      = { "volume" RU("громкость") },
+	[S_NOTE_DISCONNECTED] = { "Disconnected" RU("Отключено") },
+	[S_NOTE_NO_ANSWER]  = { "No answer: is it in pairing mode?" RU("Нет ответа: оно в режиме сопряжения?") },
+	[S_NOTE_REFUSED]    = { "Pairing refused" RU("Сопряжение отклонено") },
+	[S_NOTE_PAIR_FAILED] = { "Could not pair" RU("Не удалось сопрячь") },
+	[S_NOTE_CONNECT_FAILED] = { "Could not connect" RU("Не удалось подключить") },
 };
 
 static int lang = LANG_EN;
