@@ -295,21 +295,35 @@ static int32_t room_under(const struct win *w, int k)
 	return last < 0 ? w->h : start_of(w, k) + w->h + w->pb - w->rows[last].b;
 }
 
-/* Of the starts that show row f whole, the one leaving the least room under
- * its rows (the window as full as it can be: round 2's R9, the quick menu's
- * tall rows gone over the top left most of a row empty while there was more
- * to show); of those, the nearest to k. Rows all of one height leave the
- * same room from every start: the nearest, as little moved as can be. -1:
- * none shows it. */
+/* The rows not to focus right above row f (a group's caption: Wi-Fi's
+ * "Available", Bluetooth's "Devices nearby"): its first, f if none */
+static int caption_of(const struct win *w, int f)
+{
+	int top = f;
+
+	while (top > 0 && !w->rows[top - 1].focusable)
+		top--;
+	return top;
+}
+
+/* Of the starts that show row f whole (with its caption above it, where
+ * one shows both: a caption is seen with its group's first row), the one
+ * leaving the least room under its rows (the window as full as it can be:
+ * round 2's R9, the quick menu's tall rows gone over the top left most of
+ * a row empty while there was more to show); of those, the nearest to k.
+ * Rows all of one height leave the same room from every start: the
+ * nearest, as little moved as can be. -1: none shows it. */
 static int fullest(const struct win *w, int k, int f, int kmax)
 {
-	int best = -1;
+	int best = -1, top = caption_of(w, f);
 	int32_t best_room = 0;
 
+	for (int pass = 0; pass < 2 && best < 0; pass++)
 	for (int j = 0; j <= kmax; j++) {
 		int32_t room;
 
-		if (!whole_at(w, f, j))
+		/* first with the caption, then (none shows both) the row alone */
+		if (!whole_at(w, f, j) || (pass == 0 && !whole_at(w, top, j)))
 			continue;
 		room = room_under(w, j);
 		if (best < 0 || room < best_room || (room == best_room && LV_ABS(j - k) < LV_ABS(best - k))) {

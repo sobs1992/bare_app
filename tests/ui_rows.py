@@ -559,7 +559,7 @@ def info():
 
 def wifi_key():
     for n, taken in ((7, None), (8, 8), (63, 63), (64, 63)):
-        # "a" a key of the first row's second: down to "a", then A n times
+        # a letter key (the second row's first, under the digits), then A n times
         steps = [("ctl", "wifi-key Neighbour", 1.5), "down wait:150", "a wait:40 " * n, "f1 wait:1500"]
         log, _ = run("wifi-key-%d" % n, steps)
         done = re.findall(r"kb: done: (\d+) chars", log)
@@ -571,12 +571,14 @@ def wifi_key():
                    'connect to "Neighbour" with a new key' in log, str(done))
 
 
+# as tests/ui_widgets.py's (round 2's R4: the digits' row on top of every page)
+DIGITS = "1234567890\b"
 PAGES = {
-    "lower": ["qwertyuiop\b", "asdfghjkl-_", "^zxcvbnm.,@"],
-    "upper": ["QWERTYUIOP\b", "ASDFGHJKL-_", "^ZXCVBNM.,@"],
-    "sym": ["1234567890\b", "-/:;()$&@\"'", "^.,?!#%*+=_"],
-    "sym2": ["[]{}<>^`\\|\b", "~/:;()$&@\"'", "^.,?!#%*+=_"],
+    "lower": [DIGITS, "qwertyuiop-", "asdfghjkl_@", "^zxcvbnm.,"],
+    "upper": [DIGITS, "QWERTYUIOP-", "ASDFGHJKL_@", "^ZXCVBNM.,"],
+    "sym": [DIGITS, "-/:;()$&@\"'", ".,?!#%*+=_~", "\\[]{}<>^`|"],
 }
+KB_ROWS = 5
 BOTTOM = [4, 2, 10, 2, 5]	# page, left, space, right, done (half keys)
 
 
@@ -589,7 +591,7 @@ def geometry(pf):
     gap = max((3 * cell + 10) // 20, 2)
     half = (width - 10 * gap) / 23
     rows = []
-    for halves in ([2] * 10 + [3], [2] * 11, [3] + [2] * 10, BOTTOM):
+    for halves in ([2] * 10 + [3], [2] * 11, [2] * 11, [3] + [2] * 9, BOTTOM):
         x = int((width - (sum(halves) * half + (len(halves) - 1) * gap)) / 2)
         mids = []
         for hv in halves:
@@ -614,8 +616,8 @@ class Typist:
 
     def go(self, r, c):
         while self.r != r:
-            down = (r - self.r) % 4 <= 2
-            nr = (self.r + (1 if down else -1)) % 4
+            down = (r - self.r) % KB_ROWS <= KB_ROWS // 2
+            nr = (self.r + (1 if down else -1)) % KB_ROWS
             mid = self.rows[self.r][self.c]
             self.c = min(range(len(self.rows[nr])), key=lambda i: (abs(self.rows[nr][i] - mid), i))
             self.r = nr
@@ -627,19 +629,9 @@ class Typist:
             self.press("right" if right else "left")
 
     def to_page(self, page):
-        # Y: a..z -> A..Z -> 1#2 -> a..z; the second page of signs by its shift key
+        # Y: a..z -> A..Z -> signs -> a..z
         if page == self.page:
             return
-        if page == "sym2":
-            self.to_page("sym")
-            self.go(2, 0)
-            self.press("a")
-            self.page = "sym2"
-            return
-        if self.page == "sym2":
-            self.go(3, 0)	# the page key: back to a..z
-            self.press("a")
-            self.page = "lower"
         order = ["lower", "upper", "sym"]
         while self.page != page:
             self.press("y")
@@ -648,10 +640,10 @@ class Typist:
     def type(self, text):
         for ch in text:
             if ch == " ":
-                self.go(3, 2)
+                self.go(4, 2)
                 self.press("a")
                 continue
-            for page in (self.page, "lower", "upper", "sym", "sym2"):
+            for page in (self.page, "lower", "upper", "sym"):
                 hit = [(r, row.index(ch)) for r, row in enumerate(PAGES[page]) if ch in row and ch != "^"]
                 if hit:
                     break
