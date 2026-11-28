@@ -180,6 +180,8 @@ enum usb_disk_state {
 	USB_DISK_BUSY,		/* not shared: a game has its files open */
 	USB_DISK_FAILED,
 	USB_DISK_GIVEN_BACK,	/* back on the device as the player asked: the screen closes */
+	USB_DISK_STUCK,		/* taking it back failed (/games not mounted again): still
+				 * the computer's as far as the device knows; A tries again */
 };
 
 /* What a Bluetooth device is, as it says */

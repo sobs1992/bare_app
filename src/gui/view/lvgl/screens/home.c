@@ -702,22 +702,12 @@ static lv_obj_t *tiles_area(lv_obj_t *scr, int32_t w, int32_t frame)
 
 #ifdef CONFIG_SCREEN_USB_DISK
 /* The games card with the computer (the USB disk, given or being taken
- * back): home says so where its games were, not an empty row (round 2's
- * R1); 0 here, 1 with the computer, 2 coming back */
+ * back, or it did not come back): home says so where its games were, not
+ * an empty row (round 2's R1 and its review); view_card_away() */
 static int card_away(const struct gui_ctx *c)
 {
-	if (!c || !c->usb_disk.available)
-		return 0;
-	switch (c->usb_disk.state) {
-	case USB_DISK_STARTING:
-	case USB_DISK_NO_HOST:
-	case USB_DISK_SHARED:
-		return 1;
-	case USB_DISK_STOPPING:
-		return 2;
-	default:
-		return 0;
-	}
+	(void)c;
+	return view_card_away();
 }
 
 static int away_built = -1;	/* what home was built with */
@@ -745,9 +735,10 @@ static void away_box(lv_obj_t *row, int away)
 	lv_label_set_long_mode(o, LV_LABEL_LONG_MODE_WRAP);
 	lv_obj_set_style_text_align(o, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_set_style_text_font(o, UI_FONT_SMALL, 0);
-	lv_label_set_text(o, tr(away == 2 ? S_USB_DISK_AWAY_BACK : S_USB_DISK_AWAY));
+	lv_label_set_text(o, tr(away == 3 ? S_USB_DISK_AWAY_STUCK : away == 2 ? S_USB_DISK_AWAY_BACK : S_USB_DISK_AWAY));
 	lv_obj_align(o, LV_ALIGN_CENTER, 0, ui_cell() / 2);
-	LOGI("home", "the games card is %s", away == 2 ? "coming back" : "with the computer");
+	LOGI("home", "the games card is %s", away == 3 ? "not back from the computer" :
+						   away == 2 ? "coming back" : "with the computer");
 }
 
 static bool away_queued;

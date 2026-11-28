@@ -18,6 +18,15 @@
  * again (reconcile()): a change of mind while one runs is done after it,
  * none is lost or done twice.
  *
+ * What is changes only by a command's result as checked (round 2's review
+ * of run 1): "start" exiting 0 shares it; "stop" exiting 0 and then
+ * "status" saying it is not shared (the command mounts /games again: exit
+ * 1 when it could not) gives it back. A stop that failed leaves it shared
+ * (USB_DISK_STUCK: no stop again by itself, A asks again; quitting tries
+ * once more). Starting, bare_app asks "status": a partition a bare_app
+ * before it left with the computer is taken back if no computer holds it
+ * (status 3, 4), else shown as shared (home's frame, the screen's state).
+ *
  * The state (ctx.h usb_disk_state) says which: STARTING and STOPPING while
  * a command runs; "answered" counts the actions taken (each ACT_USB_DISK
  * and each opening of the screen, once the command it led to has ended):
@@ -51,13 +60,15 @@
 /* exit codes of the command */
 enum { CMD_OK = 0, CMD_NOT_SHARED = 1, CMD_BUSY = 2, CMD_EJECTED = 3, CMD_NO_HOST = 4 };
 
-enum job { JOB_NONE, JOB_START, JOB_STATUS, JOB_STOP };
+enum job { JOB_NONE, JOB_START, JOB_STATUS, JOB_STOP, JOB_CHECK, JOB_FIRST };
 
 static struct {
 	struct mainloop *ml;
 	const char *cmd;
 	bool want;		/* the partition wanted on the computer */
 	bool shared;		/* it is (start went through, stop not yet) */
+	bool stuck;		/* a stop failed: not again until asked (ACT_USB_DISK 0) */
+	bool opened;		/* the screen opened since: leaving it gives the card back */
 	bool close_after;	/* ACT_USB_DISK 0: the screen closed once it is back */
 	enum usb_disk_state fail;	/* a start that failed: BUSY or FAILED */
 	enum job job;
@@ -263,10 +274,38 @@ static void job_ended(int code)
 		}
 		break;
 	case JOB_STOP:
-		if (code != CMD_OK)
-			LOGW(TAG, "%s stop failed: %d", ud.cmd, code);
+		if (code != CMD_OK) {
+			LOGW(TAG, "%s stop failed: %d: the games partition is not back", ud.cmd, code);
+			ud.stuck = true;
+			break;
+		}
+		run(JOB_CHECK, "status");	/* back as far as status says too */
+		return;
+	case JOB_CHECK:
+		if (code != CMD_NOT_SHARED) {
+			LOGW(TAG, "%s stop: status %d after it: the games partition is not back", ud.cmd, code);
+			ud.stuck = true;
+			break;
+		}
 		ud.shared = false;
+		ud.stuck = false;
 		LOGI(TAG, "the games partition is back");
+		break;
+	case JOB_FIRST:
+		/* a bare_app before this one left it with the computer */
+		if (code == CMD_OK) {
+			LOGI(TAG, "starting: the games partition is with the computer (left so before)");
+			ud.shared = true;
+			ud.want = true;
+			if (!ud.poll)
+				ud.poll = mainloop_add_timer(ud.ml, POLL_MS, POLL_MS, on_poll, NULL);
+			publish(USB_DISK_SHARED, false);
+			return;
+		}
+		if (code == CMD_NO_HOST || code == CMD_EJECTED) {
+			LOGI(TAG, "starting: the games partition left shared, no computer holds it: taken back");
+			ud.shared = true;
+		}
 		break;
 	default:
 		break;
@@ -283,6 +322,11 @@ static void reconcile(void)
 		LOGI(TAG, "sharing the games partition");
 		publish(USB_DISK_STARTING, false);
 		run(JOB_START, "start");
+		return;
+	}
+	if (!ud.want && ud.shared && ud.stuck) {
+		poll_stop();
+		publish(USB_DISK_STUCK, true);	/* asked again: ACT_USB_DISK 0 */
 		return;
 	}
 	if (!ud.want && ud.shared) {
@@ -331,6 +375,8 @@ static int usb_disk_init(const struct control_env *env)
 	c->usb_disk.available = ud.cmd != NULL;
 	c->usb_disk.state = USB_DISK_OFF;
 	ctx_unlock(CTX_USB_DISK);
+	if (ud.cmd)
+		run(JOB_FIRST, "status");	/* left with the computer before? */
 	return 0;
 }
 
@@ -340,17 +386,21 @@ static void usb_disk_action(const struct gui_action *a)
 	case ACT_OPEN_SCREEN:
 		if (a->arg == SCREEN_USB_DISK) {
 			ud.close_after = false;
+			ud.opened = true;
 			want(true);
 		}
 		break;
 	case ACT_USB_DISK:
 		ud.close_after = !a->arg;	/* given back: the screen goes then */
+		if (!a->arg)
+			ud.stuck = false;	/* asked again after a failed stop */
 		want(a->arg);
 		break;
 	case ACT_BACK:
 		/* ctl_nav has run: the screen gone (B, the FIFO, its own close
 		 * once given back): not wanted, OFF once it is back */
-		if (!screen_open() && ud.cmd) {
+		if (ud.opened && !screen_open() && ud.cmd) {
+			ud.opened = false;
 			ud.close_after = false;
 			ud.want = false;
 			ud.fail = USB_DISK_OFF;
@@ -382,15 +432,19 @@ static void usb_disk_deinit(void)
 			;
 		if (ud.job == JOB_START && WIFEXITED(status) && WEXITSTATUS(status) == CMD_OK)
 			ud.shared = true;
-		if (ud.job == JOB_STOP)
-			ud.shared = false;
+		if (ud.job == JOB_STOP && WIFEXITED(status) && WEXITSTATUS(status) == CMD_OK)
+			ud.shared = false;	/* (status not asked: quitting) */
 		ud.pid = 0;
 	}
 	ud.job = JOB_NONE;
 	if (ud.shared && ud.cmd) {
-		pid_t pid = fork();
+		pid_t pid;
 
+		/* logged before the fork: the child of a program with threads
+		 * only execs (a lock of the log held by another thread at the
+		 * fork would never be let go in it) */
 		LOGI(TAG, "quitting: taking the games partition back");
+		pid = fork();
 		if (pid == 0) {
 			execl(ud.cmd, ud.cmd, "stop", (char *)NULL);
 			_exit(127);

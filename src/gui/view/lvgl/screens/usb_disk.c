@@ -81,6 +81,8 @@ static void on_input(const struct gp_event *ev, void *ud)
 	if (ev->code == GP_A) {
 		if (retry_allowed(d->state))
 			post(d, ACT_USB_DISK, 1);
+		else if (d->state == USB_DISK_STUCK)
+			post(d, ACT_USB_DISK, 0);	/* taking it back once more */
 		return;
 	}
 	now = now_ms();
@@ -230,6 +232,11 @@ static void usb_disk_update(void *self, const struct gui_ctx *c, uint32_t change
 			text = S_USB_DISK_GIVEN_BACK;
 			icon = LV_SYMBOL_OK;
 			break;
+		case USB_DISK_STUCK:
+			text = S_USB_DISK_STUCK;
+			icon = LV_SYMBOL_WARNING;
+			color = UI_COLOR_WARN;
+			break;
 		case USB_DISK_FAILED:
 		default:
 			text = S_USB_DISK_FAILED;
@@ -243,6 +250,8 @@ static void usb_disk_update(void *self, const struct gui_ctx *c, uint32_t change
 			footer_set(d->footer, "B", tr(S_USB_DISK_DISCONNECT), NULL);
 		else if (d->state == USB_DISK_NO_HOST)
 			footer_set(d->footer, "B", tr(S_BACK), NULL);
+		else if (d->state == USB_DISK_STUCK)
+			footer_set(d->footer, "B", tr(S_BACK), "A", tr(S_USB_DISK_RETRY), NULL);
 		else
 			footer_set(d->footer, "B", tr(S_BACK), "A", tr(S_USB_DISK_CONNECT), NULL);
 	}

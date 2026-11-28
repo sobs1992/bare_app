@@ -533,29 +533,12 @@ static void count_next(struct sgames *g, const struct gui_ctx *c)
 
 /* ---- the list ------------------------------------------------------------------------ */
 
-#ifdef CONFIG_SCREEN_USB_DISK
-static int card_away(const struct gui_ctx *c)
-{
-	if (!c || !c->usb_disk.available)
-		return 0;
-	switch (c->usb_disk.state) {
-	case USB_DISK_STARTING:
-	case USB_DISK_NO_HOST:
-	case USB_DISK_SHARED:
-		return 1;
-	case USB_DISK_STOPPING:
-		return 2;
-	default:
-		return 0;
-	}
-}
-#else
+/* The games card with the computer (view_card_away()): no games */
 static int card_away(const struct gui_ctx *c)
 {
 	(void)c;
-	return 0;
+	return view_card_away();
 }
-#endif
 
 static void away_line(struct sgames *g)
 {
@@ -572,7 +555,8 @@ static void away_line(struct sgames *g)
 	lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
 	lv_obj_set_style_text_font(l, UI_FONT_MID, 0);
 	lv_obj_set_style_text_color(l, lv_color_white(), 0);
-	lv_label_set_text(l, g->away == 2 ? tr(S_USB_DISK_AWAY_BACK) : g->away ? tr(S_USB_DISK_AWAY) : tr(S_GAMES_NONE));
+	lv_label_set_text(l, g->away == 3 ? tr(S_USB_DISK_AWAY_STUCK) : g->away == 2 ? tr(S_USB_DISK_AWAY_BACK) :
+			     g->away ? tr(S_USB_DISK_AWAY) : tr(S_GAMES_NONE));
 	if (g->away) {
 		l = lv_label_create(r);
 		lv_obj_set_width(l, LV_PCT(100));
