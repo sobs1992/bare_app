@@ -495,6 +495,11 @@ for f in fonts/*.c; do cmp \"$f\" \"$1/$(basename $f)\" || exit 1; done && echo 
 				COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/usb_disk.py
 					$<TARGET_FILE:bare_app> ${CMAKE_CURRENT_BINARY_DIR}/usb_disk)
 			set_tests_properties(usb_disk PROPERTIES TIMEOUT 600)
+			# the power menu and the lock screen's order (round 2's R2, R3)
+			add_test(NAME power_lock
+				COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/power_lock.py
+					$<TARGET_FILE:bare_app> ${CMAKE_CURRENT_BINARY_DIR}/power_lock)
+			set_tests_properties(power_lock PROPERTIES TIMEOUT 600)
 			# whole rows and the bar of every list, at both sizes
 			add_test(NAME ui_lists
 				COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/ui_lists.py

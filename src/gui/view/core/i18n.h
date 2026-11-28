@@ -219,7 +219,7 @@ enum str_id {
 	S_BATT_IDLE, S_BATT_KERNEL, S_BATT_OTHER, S_BATT_COL_TIME, S_BATT_COL_CPU, S_BATT_NOTHING,
 	S_UNIT_MA, S_UNIT_MAH, S_UNIT_V, S_UNIT_W, S_UNIT_H, S_UNIT_MIN, S_UNIT_S,
 	/* the power menu (widgets/power.c) and the lock screen (widgets/lock.c) */
-	S_POWER, S_POWER_MENU, S_POWER_SLEEP, S_POWER_RESTART, S_POWER_OFF, S_POWER_PICK,
+	S_POWER, S_POWER_LOCK, S_POWER_SLEEP, S_POWER_RESTART, S_POWER_OFF, S_POWER_PICK,
 	S_LOCK_SCREEN, S_LOCK_HINT,
 	S_SYSMON, S_SYSMON_FULL, S_SYSMON_FRAMES,	/* the quick menu's monitor row */
 	/* under the battery's big numbers: the current out of it, into it */

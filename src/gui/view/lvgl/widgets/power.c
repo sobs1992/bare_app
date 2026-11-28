@@ -1,29 +1,34 @@
 /*
- * The power menu, as a console's "Power options": holding the power key
- * (view_input.c) or home's power button shows it over everything, also
- * over a game (view_input.c gives it the buttons while it is shown, the
- * game gets none). A box in the middle of a dimmed screen:
+ * The power menu, as a console's: holding the power key (view_input.c) or
+ * home's power button shows it over everything, also over a game
+ * (view_input.c gives it the buttons while it is shown, the game gets
+ * none). A box in the middle of a dimmed screen, no title (round 2's R2),
+ * a row each, its own icon each:
  *
- *   Sleep      what a short press of the power key does (the lock screen
- *              when it wakes up)
+ *   Cancel     the focus is here at first: nothing done
+ *   Lock       the lock screen now (the one after the screen went dark)
+ *   Sleep      what a short press of the power key does (where the
+ *              platform can sleep)
  *   Restart    the platform's reboot
- *   Turn off   the platform's poweroff (a PC without one: Quit)
+ *   Turn off   the platform's poweroff
+ *   Quit       a PC's, without reboot and poweroff: the application ends
  *
  * A choice the platform has not got is left out. Up and Down go along
  * them (its own focus group, round), A picks one, B or the power key
- * close it. It goes by itself when the screen changes (screens.c): what
- * had the keys before gets them back.
+ * close it ("B Close, A Choose"). It goes by itself when the screen changes
+ * (screens.c): what had the keys before gets them back.
  */
 #include <stdlib.h>
 
 #include "../widget.h"
+#include "core/log.h"
 #include "hal/platform.h"
 
 #define BOX_CELLS 18	/* the box's width */
-/* the icons of the title and the choices, one above the other */
+/* the choices' icons, one above the other */
 #define ICON_X (ui_cell() / 2)
 
-enum choice { P_SLEEP, P_RESTART, P_OFF, P_COUNT };
+enum choice { P_CANCEL, P_LOCK, P_SLEEP, P_RESTART, P_OFF, P_QUIT, P_COUNT };
 
 struct power {
 	lv_obj_t *root;
@@ -49,8 +54,13 @@ static void on_click(lv_event_t *e)
 {
 	enum choice c = (enum choice)(intptr_t)lv_event_get_user_data(e);
 
+	LOGI("power", "menu: %s", c == P_CANCEL ? "cancel" : c == P_LOCK ? "lock" : c == P_SLEEP ? "sleep"
+		 : c == P_RESTART ? "restart" : c == P_OFF ? "turn off" : "quit");
 	close_from_event();
 	switch (c) {
+	case P_LOCK:
+		view_lock();
+		break;
 	case P_SLEEP:
 		view_power_sleep();
 		break;
@@ -58,6 +68,7 @@ static void on_click(lv_event_t *e)
 		view_power_off(true);
 		break;
 	case P_OFF:
+	case P_QUIT:
 		view_power_off(false);
 		break;
 	default:
@@ -68,8 +79,8 @@ static void on_click(lv_event_t *e)
 /* A choice: a box as the rows of the lists have it (no theme button: its
  * shadow and its colour fading after the focus left it), the focus frame
  * the only mark of the one chosen */
-static void choice_new(struct power *p, lv_obj_t *parent, enum choice c, const char *symbol,
-		       enum str_id text)
+static lv_obj_t *choice_new(struct power *p, lv_obj_t *parent, enum choice c, const char *symbol,
+			    enum str_id text)
 {
 	lv_obj_t *btn = lv_obj_create(parent), *label;
 
@@ -81,9 +92,11 @@ static void choice_new(struct power *p, lv_obj_t *parent, enum choice c, const c
 	console_focus_box(btn);
 	lv_obj_set_style_radius(btn, ui_px(8), 0);
 	lv_obj_add_event_cb(btn, on_click, LV_EVENT_CLICKED, (void *)(intptr_t)c);
+	LOGD("power", "menu row: %s", tr(text));
 	label = ui_icon_line_create(btn, UI_FONT_MID, symbol, tr(text), NULL);
 	lv_obj_align(label, LV_ALIGN_LEFT_MID, ICON_X, 0);
 	lv_group_add_obj(p->group, btn);
+	return btn;
 }
 
 static void *power_init(lv_obj_t *parent, lv_obj_t **root)
@@ -91,7 +104,7 @@ static void *power_init(lv_obj_t *parent, lv_obj_t **root)
 	struct power *p = calloc(1, sizeof(*p));
 	const struct platform *pf = view_platform();
 	int32_t w = lv_display_get_horizontal_resolution(lv_display_get_default());
-	lv_obj_t *back, *box, *title, *hint;
+	lv_obj_t *back, *box, *hint, *cancel;
 
 	if (!p)
 		return NULL;
@@ -121,16 +134,19 @@ static void *power_init(lv_obj_t *parent, lv_obj_t **root)
 	lv_obj_set_scrollable(box, false);
 	lv_obj_center(box);
 
-	title = ui_icon_line_create(box, UI_FONT_MID, LV_SYMBOL_POWER, tr(S_POWER_MENU), NULL);
-	lv_obj_set_style_margin_left(title, ICON_X, 0);
-
+	cancel = choice_new(p, box, P_CANCEL, LV_SYMBOL_CLOSE, S_CANCEL);
+	if (view_can_lock())
+		choice_new(p, box, P_LOCK, UI_SYMBOL_LOCK, S_POWER_LOCK);
 	/* sleep is a short press of the power key: there with a suspend command
 	 * (the screen goes dark anyway) */
 	if (pf && pf->suspend)
-		choice_new(p, box, P_SLEEP, LV_SYMBOL_EYE_CLOSE, S_POWER_SLEEP);
+		choice_new(p, box, P_SLEEP, UI_SYMBOL_MOON, S_POWER_SLEEP);
 	if (pf && pf->reboot)
 		choice_new(p, box, P_RESTART, LV_SYMBOL_REFRESH, S_POWER_RESTART);
-	choice_new(p, box, P_OFF, LV_SYMBOL_POWER, pf && pf->poweroff ? S_POWER_OFF : S_QUIT);
+	if (pf && pf->poweroff)
+		choice_new(p, box, P_OFF, LV_SYMBOL_POWER, S_POWER_OFF);
+	else
+		choice_new(p, box, P_QUIT, UI_SYMBOL_QUIT, S_QUIT);
 
 	/* the hints as the footers have them, at the right */
 	hint = lv_obj_create(box);
@@ -141,7 +157,8 @@ static void *power_init(lv_obj_t *parent, lv_obj_t **root)
 	footer_set(hint, "B", tr(S_CLOSE), "A", tr(S_POWER_PICK), NULL);
 
 	port_input_set_group(p->group);
-	lv_obj_add_state(lv_group_get_focused(p->group), LV_STATE_FOCUS_KEY);
+	lv_group_focus_obj(cancel);	/* nothing done by A at once */
+	lv_obj_add_state(cancel, LV_STATE_FOCUS_KEY);
 	p->root = back;
 	power_cur = p;
 	*root = back;

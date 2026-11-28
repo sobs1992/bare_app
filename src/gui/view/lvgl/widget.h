@@ -196,6 +196,9 @@ enum ui_row_kind {
 #define UI_SYMBOL_POINTER "\xEF\x89\x85"
 #define UI_SYMBOL_PHONE "\xEF\x84\x8B"
 #define UI_SYMBOL_LAPTOP "\xEF\x84\x89"
+/* the power menu's (round 2's R2): a moon U+F186 (sleep), out U+F08B (quit) */
+#define UI_SYMBOL_MOON "\xEF\x86\x86"
+#define UI_SYMBOL_QUIT "\xEF\x82\x8B"
 #else
 #define UI_SYMBOL_GAMEPAD LV_SYMBOL_KEYBOARD
 #define UI_SYMBOL_HEADPHONES LV_SYMBOL_AUDIO
@@ -203,6 +206,8 @@ enum ui_row_kind {
 #define UI_SYMBOL_POINTER LV_SYMBOL_GPS
 #define UI_SYMBOL_PHONE LV_SYMBOL_CALL
 #define UI_SYMBOL_LAPTOP LV_SYMBOL_DRIVE
+#define UI_SYMBOL_MOON LV_SYMBOL_EYE_CLOSE
+#define UI_SYMBOL_QUIT LV_SYMBOL_NEW_LINE
 #endif
 /* The sound (B1, one code for the settings and the quick menu): the volume
  * of the output heard now (-1: none to set), whether the output can be

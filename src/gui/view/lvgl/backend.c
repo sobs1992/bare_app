@@ -391,6 +391,33 @@ struct ui_frame ui_focus_style(lv_obj_t *obj)
 	return (struct ui_frame){ FOCUS_PAD + FOCUS_WIDTH, FOCUS_PAD + FOCUS_WIDTH };
 }
 
+/* be->after_frame(): the next frame drawn (one is made: the top layer
+ * invalidated), then done() (round 2's R3: the lock screen on the display
+ * before the backlight goes off) */
+static void (*frame_done)(void);
+
+static void on_frame_ready(lv_event_t *e)
+{
+	void (*done)(void) = frame_done;
+
+	(void)e;
+	if (!done)
+		return;
+	frame_done = NULL;
+	LOGD(TAG, "a frame drawn for what waited for it");
+	done();
+}
+
+static void backend_after_frame(void (*done)(void))
+{
+	if (!disp) {
+		done();
+		return;
+	}
+	frame_done = done;
+	lv_obj_invalidate(lv_display_get_layer_top(disp));
+}
+
 static int backend_init(struct hal_display *display, struct mainloop *ml)
 {
 	(void)ml;
@@ -412,6 +439,7 @@ static int backend_init(struct hal_display *display, struct mainloop *ml)
 	if (lv_color_format_has_alpha(lv_display_get_color_format(disp)))
 		lv_obj_set_style_bg_opa(lv_display_get_layer_bottom(disp), LV_OPA_TRANSP, 0);
 	ui_list_init(disp);
+	lv_display_add_event_cb(disp, on_frame_ready, LV_EVENT_REFR_READY, NULL);
 	lv_style_init(&focus_style);
 	lv_style_set_outline_color(&focus_style, UI_COLOR_ACCENT);	/* one look of the focus */
 	lv_style_set_outline_width(&focus_style, FOCUS_WIDTH);
@@ -549,6 +577,7 @@ static void backend_deinit(void)
 	lv_deinit();
 	lv_style_reset(&focus_style);
 	disp = NULL;
+	frame_done = NULL;
 }
 
 const struct view_backend_ops view_backend_lvgl = {
@@ -563,4 +592,5 @@ const struct view_backend_ops view_backend_lvgl = {
 	.power_show = power_show,
 	.power_shown = power_shown,
 	.lock_show = lock_show,
+	.after_frame = backend_after_frame,
 };

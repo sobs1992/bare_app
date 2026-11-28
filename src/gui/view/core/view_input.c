@@ -156,31 +156,92 @@ static void quit_combo_changed(void)
  */
 static void lock_count(enum gp_button b);
 static bool in_power(void);
+static void menus_away(void);
 
 static bool lock_wanted(void)
 {
 	return vcore.be->lock_show && vcore.snap.settings.lock_screen;
 }
 
+/*
+ * The lock screen is what the screen shows before it goes dark and when it
+ * comes on again, never what was under it (round 2's R3: home flashed for
+ * a moment before the lock screen): the screen going dark locks first and
+ * the backlight goes off only once a frame of the lock screen has gone to
+ * the display; coming on (a press, waking from sleep or hibernation) it is
+ * there already, the backlight comes on under it. The power menu's Lock
+ * locks with the screen on.
+ */
+static void lock_now(void)
+{
+	if (!vcore.locked)
+		LOGI(TAG, "locked");
+	vcore.locked = true;
+	vcore.lock_presses = 0;
+	vcore.lock_button = GP_NONE;
+	vcore.be->lock_show(0);
+	view_sticks_follow();	/* the sticks are nothing to it */
+}
+
+/* After the frame (be->after_frame): dark, if it is still to be */
+static void dark_now(void)
+{
+	if (!vcore.screen_off)
+		return;		/* on again before the frame was drawn */
+	LOGI(TAG, "the screen goes dark%s", vcore.locked ? " (locked)" : "");
+	gui_action_post(ACT_SCREEN_OFF, 1);
+}
+
+static void light_now(void)
+{
+	if (vcore.screen_off || vcore.asleep)
+		return;		/* dark again before the frame was drawn */
+	LOGI(TAG, "the screen comes on%s", vcore.locked ? " (locked)" : "");
+	gui_action_post(ACT_SCREEN_OFF, 0);
+}
+
+static void after_frame(void (*done)(void))
+{
+	if (vcore.be->after_frame)
+		vcore.be->after_frame(done);
+	else
+		done();
+}
+
 void view_screen_on(void)
 {
+	bool was_locked = vcore.locked;
+
 	if (vcore.deep_sleep)
 		mainloop_timer_cancel(vcore.ml, vcore.deep_sleep);
 	vcore.deep_sleep = NULL;
 	vcore.sleep_held = false;
 	vcore.screen_off = false;
-	gui_action_post(ACT_SCREEN_OFF, 0);
-	if (lock_wanted()) {
-		if (!vcore.locked)
-			LOGI(TAG, "locked");
-		vcore.locked = true;
-		vcore.lock_presses = 0;
-		vcore.lock_button = GP_NONE;
-		vcore.be->lock_show(0);
-		view_sticks_follow();	/* the sticks are nothing to it */
+	if (lock_wanted() || vcore.locked) {
+		lock_now();	/* the presses counted again from none */
+		/* locked as it went dark: on at once, the lock is on the display */
+		if (was_locked)
+			light_now();
+		else
+			after_frame(light_now);
 	} else {
 		view_video_hold(false);
+		light_now();
 	}
+}
+
+void view_lock(void)
+{
+	if (!vcore.be->lock_show || vcore.locked || vcore.screen_off || vcore.asleep || vcore.quit_sent)
+		return;
+	menus_away();
+	view_video_hold(true);	/* the game in front waits, as with the screen dark */
+	lock_now();
+}
+
+bool view_can_lock(void)
+{
+	return vcore.be->lock_show != NULL;
 }
 
 bool view_locked(void)
@@ -238,7 +299,12 @@ static void screen_off(void)
 	menus_away();
 	view_video_hold(true);
 	vcore.screen_off = true;
-	gui_action_post(ACT_SCREEN_OFF, 1);
+	if (lock_wanted()) {
+		lock_now();
+		after_frame(dark_now);	/* the lock screen on the display first */
+	} else {
+		dark_now();
+	}
 	if (vcore.pf->suspend)
 		vcore.deep_sleep = mainloop_add_timer(vcore.ml, SCREEN_OFF_MS, 0, on_deep_sleep, NULL);
 }

@@ -55,6 +55,9 @@ struct view_backend_ops {
 	 * it, 0.. shows it with that many presses of one button counted (the
 	 * view core counts them and unlocks). NULL: none, no locking. */
 	void (*lock_show)(int presses);
+	/* done() once a frame of what is on screen now has gone to the display
+	 * (one asked at a time: a new one replaces it); NULL: at once */
+	void (*after_frame)(void (*done)(void));
 	void (*deinit)(void);
 };
 
@@ -97,6 +100,11 @@ void view_power_off(bool restart);
 void view_power_menu(void);
 /* The lock screen is up: the next presses of one button unlock it */
 bool view_locked(void);
+/* The power menu's Lock (round 2's R2): the lock screen now, the screen on
+ * (the game in front paused until it is unlocked); view_can_lock(): the
+ * backend has one */
+void view_lock(void);
+bool view_can_lock(void);
 
 /* Volume keys (and what a game uses instead) change the volume this much */
 #define VIEW_VOLUME_STEP 5	/* percent */
