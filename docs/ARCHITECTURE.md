@@ -113,7 +113,7 @@ control делится по областям данных, а не по видж
 | `ctl_display` | `ACT_SET_BRIGHTNESS`, `ACT_SCREEN_OFF` | `CTX_DISPLAY` (то, что подсветка реально приняла); экран гасится питанием подсветки (`bl_power`), уровень сохраняется |
 | `ctl_audio` | `EV_MIXER_CHANGED`, `ACT_SET_VOLUME`, `ACT_VOLUME_STEP`, `ACT_SET_AUDIO_OUT` | `CTX_AUDIO`, `NOTIFY_VOLUME`; в режиме «авто» переключает выход по штекеру |
 | `ctl_wifi` | `EV_WIFI_*`, `ACT_WIFI_*` | `CTX_WIFI` (связь, адрес, сети рядом), уведомления о подключении и неверном ключе |
-| `ctl_usb_disk` | `ACT_OPEN_SCREEN`, `ACT_BACK`, `ACT_USB_DISK` | `CTX_USB_DISK`; открывает раздел с играми компьютеру командой платформы |
+| `ctl_usb_disk` | `ACT_OPEN_SCREEN`, `ACT_BACK`, `ACT_USB_DISK` | `CTX_USB_DISK` (состояние, `answered` — сколько действий отвечено); отдаёт карту с играми компьютеру командой платформы: «хочу / есть», одна команда за раз в фоне, поток control не ждёт |
 | `ctl_settings` | `ACT_SET_LANG`, `ACT_GAME_PLAYED`, `ACT_SET_GAME_HINT`, `ACT_SET_PAD_TRIGGERS`, `ACT_SET_STREAM`, `ACT_SET_CONTROL`, `ACT_RESET_CONTROLS` | `CTX_SETTINGS`: язык, порядок игр, подсказка при запуске, курки внешних геймпадов, трансляция, своё управление игр; всё хранится в файле настроек |
 | `ctl_sysmon` | `ACT_SYSMON` | `CTX_SYSMON`: пока монитор открыт, раз в секунду замер `services/sysmon.c` |
 | `ctl_battery` | `ACT_GAME_ACTIVE`, `ACT_SCREEN_OFF`, `ACT_SET_CLOCK`, `ACT_SUSPEND`, `ACT_OPEN_SCREEN`, `ACT_BACK` | `CTX_BATTERY`: всё время замер батареи раз в 5 с в историю `services/battlog.c` (в `/data/battery.*`), пока `SCREEN_BATTERY` наверху — раз в секунду и сводка в контекст; стоит перед `ctl_power`, чтобы закрыть запись до сна |

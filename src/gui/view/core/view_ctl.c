@@ -12,8 +12,9 @@
  *   back            what B does on a screen: back one screen
  *   open SCREEN     open settings, wifi, bluetooth, battery, files, tasks,
  *                   update (system updates), install (games of the card's
- *                   install folder) or input (the input test) over the one
- *                   shown
+ *                   install folder), input (the input test), memcal, web
+ *                   or usb-disk (as home's round button: the card given to
+ *                   the computer) over the one shown
  *   press NAME      a button of the device held down, as its driver
  *   release NAME    reports it (gp_button_name(): a, l2, f1, up...): a
  *                   test's press for exactly as long as it wants (writing
@@ -174,6 +175,9 @@ static int screen_by_name(const char *name)
 		{ "battery", SCREEN_BATTERY }, { "files", SCREEN_FILES }, { "tasks", SCREEN_TASKS },
 		{ "input", SCREEN_INPUT_TEST }, { "update", SCREEN_UPDATE }, { "install", SCREEN_INSTALL },
 		{ "memcal", SCREEN_MEMCAL }, { "web", SCREEN_WEB },
+#ifdef CONFIG_SCREEN_USB_DISK
+		{ "usb-disk", SCREEN_USB_DISK },
+#endif
 	};
 	size_t i;
 

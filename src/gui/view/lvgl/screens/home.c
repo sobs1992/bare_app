@@ -700,6 +700,78 @@ static lv_obj_t *tiles_area(lv_obj_t *scr, int32_t w, int32_t frame)
 	return area;
 }
 
+#ifdef CONFIG_SCREEN_USB_DISK
+/* The games card with the computer (the USB disk, given or being taken
+ * back): home says so where its games were, not an empty row (round 2's
+ * R1); 0 here, 1 with the computer, 2 coming back */
+static int card_away(const struct gui_ctx *c)
+{
+	if (!c || !c->usb_disk.available)
+		return 0;
+	switch (c->usb_disk.state) {
+	case USB_DISK_STARTING:
+	case USB_DISK_NO_HOST:
+	case USB_DISK_SHARED:
+		return 1;
+	case USB_DISK_STOPPING:
+		return 2;
+	default:
+		return 0;
+	}
+}
+
+static int away_built = -1;	/* what home was built with */
+
+/* A box of a tile's size first in the row: not a tile (no focus) */
+static void away_box(lv_obj_t *row, int away)
+{
+	lv_obj_t *b = lv_obj_create(row), *o;
+
+	lv_obj_remove_style_all(b);
+	lv_obj_set_size(b, home->tile, home->tile);
+	lv_obj_set_style_radius(b, ui_px(12), 0);
+	lv_obj_set_style_border_width(b, ui_px(2), 0);
+	lv_obj_set_style_border_color(b, UI_COLOR_LINE, 0);
+	lv_obj_set_style_text_color(b, lv_color_white(), 0);
+	lv_obj_set_scrollable(b, false);
+	lv_obj_set_clickable(b, false);
+	o = lv_label_create(b);
+	lv_obj_set_style_text_font(o, UI_FONT_MID, 0);
+	lv_obj_set_style_text_color(o, UI_COLOR_ON, 0);
+	lv_label_set_text(o, LV_SYMBOL_USB);
+	lv_obj_align(o, LV_ALIGN_TOP_MID, 0, ui_cell());
+	o = lv_label_create(b);
+	lv_obj_set_width(o, home->tile - ui_cell());
+	lv_label_set_long_mode(o, LV_LABEL_LONG_MODE_WRAP);
+	lv_obj_set_style_text_align(o, LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_set_style_text_font(o, UI_FONT_SMALL, 0);
+	lv_label_set_text(o, tr(away == 2 ? S_USB_DISK_AWAY_BACK : S_USB_DISK_AWAY));
+	lv_obj_align(o, LV_ALIGN_CENTER, 0, ui_cell() / 2);
+	LOGI("home", "the games card is %s", away == 2 ? "coming back" : "with the computer");
+}
+
+static bool away_queued;
+
+static void rebuild_away(void *unused)
+{
+	(void)unused;
+	away_queued = false;
+	if (home && !home->library)
+		screens_rebuild();
+}
+
+/* Home built again when the card goes to the computer or comes back */
+static void home_update(void *self, const struct gui_ctx *c, uint32_t changed)
+{
+	(void)self;
+	(void)changed;
+	if (home && !home->library && card_away(c) != away_built && !away_queued) {
+		away_queued = true;
+		lv_async_call(rebuild_away, NULL);
+	}
+}
+#endif
+
 static void *screen_init(lv_obj_t **root, bool library)
 {
 	lv_display_t *disp = lv_display_get_default();
@@ -752,6 +824,15 @@ static void *screen_init(lv_obj_t **root, bool library)
 	lv_obj_set_pos(home->title, margin, TITLE_ROW * u / 4);
 
 	home->row = tiles_area(scr, w, frame);
+#ifdef CONFIG_SCREEN_USB_DISK
+	if (!library) {
+		away_built = card_away(view_ctx());
+		if (away_built) {
+			away_box(home->row, away_built);
+			lv_label_set_text(home->title, "");	/* not "No games yet": the box says why */
+		}
+	}
+#endif
 
 	if (!library) {
 		home->rounds = lv_obj_create(scr);
@@ -796,6 +877,8 @@ static void *screen_init(lv_obj_t **root, bool library)
 		home->tile_entry[home->n_tiles] = &library_entry;
 		home->tiles[home->n_tiles++] = o;
 	}
+	LOGD("home", "%s built: %d games, %d tiles%s", library ? "the library" : "home", (int)n_games,
+	     home->n_tiles, home->n_tiles && home->tile_entry[0]->game.def ? "" : " (no game tile)");
 	port_input_set_2d(home->group);
 	if (library)
 		library_scr = scr;
@@ -858,6 +941,10 @@ static void *library_init(lv_obj_t *parent, lv_obj_t **root)
 
 const struct widget_ops home_screen = {
 	.name = "home",
+#ifdef CONFIG_SCREEN_USB_DISK
+	.deps = CTX_USB_DISK,
+	.update = home_update,
+#endif
 	.init = home_init,
 };
 

@@ -4,10 +4,31 @@
  * command, "<cmd> start|status|stop" (the SDK's /usr/sbin/usb-disk);
  * BARE_APP_USB_DISK overrides it (tests on the PC).
  *
- * Opening the screen shares the partition, closing it takes it back. So
- * does the computer ejecting the disk: "status" sees that every second.
+ * One model (round 2's R1: the partition went to the computer and back
+ * five times in 50 s, the screen frozen 5 s at each turn): what is wanted
+ * (want: shared or not) and what is (shared), one command at a time run in
+ * the background (start takes 5 s and more: the card's folders prepared,
+ * /games unmounted; stop checks the card), the control thread never waits
+ * for it. Opening the screen wants the partition shared (as before: the
+ * screen is that), A after it came back or could not be shared wants it
+ * again, ACT_USB_DISK 0 does not want it (then the screen closes itself
+ * once it is back on the device: USB_DISK_GIVEN_BACK), leaving the screen in any other way does not
+ * want it either, nor the computer ejecting the disk ("status" sees that
+ * every second). Each time a command ends what is wanted is looked at
+ * again (reconcile()): a change of mind while one runs is done after it,
+ * none is lost or done twice.
+ *
+ * The state (ctx.h usb_disk_state) says which: STARTING and STOPPING while
+ * a command runs; "answered" counts the actions taken (each ACT_USB_DISK
+ * and each opening of the screen, once the command it led to has ended):
+ * the screen takes no button from the moment it posts one until it sees
+ * the count change (screens/usb_disk.c).
  */
+#define _GNU_SOURCE
 #include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
@@ -16,6 +37,7 @@
 #include "control.h"
 #include "core/log.h"
 #include "core/mainloop.h"
+#include "gui/action.h"
 #include "gui/ctx.h"
 #include "hal/platform.h"
 
@@ -24,102 +46,276 @@
 #define POLL_MS 1000
 /* A game closed just before (from the home menu) may still hold /games */
 #define BUSY_TRIES 10
-#define BUSY_WAIT_US 300000
+#define BUSY_WAIT_MS 300
 
 /* exit codes of the command */
 enum { CMD_OK = 0, CMD_NOT_SHARED = 1, CMD_BUSY = 2, CMD_EJECTED = 3, CMD_NO_HOST = 4 };
 
+enum job { JOB_NONE, JOB_START, JOB_STATUS, JOB_STOP };
+
 static struct {
 	struct mainloop *ml;
 	const char *cmd;
-	bool shared;
-	struct ml_timer *poll;
-} ud;
+	bool want;		/* the partition wanted on the computer */
+	bool shared;		/* it is (start went through, stop not yet) */
+	bool close_after;	/* ACT_USB_DISK 0: the screen closed once it is back */
+	enum usb_disk_state fail;	/* a start that failed: BUSY or FAILED */
+	enum job job;
+	pid_t pid;
+	int out;		/* the command's stdout: its end, the command's */
+	char line[160];		/* its output, logged a line at a time */
+	size_t len;
+	int busy_tries;
+	unsigned asked;		/* actions taken, not answered yet */
+	struct ml_timer *poll, *retry;
+} ud = { .out = -1 };
 
-/* The command's exit code, -1 if it did not run */
-static int run(const char *what)
+static void reconcile(void);
+
+static void publish(enum usb_disk_state state, bool answer)
 {
-	int status;
-	pid_t pid = fork();
+	struct gui_ctx *c = ctx_lock();
+	uint32_t changed = 0;
 
+	if (c->usb_disk.state != state) {
+		c->usb_disk.state = state;
+		changed = CTX_USB_DISK;
+	}
+	if (answer && ud.asked) {
+		c->usb_disk.answered += ud.asked;
+		ud.asked = 0;
+		changed = CTX_USB_DISK;
+	}
+	ctx_unlock(changed);
+}
+
+static enum usb_disk_state state_now(void)
+{
+	struct gui_ctx *c = ctx_lock();
+	enum usb_disk_state s = c->usb_disk.state;
+
+	ctx_unlock(0);
+	return s;
+}
+
+/* The command started with its stdout into a pipe; false if it did not */
+static bool job_start(const char *what)
+{
+	int fds[2];
+	pid_t pid;
+
+	if (pipe2(fds, O_CLOEXEC) < 0) {
+		LOGW(TAG, "pipe: %s", strerror(errno));
+		return false;
+	}
+	pid = fork();
 	if (pid < 0) {
 		LOGW(TAG, "fork: %s", strerror(errno));
-		return -1;
+		close(fds[0]);
+		close(fds[1]);
+		return false;
 	}
 	if (pid == 0) {
+		sigset_t none;
+
+		/* our threads block every signal (signalfd): the command not */
+		sigemptyset(&none);
+		sigprocmask(SIG_SETMASK, &none, NULL);
+		dup2(fds[1], STDOUT_FILENO);
 		execl(ud.cmd, ud.cmd, what, (char *)NULL);
 		_exit(127);
 	}
-	while (waitpid(pid, &status, 0) < 0)
-		if (errno != EINTR)
-			return -1;
-	if (!WIFEXITED(status) || WEXITSTATUS(status) == 127)
-		return -1;
-	return WEXITSTATUS(status);
+	close(fds[1]);
+	fcntl(fds[0], F_SETFL, O_NONBLOCK);
+	ud.pid = pid;
+	ud.out = fds[0];
+	return true;
 }
 
-static void set_state(enum usb_disk_state state)
-{
-	struct gui_ctx *c = ctx_lock();
-	bool changed = c->usb_disk.state != state;
+static void job_ended(int code);
 
-	c->usb_disk.state = state;
-	ctx_unlock(changed ? CTX_USB_DISK : 0);
-}
-
-static void take_back(enum usb_disk_state then)
+/* The end of the command's output: it has ended */
+static void on_output(int fd, short revents, void *unused)
 {
-	mainloop_timer_cancel(ud.ml, ud.poll);
-	ud.poll = NULL;
-	if (ud.shared) {
-		LOGI(TAG, "taking the games partition back");
-		if (run("stop") != CMD_OK)
-			LOGW(TAG, "%s stop failed", ud.cmd);
-		ud.shared = false;
+	char buf[256];
+	ssize_t n;
+	int status = 0, code = -1;
+
+	(void)revents;
+	(void)unused;
+	while ((n = read(fd, buf, sizeof(buf))) > 0)
+		for (ssize_t i = 0; i < n; i++) {
+			if (buf[i] != '\n' && ud.len < sizeof(ud.line) - 1) {
+				ud.line[ud.len++] = buf[i];
+				continue;
+			}
+			if (buf[i] != '\n')
+				continue;	/* longer: the rest of it dropped */
+			ud.line[ud.len] = '\0';
+			LOGI(TAG, "%s", ud.line);
+			ud.len = 0;
+		}
+	if (n < 0 && (errno == EAGAIN || errno == EINTR))
+		return;
+	if (ud.len) {
+		ud.line[ud.len] = '\0';
+		LOGI(TAG, "%s", ud.line);
+		ud.len = 0;
 	}
-	set_state(then);
+	mainloop_remove_fd(ud.ml, fd);
+	close(fd);
+	ud.out = -1;
+	while (waitpid(ud.pid, &status, 0) < 0 && errno == EINTR)
+		;
+	ud.pid = 0;
+	if (WIFEXITED(status) && WEXITSTATUS(status) != 127)
+		code = WEXITSTATUS(status);
+	job_ended(code);
+}
+
+static void run(enum job job, const char *what)
+{
+	ud.job = job;
+	ud.len = 0;
+	if (!job_start(what)) {
+		job_ended(-1);	/* as a command that failed */
+		return;
+	}
+	mainloop_add_fd(ud.ml, ud.out, POLLIN, on_output, NULL);
 }
 
 static void on_poll(void *unused)
 {
 	(void)unused;
-	switch (run("status")) {
-	case CMD_OK:
-		set_state(USB_DISK_SHARED);
-		break;
-	case CMD_NO_HOST:
-		set_state(USB_DISK_NO_HOST);
-		break;
-	case CMD_EJECTED:
-		LOGI(TAG, "ejected by the computer");
-		take_back(USB_DISK_EJECTED);
-		break;
-	default:
-		LOGW(TAG, "no longer shared");
-		take_back(USB_DISK_FAILED);
-		break;
-	}
+	if (ud.job == JOB_NONE && ud.shared && ud.want)
+		run(JOB_STATUS, "status");
 }
 
-static void share(void)
+static void on_retry(void *unused)
 {
-	int ret, i;
+	(void)unused;
+	ud.retry = NULL;
+	reconcile();
+}
 
-	if (!ud.cmd || ud.shared)
+static void poll_stop(void)
+{
+	if (ud.poll)
+		mainloop_timer_cancel(ud.ml, ud.poll);
+	ud.poll = NULL;
+}
+
+/* The screen in the screens' stack (shown, or under one opened over it) */
+static bool screen_open(void)
+{
+	struct gui_ctx *c = ctx_lock();
+	bool open = false;
+
+	for (int i = 0; i < c->nav.depth; i++)
+		open |= c->nav.stack[i] == SCREEN_USB_DISK;
+	ctx_unlock(0);
+	return open;
+}
+
+static void job_ended(int code)
+{
+	enum job job = ud.job;
+
+	ud.job = JOB_NONE;
+	switch (job) {
+	case JOB_START:
+		if (code == CMD_BUSY && ud.want && ++ud.busy_tries < BUSY_TRIES) {
+			ud.retry = mainloop_add_timer(ud.ml, BUSY_WAIT_MS, 0, on_retry, NULL);
+			return;		/* still STARTING */
+		}
+		if (code != CMD_OK) {
+			LOGW(TAG, "%s start: %d", ud.cmd, code);
+			ud.want = false;
+			ud.fail = code == CMD_BUSY ? USB_DISK_BUSY : USB_DISK_FAILED;
+			publish(ud.fail, true);
+			break;
+		}
+		LOGI(TAG, "games partition shared");
+		ud.shared = true;
+		ud.fail = USB_DISK_OFF;
+		if (!ud.poll)
+			ud.poll = mainloop_add_timer(ud.ml, POLL_MS, POLL_MS, on_poll, NULL);
+		run(JOB_STATUS, "status");	/* SHARED or NO_HOST: then answered */
 		return;
-	set_state(USB_DISK_STARTING);
-	for (i = 0; (ret = run("start")) == CMD_BUSY && i < BUSY_TRIES; i++)
-		usleep(BUSY_WAIT_US);
-	if (ret != CMD_OK) {
-		LOGW(TAG, "%s start: %d", ud.cmd, ret);
-		set_state(ret == CMD_BUSY ? USB_DISK_BUSY : USB_DISK_FAILED);
+	case JOB_STATUS:
+		switch (code) {
+		case CMD_OK:
+			publish(USB_DISK_SHARED, true);
+			break;
+		case CMD_NO_HOST:
+			publish(USB_DISK_NO_HOST, true);
+			break;
+		case CMD_EJECTED:
+			LOGI(TAG, "ejected by the computer");
+			ud.want = false;
+			ud.fail = USB_DISK_EJECTED;
+			break;
+		default:
+			LOGW(TAG, "no longer shared");
+			ud.want = false;
+			ud.fail = USB_DISK_FAILED;
+			break;
+		}
+		break;
+	case JOB_STOP:
+		if (code != CMD_OK)
+			LOGW(TAG, "%s stop failed: %d", ud.cmd, code);
+		ud.shared = false;
+		LOGI(TAG, "the games partition is back");
+		break;
+	default:
+		break;
+	}
+	reconcile();
+}
+
+/* What is wanted against what is: one command at a time */
+static void reconcile(void)
+{
+	if (ud.job != JOB_NONE || ud.retry)
+		return;		/* once it has ended */
+	if (ud.want && !ud.shared) {
+		LOGI(TAG, "sharing the games partition");
+		publish(USB_DISK_STARTING, false);
+		run(JOB_START, "start");
 		return;
 	}
-	LOGI(TAG, "games partition shared");
-	ud.shared = true;
-	on_poll(NULL);
-	if (ud.shared)
-		ud.poll = mainloop_add_timer(ud.ml, POLL_MS, POLL_MS, on_poll, NULL);
+	if (!ud.want && ud.shared) {
+		poll_stop();
+		LOGI(TAG, "taking the games partition back");
+		publish(USB_DISK_STOPPING, false);
+		run(JOB_STOP, "stop");
+		return;
+	}
+	if (ud.want) {
+		/* shared and wanted: what the last status said */
+		enum usb_disk_state s = state_now();
+
+		publish(s == USB_DISK_NO_HOST ? USB_DISK_NO_HOST : USB_DISK_SHARED, true);
+		return;
+	}
+	poll_stop();
+	/* neither: back on the device, or never left it; given back by the
+	 * player, the screen closes itself (USB_DISK_GIVEN_BACK) */
+	publish(ud.close_after ? USB_DISK_GIVEN_BACK : ud.fail, true);
+}
+
+static void want(bool on)
+{
+	if (!ud.cmd)
+		return;
+	if (on && !ud.want) {
+		ud.busy_tries = 0;
+		ud.fail = USB_DISK_OFF;
+	}
+	ud.want = on;
+	ud.asked++;
+	reconcile();
 }
 
 static int usb_disk_init(const struct control_env *env)
@@ -140,36 +336,69 @@ static int usb_disk_init(const struct control_env *env)
 
 static void usb_disk_action(const struct gui_action *a)
 {
-	struct gui_ctx *c;
-	bool shown;
-
 	switch (a->type) {
 	case ACT_OPEN_SCREEN:
-		if (a->arg == SCREEN_USB_DISK)
-			share();
+		if (a->arg == SCREEN_USB_DISK) {
+			ud.close_after = false;
+			want(true);
+		}
 		break;
 	case ACT_USB_DISK:
-		if (a->arg)
-			share();
-		else
-			take_back(USB_DISK_OFF);
+		ud.close_after = !a->arg;	/* given back: the screen goes then */
+		want(a->arg);
 		break;
 	case ACT_BACK:
-		/* ctl_nav has run: is the screen still there? */
-		c = ctx_lock();
-		shown = ctx_screen(c) == SCREEN_USB_DISK;
-		ctx_unlock(0);
-		if (!shown)
-			take_back(USB_DISK_OFF);
+		/* ctl_nav has run: the screen gone (B, the FIFO, its own close
+		 * once given back): not wanted, OFF once it is back */
+		if (!screen_open() && ud.cmd) {
+			ud.close_after = false;
+			ud.want = false;
+			ud.fail = USB_DISK_OFF;
+			reconcile();
+		}
 		break;
 	default:
 		break;
 	}
 }
 
+/* Quitting: the partition back on the device before bare_app goes, the
+ * command running waited for (nothing else happens any more) */
 static void usb_disk_deinit(void)
 {
-	take_back(USB_DISK_OFF);
+	int status;
+
+	poll_stop();
+	if (ud.retry)
+		mainloop_timer_cancel(ud.ml, ud.retry);
+	ud.retry = NULL;
+	if (ud.out >= 0) {
+		mainloop_remove_fd(ud.ml, ud.out);
+		close(ud.out);
+		ud.out = -1;
+	}
+	if (ud.pid > 0) {
+		while (waitpid(ud.pid, &status, 0) < 0 && errno == EINTR)
+			;
+		if (ud.job == JOB_START && WIFEXITED(status) && WEXITSTATUS(status) == CMD_OK)
+			ud.shared = true;
+		if (ud.job == JOB_STOP)
+			ud.shared = false;
+		ud.pid = 0;
+	}
+	ud.job = JOB_NONE;
+	if (ud.shared && ud.cmd) {
+		pid_t pid = fork();
+
+		LOGI(TAG, "quitting: taking the games partition back");
+		if (pid == 0) {
+			execl(ud.cmd, ud.cmd, "stop", (char *)NULL);
+			_exit(127);
+		}
+		while (pid > 0 && waitpid(pid, &status, 0) < 0 && errno == EINTR)
+			;
+		ud.shared = false;
+	}
 }
 
 const struct control_ops ctl_usb_disk = {

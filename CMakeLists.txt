@@ -490,6 +490,11 @@ for f in fonts/*.c; do cmp \"$f\" \"$1/$(basename $f)\" || exit 1; done && echo 
 					$<TARGET_FILE:bare_app> $<TARGET_FILE:fake_game>
 					${CMAKE_CURRENT_BINARY_DIR}/ui_rows)
 			set_tests_properties(ui_rows PROPERTIES TIMEOUT 1500)
+			# the USB disk (round 2's R1): one command at a time, no press kept
+			add_test(NAME usb_disk
+				COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/usb_disk.py
+					$<TARGET_FILE:bare_app> ${CMAKE_CURRENT_BINARY_DIR}/usb_disk)
+			set_tests_properties(usb_disk PROPERTIES TIMEOUT 600)
 			# whole rows and the bar of every list, at both sizes
 			add_test(NAME ui_lists
 				COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/ui_lists.py

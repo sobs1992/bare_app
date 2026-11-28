@@ -380,45 +380,62 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_CANCEL]          = { "Cancel" RU("Отмена") },
 	[S_CLOSE_AND_START] = { "Close and start" RU("Закрыть и запустить") },
 	[S_USB_DISK]        = { "USB disk" RU("USB-диск") },
-	[S_USB_DISK_STARTING] = { "Opening the games partition to the computer..."
-				  RU("Открываю раздел с играми компьютеру...") },
+	[S_USB_DISK_STARTING] = { "Giving the games card to the computer..."
+				  RU("Подключаю карту с играми к компьютеру…") },
+	[S_USB_DISK_STOPPING] = { "Taking the disk back and checking the card..."
+				  RU("Отключаю диск и проверяю карту…") },
 	[S_USB_DISK_NO_HOST] = { "Connect the console to a computer with a USB-C cable: "
-				 "the games partition shows up there as the disk GAMES."
+				 "the games card shows up there as the disk GAMES."
 				 RU("Подключите приставку к компьютеру кабелем USB-C: "
-				    "раздел с играми появится там как диск GAMES.") },
-	[S_USB_DISK_SHARED] = { "The games partition is the disk GAMES on the computer.\n\n"
-				"Copy the games onto it (the folders heroes3, halflife, doom), "
-				"then eject the disk on the computer: "
-				"the console takes it back by itself."
-				RU("Раздел с играми открыт на компьютере как диск GAMES.\n\n"
-				   "Скопируйте на него игры (папки heroes3, halflife, doom), "
-				   "затем извлеките диск на компьютере: "
-				   "приставка заберёт его сама.") },
-	[S_USB_DISK_SHARED_INSTALL] = { "The games card is the disk GAMES on the computer. Copy a game's GOG "
-					"installer or the game's folder into its install folder, then eject the disk. More "
-					"in \"Руководство.html\" on it."
-					RU("Карта игр открыта на компьютере как диск GAMES. Скопируйте в папку install "
-					   "установщик игры из GOG или папку игры, потом извлеките диск. Подробно — в "
-					   "«Руководство.html» на нём.") },
-	[S_USB_DISK_EJECTED_INSTALL] = { "The disk is back on the console. To install the games copied, open "
-					 "\"Install games\" (the \"+\" round button of the home screen)."
-					 RU("Диск вернулся на приставку. Чтобы установить скопированные игры, "
-					    "откройте «Установка игр» (круглая кнопка «+» на главном экране).") },
+				    "карта с играми появится там как диск GAMES.") },
+	[S_USB_DISK_SHARED] = { "The games card is with the computer now: the disk GAMES. The console shows "
+				"no games until the disk is disconnected.\n\n"
+				"Copy the games onto it (the folders heroes3, halflife, doom), then eject the "
+				"disk on the computer: the console takes it back by itself."
+				RU("Карта с играми сейчас у компьютера: это диск GAMES. На приставке игр не "
+				   "видно, пока диск не отключён.\n\n"
+				   "Скопируйте на него игры (папки heroes3, halflife, doom), затем извлеките "
+				   "диск на компьютере: приставка заберёт его сама.") },
+	[S_USB_DISK_SHARED_INSTALL] = { "The games card is with the computer now: the disk GAMES. The console "
+					"shows no games until the disk is disconnected.\n\n"
+					"Copy a game's GOG installer or the game's folder into its install folder "
+					"(more in \"Руководство.html\" on it), then eject the disk on the computer: "
+					"the console takes it back by itself."
+					RU("Карта с играми сейчас у компьютера: это диск GAMES. На приставке игр не "
+					   "видно, пока диск не отключён.\n\n"
+					   "Скопируйте в папку install установщик игры из GOG или папку игры "
+					   "(подробно — «Руководство.html» на диске), затем извлеките диск на "
+					   "компьютере: приставка заберёт его сама.") },
+	[S_USB_DISK_EJECTED_INSTALL] = { "The disk was ejected on the computer: the card is back on the console. "
+					 "To install the games copied, open \"Install games\" (the \"+\" round "
+					 "button of the home screen)."
+					 RU("Диск извлечён на компьютере: карта снова на приставке. Чтобы установить "
+					    "скопированные игры, откройте «Установка игр» (круглая кнопка «+» на "
+					    "главном экране).") },
 	[S_USB_DISK_AGAIN]  = { "Eject the disk on the computer first.\nB again: disconnect anyway"
 				RU("Сначала извлеките диск на компьютере.\n"
 				   "B ещё раз: отключить всё равно") },
-	[S_USB_DISK_EJECTED] = { "The disk is back on the console: the games are ready."
-				 RU("Диск вернулся на приставку: игры доступны.") },
-	[S_USB_DISK_BUSY]   = { "The games partition is in use: close the game and try again."
-				RU("Раздел с играми занят: закройте игру и попробуйте снова.") },
-	[S_USB_DISK_FAILED] = { "Could not open the games partition to the computer."
-				RU("Не удалось открыть раздел с играми компьютеру.") },
+	[S_USB_DISK_EJECTED] = { "The disk was ejected on the computer: the card is back on the console, "
+				 "the games are there."
+				 RU("Диск извлечён на компьютере: карта снова на приставке, игры на месте.") },
+	[S_USB_DISK_GIVEN_BACK] = { "The disk is disconnected: the games are back on the console."
+				    RU("Диск отключён: игры снова на приставке.") },
+	[S_USB_DISK_BUSY]   = { "The games card is in use: close the game and try again."
+				RU("Карта с играми занята: закройте игру и попробуйте снова.") },
+	[S_USB_DISK_FAILED] = { "Could not give the games card to the computer."
+				RU("Не удалось подключить карту с играми к компьютеру.") },
 	[S_USB_DISK_UNAVAILABLE] = { "Not available on this device."
 				     RU("На этом устройстве недоступно.") },
-	[S_USB_DISK_HINT_SHARED] = { "B  disconnect" RU("B  отключить") },
-	[S_USB_DISK_HINT_RETRY]  = { "A  connect again    B  back"
-				     RU("A  подключить снова    B  назад") },
-	[S_USB_DISK_HINT_BACK]   = { "B  back" RU("B  назад") },
+	[S_USB_DISK_HINT_WAIT]   = { "Wait a few seconds: the buttons do nothing meanwhile"
+				     RU("Подождите несколько секунд: кнопки пока не действуют") },
+	[S_USB_DISK_HINT_EJECT]  = { "Before disconnecting, eject the disk on the computer"
+				     RU("Перед отключением извлеките диск на компьютере") },
+	[S_USB_DISK_DISCONNECT]  = { "Disconnect" RU("Отключить") },
+	[S_USB_DISK_CONNECT]     = { "Connect again" RU("Подключить снова") },
+	[S_USB_DISK_AWAY]        = { "The games card is connected to the computer"
+				     RU("Карта с играми подключена к компьютеру") },
+	[S_USB_DISK_AWAY_BACK]   = { "The games card is coming back from the computer..."
+				     RU("Карта с играми возвращается от компьютера…") },
 	[S_HOME_START]      = { "Play" RU("Играть") },
 	[S_HOME_OPEN]       = { "Open" RU("Открыть") },
 	[S_HOME_RESUME]     = { "Resume" RU("Продолжить") },

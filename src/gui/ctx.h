@@ -171,13 +171,15 @@ enum wifi_link { WIFI_OFF, WIFI_DISCONNECTED, WIFI_CONNECTING, WIFI_CONNECTED };
 enum web_mode { WEB_MODE_AUTO, WEB_MODE_ALWAYS, WEB_MODE_OFF, WEB_MODE_COUNT };
 
 enum usb_disk_state {
-	USB_DISK_OFF,		/* the games partition is on the device */
-	USB_DISK_STARTING,
+	USB_DISK_OFF,		/* the games partition is on the device, the screen not open */
+	USB_DISK_STARTING,	/* being given to the computer (a command runs) */
 	USB_DISK_NO_HOST,	/* shared, but no computer on the cable */
 	USB_DISK_SHARED,	/* the computer has it */
+	USB_DISK_STOPPING,	/* being taken back (a command runs: the card checked) */
 	USB_DISK_EJECTED,	/* the computer ejected it: back on the device */
 	USB_DISK_BUSY,		/* not shared: a game has its files open */
 	USB_DISK_FAILED,
+	USB_DISK_GIVEN_BACK,	/* back on the device as the player asked: the screen closes */
 };
 
 /* What a Bluetooth device is, as it says */
@@ -325,6 +327,8 @@ struct gui_ctx {
 	struct {
 		bool available;		/* the platform can share the games partition */
 		enum usb_disk_state state;
+		unsigned answered;	/* actions taken (ACT_USB_DISK, the screen opened)
+					 * whose command has ended */
 	} usb_disk;
 	struct {
 		bool available;		/* the platform has A/B slots and updates */

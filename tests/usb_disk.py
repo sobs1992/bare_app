@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+"""
+The USB disk screen (round 2's R1: on OGU1 the card went to the computer and
+back five times in 50 s; giving it took 5 s with nothing on the screen, B
+pressed meanwhile closed the screen once it was given, home was built with
+the card away). The model (ctl_usb_disk.c, screens/usb_disk.c): off ->
+giving -> with the computer -> taking back -> off, or could not be given /
+ejected; one command at a time in the background; while one runs (and until
+control has answered what the screen posted) no button does anything and
+none waits. Through the real entry (FIFO "open usb-disk" = home's round
+button, presses by the input script) with tests/fake_usb_disk.sh, which
+takes 2 s to give and 1 s to take back and moves a copy of the games away
+while given:
+
+  burst       A, B, A, B... every 0.3 s and A held 2.5 s while it is given:
+              one start, no stop, the screen stays, "dropped" in the log
+  b-twice     with the computer: B says to eject first, B again within a
+              second does nothing, B 1.3 s later takes it back (one stop),
+              the screen closes itself, home has its games again and the
+              focus on the USB disk's round button
+  fifo-burst  B (A after an eject) four times at once, quicker than control
+              answers: one action posted, one command
+  b-late      B, then B again after more than 3 s: asked again, nothing
+              taken back
+  no-host     no computer on the cable: B takes it back at once, the screen
+              goes
+  busy        a game holds the card: start answers busy (retried), the
+              screen says so; A again with the card free gives it
+  eject       the computer ejects it: taken back by itself, the screen says
+              so and stays; B goes, no second stop
+  back        the screen left (FIFO back) while it is being given: given,
+              then taken back, once each; home says the card is away until
+              it is back, then shows the games
+  texts       each state's words whole (BARE_APP_UI_CHECK) on 480x320 and
+              854x480, in English and Russian
+  unavailable no command: the screen says so, B goes
+
+usage: usb_disk.py BARE_APP WORKDIR [case...]
+"""
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+import uicheck
+
+BARE_APP, WORK = sys.argv[1:3]
+CASES = sys.argv[3:]
+FAKE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_usb_disk.sh")
+failures = []
+
+
+def expect(name, cond, why=""):
+    print("%-72s %s" % (name, "ok" if cond else "FAIL: " + why), flush=True)
+    if not cond:
+        failures.append("%s: %s" % (name, why))
+
+
+def run(tag, steps, env_extra=None, cmd=True, pf="pc-mem", lang="en"):
+    """steps: script words, ("ctl", line[, s]), ("sleep", s), ("touch"/"rm", name in the
+    fake's directory); the log and the calls of the command"""
+    work = os.path.join(WORK, tag)
+    shutil.rmtree(work, ignore_errors=True)
+    usb = os.path.join(work, "usb")
+    games = os.path.join(usb, "games")	# inside the fake's directory: it may move it
+    os.makedirs(os.path.join(work, "home"))
+    for d, name in (("g1", "Game One"), ("g2", "Game Two")):
+        os.makedirs(os.path.join(games, d))
+        with open(os.path.join(games, d, "game.ini"), "w") as f:
+            f.write("name = %s\nexe = /bin/true\n" % name)
+    env = dict(os.environ)
+    env.update({"HOME": os.path.join(work, "home"), "BARE_APP_CONFIG": os.path.join(work, "conf"),
+                "BARE_APP_CTL": os.path.join(work, "ctl"), "BARE_APP_NATIVE_DIRS": games,
+                "BARE_APP_NATIVE_DATA": os.path.join(work, "data"),
+                "BARE_APP_WINE_GAMES": os.path.join(work, "none"), "BARE_APP_RUN": os.path.join(work, "run"),
+                "BARE_APP_LANG": lang, "FAKE_USB_DIR": usb, "FAKE_USB_GAMES": games,
+                "BARE_APP_USB_DISK": FAKE if cmd else os.path.join(work, "no-such-command")})
+    env.update(uicheck.ENV)
+    env.update(env_extra or {})
+    env.pop("BARE_APP_SHOT", None)
+    logpath = os.path.join(work, "log")
+    with open(logpath, "w") as log:
+        p = subprocess.Popen([BARE_APP, "--platform", pf, "-v"], stdin=subprocess.PIPE, stdout=log,
+                             stderr=log, env=env)
+        for _ in range(100):
+            if os.path.exists(env["BARE_APP_CTL"]):
+                break
+            time.sleep(0.05)
+        time.sleep(0.8)
+        for st in steps:
+            if isinstance(st, tuple):
+                if st[0] == "ctl":
+                    with open(env["BARE_APP_CTL"], "w") as f:
+                        f.write(st[1] + "\n")
+                    time.sleep(st[2] if len(st) > 2 else 0.5)
+                elif st[0] == "sleep":
+                    time.sleep(st[1])
+                elif st[0] == "fifo":	# lines written at once: read together by the view
+                    with open(env["BARE_APP_CTL"], "w") as f:
+                        f.write("".join(l + "\n" for l in st[1]))
+                    time.sleep(0.3)
+                elif st[0] == "touch":
+                    open(os.path.join(usb, st[1]), "w").close()
+                elif st[0] == "rm":
+                    os.unlink(os.path.join(usb, st[1]))
+            else:
+                p.stdin.write((st + "\n").encode())
+                p.stdin.flush()
+        time.sleep(0.5)
+        with open(env["BARE_APP_CTL"], "w") as f:
+            f.write("where\n")
+        time.sleep(0.5)
+        # what was called before quitting (which takes it back too)
+        calls_path = os.path.join(usb, "calls")
+        before = open(calls_path).read() if os.path.exists(calls_path) else ""
+        p.send_signal(signal.SIGTERM)
+        try:
+            p.wait(15)
+        except subprocess.TimeoutExpired:
+            p.kill()
+    with open(logpath, errors="replace") as f:
+        log = f.read()
+    calls = [l.split()[1:] for l in before.splitlines() if l.strip()]
+    # one command at a time: each begins after the one before has ended
+    open_ = None
+    for c in calls:
+        if c[1] == "begin":
+            if open_:
+                failures.append("%s: %s began while %s ran" % (tag, c[0], open_))
+            open_ = c[0]
+        else:
+            open_ = None
+    if os.path.isdir(games + ".away") or not os.path.isdir(games):
+        failures.append("%s: the games not back after quitting" % tag)
+    uicheck.verify(tag, log, failures)
+    return log, calls, games
+
+
+OPEN = "down wait:300 a"	# home's first round button, as the player does
+
+
+def count(calls, what):
+    return sum(1 for c in calls if c[0] == what and c[1] == "begin")
+
+
+def states(log):
+    return [int(s) for s in re.findall(r"D usb-disk: screen: state (\d+)", log)]
+
+
+# enum usb_disk_state (gui/ctx.h)
+OFF, STARTING, NO_HOST, SHARED, STOPPING, EJECTED, BUSY, FAILED, GIVEN_BACK = range(9)
+SCREEN_HOME, SCREEN_USB_DISK = 0, 7
+
+
+def where(log):
+    w = re.findall(r"I where: screen (\d+), focus (\S+) \"(.*)\"", log)
+    return (int(w[-1][0]), w[-1][1], w[-1][2]) if w else (None, None, None)
+
+
+def burst():
+    words = ["wait:%d %s" % (250, k) for k in "babababa"]
+    log, calls, _ = run("burst", [OPEN, ("sleep", 0.8), " ".join(words) + " a:2000", ("sleep", 6.5)],
+                        {"FAKE_USB_START_S": "5"})
+    expect("burst: one start", count(calls, "start") == 1, str(calls))
+    expect("burst: nothing taken back", count(calls, "stop") == 0, str(calls))
+    expect("burst: the presses meanwhile dropped", len(re.findall(r"usb-disk: [ab] dropped", log)) >= 8,
+           str(re.findall(r"usb-disk: .* dropped.*", log)))
+    expect("burst: with the computer, the screen there", states(log)[-1:] == [SHARED] and
+           where(log)[0] == SCREEN_USB_DISK, "%s %s" % (states(log), where(log)))
+    expect("burst: a spinner said it worked (giving shown first)", STARTING in states(log) or OFF in states(log),
+           str(states(log)))
+
+
+def b_twice():
+    # the last A, on home, checks where the focus is: it opens the USB disk again
+    log, calls, games = run("b-twice", [OPEN, ("sleep", 3.5), "b", ("sleep", 0.4), "b",
+                                        ("sleep", 1.0), "b", ("sleep", 0.2), "b b a", ("sleep", 3.0),
+                                        "a", ("sleep", 0.6)])
+    kinds = [c[0] for c in calls if c[1] == "begin" and c[0] != "status"]
+    expect("b-twice: one start, one stop (then A on home: one start)", kinds == ["start", "stop", "start"],
+           str(kinds))
+    presses = [m.start() for m in re.finditer(r"D script: press b", log)]
+    given = log.find("D control: action usb-disk 0")
+    expect("b-twice: given back by the third B (a second after the first), not the second",
+           len(presses) >= 3 and presses[2] < given and (len(presses) < 4 or given < presses[3]), str(given))
+    expect("b-twice: asked to eject first", log.count("Eject the disk on the computer first") == 1,
+           str(re.findall(r"note: .*", log)))
+    back = log.split("the games partition is back")
+    expect("b-twice: the screen closed itself once it was back", len(back) == 2 and GIVEN_BACK in states(log) and
+           re.search(r"D nav: screen 0, depth 1", back[1]), str(states(log)))
+    built = re.findall(r"D home: home built: (\d+) games", back[-1])
+    expect("b-twice: home with its games again", built and built[0] == "2", str(built))
+    # the focus where it was: A there opens the USB disk again
+    expect("b-twice: the focus on the USB disk's round button (A opens it again)",
+           back[-1].count("sharing the games partition") == 1, back[-1][-400:])
+    expect("b-twice: the presses while taking it back did nothing",
+           re.search(r"[ab] dropped", log.split("I usb-disk: taking the games partition back")[1]) is not None,
+           "none dropped")
+
+
+def fifo_burst():
+    """presses quicker than control answers (written at once into the FIFO): the one
+    posted is answered before any other counts"""
+    taps = lambda b, n: [l for _ in range(n) for l in ("press " + b, "release " + b)]
+    log, calls, _ = run("fifo-burst", [OPEN, ("sleep", 3.5), "b", ("sleep", 1.3), ("fifo", taps("b", 4)),
+                                       ("sleep", 2.0)])
+    expect("fifo-burst: B four times at once: one action, one stop",
+           log.count("D control: action usb-disk 0") == 1 and count(calls, "stop") == 1,
+           "%d actions %s" % (log.count("D control: action usb-disk 0"), calls))
+    log, calls, _ = run("fifo-burst-a", [OPEN, ("sleep", 3.5), ("touch", "eject"), ("sleep", 3.0),
+                                         ("fifo", taps("a", 4)), ("sleep", 3.5)])
+    expect("fifo-burst: A four times at once after an eject: one action, one start",
+           log.count("D control: action usb-disk 1") == 1 and count(calls, "start") == 2,
+           "%d actions %s" % (log.count("D control: action usb-disk 1"), calls))
+
+
+def b_late():
+    log, calls, _ = run("b-late", [OPEN, ("sleep", 3.5), "b", ("sleep", 3.4), "b", ("sleep", 1.0)])
+    expect("b-late: asked again, not taken back", log.count("Eject the disk on the computer first") == 2 and
+           count(calls, "stop") == 0, "%s %s" % (calls, re.findall(r"note: .*", log)))
+
+
+def no_host():
+    log, calls, _ = run("no-host", [("touch", "nohost"), OPEN, ("sleep", 3.5), "b", ("sleep", 2.5)])
+    expect("no-host: said so", NO_HOST in states(log), str(states(log)))
+    expect("no-host: B takes it back at once, the screen goes", count(calls, "stop") == 1 and
+           "Eject the disk" not in log and where(log)[0] == SCREEN_HOME, "%s %s" % (calls, where(log)))
+
+
+def busy():
+    log, calls, _ = run("busy", [("touch", "busy"), OPEN, ("sleep", 4.5), ("rm", "busy"), "a",
+                                 ("sleep", 3.5)])
+    starts = [c for c in calls if c[0] == "start" and c[1] == "end"]
+    expect("busy: tried again a while, then said so", len(starts) == 11 and BUSY in states(log) and
+           all(c[2] == "2" for c in starts[:10]), "%s %s" % (starts, states(log)))
+    expect("busy: A with the card free gives it", states(log)[-1:] == [SHARED] and starts[-1][2] == "0" and
+           count(calls, "stop") == 0, "%s %s" % (states(log), calls[-3:]))
+
+
+def eject():
+    log, calls, _ = run("eject", [OPEN, ("sleep", 3.5), ("touch", "eject"), ("sleep", 3.0),
+                                  "b", ("sleep", 1.0)])
+    expect("eject: taken back by itself, said so", count(calls, "stop") == 1 and EJECTED in states(log),
+           "%s %s" % (calls, states(log)))
+    expect("eject: B goes, no second stop", count(calls, "stop") == 1 and where(log)[0] == SCREEN_HOME,
+           "%s %s" % (calls, where(log)))
+
+
+def back():
+    log, calls, games = run("back", [OPEN, ("sleep", 0.8), ("ctl", "back", 0.1), ("sleep", 6.0)])
+    expect("back: given, then taken back, once each", count(calls, "start") == 1 and count(calls, "stop") == 1,
+           str(calls))
+    expect("back: home said the card was away", "home: the games card is" in log,
+           str(re.findall(r"home: .*", log)))
+    built = re.findall(r"D home: home built: (\d+) games", log.split("the games partition is back")[-1])
+    expect("back: home shows the games again", built and built[-1] == "2", str(built))
+
+
+def texts():
+    """every state's words whole (BARE_APP_UI_CHECK: nothing cut) on both grids, both languages"""
+    for pf in ("pc-mem", "pc-wide"):
+        for lang in ("en", "ru"):
+            tag = "texts-%s-%s" % (pf, lang)
+            log, calls, _ = run(tag, [("touch", "nohost"), OPEN, ("sleep", 3.2), ("rm", "nohost"), ("sleep", 1.5),
+                                      "b", ("sleep", 0.5), ("touch", "eject"), ("sleep", 2.5), ("touch", "busy"),
+                                      "a", ("sleep", 4.5)], {"FAKE_USB_STOP_S": "1.5"}, pf=pf, lang=lang)
+            seen = set(states(log))
+            expect("%s: each state shown, nothing cut" % tag,
+                   {STARTING, NO_HOST, SHARED, STOPPING, EJECTED, BUSY} <= seen and "ui-check: screen" not in
+                   re.sub(r"ui-check: screen \d+: \d+ lists.*", "", log), str(sorted(seen)))
+
+
+def unavailable():
+    log, calls, _ = run("unavailable", [OPEN, ("sleep", 1.0), "a", ("sleep", 0.3), "b", ("sleep", 1.0)],
+                        cmd=False)
+    expect("unavailable: nothing run, B goes", not calls and where(log)[0] == SCREEN_HOME,
+           "%s %s" % (calls, where(log)))
+
+
+ALL = {"burst": burst, "b-twice": b_twice, "fifo-burst": fifo_burst, "b-late": b_late, "no-host": no_host, "busy": busy,
+       "eject": eject, "back": back, "texts": texts, "unavailable": unavailable}
+for name in CASES or ALL:
+    ALL[name]()
+if failures:
+    print("\n%d failed:\n  %s" % (len(failures), "\n  ".join(failures)))
+    sys.exit(1)
+print("all passed")
