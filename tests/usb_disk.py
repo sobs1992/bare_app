@@ -151,6 +151,11 @@ def states(log):
     return [int(s) for s in re.findall(r"D usb-disk: screen: state (\d+)", log)]
 
 
+def spinners(log):
+    """the states shown with a spinner in sight"""
+    return {int(s) for s, sp in re.findall(r"D usb-disk: screen: state (\d+)[^\n]*?(, a spinner)?\n", log) if sp}
+
+
 # enum usb_disk_state (gui/ctx.h)
 OFF, STARTING, NO_HOST, SHARED, STOPPING, EJECTED, BUSY, FAILED, GIVEN_BACK = range(9)
 SCREEN_HOME, SCREEN_USB_DISK = 0, 7
@@ -282,6 +287,9 @@ def texts():
                                       "b", ("sleep", 0.5), ("touch", "eject"), ("sleep", 2.5), ("touch", "busy"),
                                       "a", ("sleep", 4.5)], {"FAKE_USB_STOP_S": "1.5"}, pf=pf, lang=lang)
             seen = set(states(log))
+            expect("%s: giving and taking back with a spinner in sight, nothing else" % tag,
+                   spinners(log) == {STARTING, STOPPING} or spinners(log) == {OFF, STARTING, STOPPING},
+                   str(sorted(spinners(log))))
             expect("%s: each state shown, nothing cut" % tag,
                    {STARTING, NO_HOST, SHARED, STOPPING, EJECTED, BUSY} <= seen and "ui-check: screen" not in
                    re.sub(r"ui-check: screen \d+: \d+ lists.*", "", log), str(sorted(seen)))

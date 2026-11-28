@@ -119,13 +119,18 @@ static void *usb_disk_init(lv_obj_t *parent, lv_obj_t **root)
 	lv_obj_set_scrollable(body, false);
 
 	/* the icon, or the spinner in its place while a command runs */
+	/* a box of its own size (not its content's: the spinner shown first,
+	 * the icon hidden, left it 0 wide), both in its middle */
 	top = lv_obj_create(body);
 	lv_obj_remove_style_all(top);
-	lv_obj_set_size(top, LV_SIZE_CONTENT, lv_font_get_line_height(UI_FONT_MID));
+	lv_obj_set_size(top, 2 * lv_font_get_line_height(UI_FONT_MID), lv_font_get_line_height(UI_FONT_MID));
+	lv_obj_set_scrollable(top, false);
 	d->icon = lv_label_create(top);
 	lv_obj_set_style_text_font(d->icon, UI_FONT_MID, 0);
 	lv_label_set_text(d->icon, "");
+	lv_obj_center(d->icon);
 	d->spinner = ui_spinner_create(top, lv_font_get_line_height(UI_FONT_MID));
+	lv_obj_center(d->spinner);
 	d->text = lv_label_create(body);
 	lv_obj_set_width(d->text, LV_MIN(TEXT_CELLS * ui_cell(), lv_obj_get_style_width(body, 0)));
 	lv_label_set_long_mode(d->text, LV_LABEL_LONG_MODE_WRAP);
@@ -249,7 +254,10 @@ static void usb_disk_update(void *self, const struct gui_ctx *c, uint32_t change
 	}
 	set_text(d, tr(text));
 	ui_hint_set(d->hint, hint < 0 ? "" : tr((enum str_id)hint));
-	LOGD("usb-disk", "screen: state %d%s", d->state, d->pending ? ", waiting for control" : "");
+	lv_obj_update_layout(d->scr);
+	LOGD("usb-disk", "screen: state %d%s%s", d->state, d->pending ? ", waiting for control" : "",
+	     !lv_obj_is_hidden(d->spinner) && lv_obj_get_width(d->spinner) > 0 &&
+	     lv_obj_get_width(lv_obj_get_parent(d->spinner)) >= lv_obj_get_width(d->spinner) ? ", a spinner" : "");
 	/* back on the device as asked: the screen goes (once) */
 	if (d->state == USB_DISK_GIVEN_BACK && !d->left) {
 		d->left = true;
