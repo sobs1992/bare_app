@@ -43,7 +43,7 @@
 #include "gui/action.h"
 
 #define NAME_CELLS 3		/* the device's button */
-#define LIST_PART 30		/* percent of the body's width: the list, with labels (round 2: the device larger) */
+#define LIST_PART 36		/* percent of the body's width: the list, with labels (round 2: the device larger) */
 
 struct controls {
 	struct game_ref game;

@@ -17,6 +17,10 @@ struct pad_params {
 /* By place as on the device's own pad (A right, B down), Select, Start,
  * Home as Menu */
 extern const struct evdev_key_map pad_keys_default[];
+/* A pad's buttons as pad_keys_default names them -> ours by keys (the
+ * platform's table): Start -> F1 on the GO Ultra; GP_NONE not in it.
+ * core/input's input_pad_as() answers it while the driver is open */
+void pad_keys_as(const struct evdev_key_map *keys, int8_t as[GP_COUNT]);
 
 extern const struct hal_input_ops input_pad;
 

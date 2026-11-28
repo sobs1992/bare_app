@@ -134,6 +134,8 @@ struct look {
 struct callout {
 	int ctl;
 	int32_t ax, ay;		/* the control's edge towards the column: the order */
+	int32_t key;		/* its place in a column's order: ay, or under the controls
+				 * between it and the column (its leader goes under them) */
 	lv_area_t area;		/* the control drawn */
 	bool round;
 	int32_t tx, ty;		/* the leader's end on the control (leader_end()) */
@@ -814,30 +816,71 @@ static lv_area_t cluster_area(const struct padmap *pm, const struct frame *f, in
  * over it (by a point above its middle, else by its two upper corners from
  * the near one), else under it the same way; straight if no way is clear
  * (the check says so) */
+static bool leaders_cross(const struct side *s, const struct callout *a, const struct side *t,
+			  const struct callout *b);
+
+/* c's leader crosses none of those laid before it on its side */
+static bool apart(const struct side *s, const struct callout *c)
+{
+	for (const struct callout *o = s->c; o < c; o++)
+		if (leaders_cross(s, c, s, o))
+			return false;
+	return true;
+}
+
 static void leader_route(const struct padmap *pm, const struct frame *f, const struct side *s, struct callout *c)
 {
 	int32_t x0, y0, pad = LEADER_PAD + 2;
 	lv_point_t end[4];
 	int at, n = leader_ends(s, c, end);
+	bool under;
 
 	c->bends = 0;
 	leader_start(s, c, c->y, &x0, &y0);
 	for (int i = 0; i < n; i++) {
 		c->tx = end[i].x;
 		c->ty = end[i].y;
-		if (segment_clear(pm, f, c->ctl, x0, y0, c->tx, c->ty, NULL))
+		if (segment_clear(pm, f, c->ctl, x0, y0, c->tx, c->ty, NULL) && apart(s, c))
 			return;
 	}
+	/* a control behind its group (lay_out()'s key): to the way under the
+	 * group, along it past the group, up to the control's far side */
+	if (c->key != c->ay) {
+		int32_t ends_x[2] = { s->right ? c->area.x1 : c->area.x2, (c->area.x1 + c->area.x2) / 2 };
+		int32_t ends_y[2] = { (c->area.y1 + c->area.y2) / 2, c->area.y2 };
+
+		if (!segment_clear(pm, f, c->ctl, x0, y0, end[0].x, end[0].y, &at)) {
+			lv_area_t a = cluster_area(pm, f, at, c->ctl);
+			int32_t near = s->right ? a.x2 + pad : a.x1 - pad, far = s->right ? a.x1 - pad : a.x2 + pad;
+
+			for (int i = 0; i < 2; i++) {
+				c->bends = 2;
+				c->k[0] = (lv_point_t){ near, c->key };
+				c->k[1] = (lv_point_t){ far, c->key };
+				c->tx = ends_x[i];
+				c->ty = ends_y[i];
+				if (leader_clear(pm, f, s, c, NULL) && apart(s, c))
+					return;
+			}
+		}
+	}
+	/* round a control the way its label is (a label lower than its
+	 * control: under it), so that it passes the leaders before it */
+	under = y0 > (c->area.y1 + c->area.y2) / 2;
 	for (int i = 0; i < n; i++) {
 		lv_area_t a;
 
 		c->bends = 0;
 		c->tx = end[i].x;
 		c->ty = end[i].y;
-		if (segment_clear(pm, f, c->ctl, x0, y0, c->tx, c->ty, &at))
-			return;
+		if (segment_clear(pm, f, c->ctl, x0, y0, c->tx, c->ty, &at)) {
+			if (apart(s, c))
+				return;
+			continue;	/* clear of the controls, across a leader: another end */
+		}
 		a = cluster_area(pm, f, at, c->ctl);
-		for (int way = 0; way < 4; way++) {
+		for (int w = 0; w < 4; w++) {
+			int way = under ? w ^ 1 : w;	/* 0 over, 1 under; 2, 3 the same by the corners */
 			int32_t y = way & 1 ? a.y2 + pad : a.y1 - pad;
 			int32_t near = s->right ? a.x2 + pad : a.x1 - pad, far = s->right ? a.x1 - pad : a.x2 + pad;
 
@@ -849,7 +892,7 @@ static void leader_route(const struct padmap *pm, const struct frame *f, const s
 				c->k[0] = (lv_point_t){ near, y };
 				c->k[1] = (lv_point_t){ far, y };
 			}
-			if (leader_clear(pm, f, s, c, NULL))
+			if (leader_clear(pm, f, s, c, NULL) && apart(s, c))
 				return;
 		}
 	}
@@ -865,7 +908,8 @@ static void side_place(const struct padmap *pm, const struct frame *f, struct si
 		       int32_t bottom)
 {
 	for (int i = 0; i < s->n; i++) {
-		s->c[i].y = LV_MAX(s->c[i].ay - label_h(&s->c[i]) / 2, top);
+		/* a control behind its group: its label at the way under the group */
+		s->c[i].y = LV_MAX(s->c[i].key - label_h(&s->c[i]) / 2, top);
 		if (i)
 			s->c[i].y = LV_MAX(s->c[i].y,
 					   s->c[i - 1].y + label_h(&s->c[i - 1]) + label_gap(s->c[i - 1].font));
@@ -1056,17 +1100,24 @@ static int lay_out(const struct padmap *pm, const struct frame *f, const lv_font
 	sides[E_RIGHT].x2 = f->area.x2;
 	sides[E_RIGHT].right = true;
 	/* the bands right over and under the device (the room left over the
-	 * device as wide as it may be: round 2's c290), across the object;
-	 * the columns the whole height (no label on another: counted below) */
+	 * device as wide as it may be: round 2's c290), as wide as it; the
+	 * columns the whole height (no label on another: counted below) */
 	{
 		int32_t dev_y1 = (int32_t)(f->y0 + pm->lay.y1 * f->s), dev_y2 = (int32_t)(f->y0 + pm->lay.y2 * f->s);
 
-		sides[E_TOP].x1 = sides[E_BOTTOM].x1 = f->area.x1;
-		sides[E_TOP].x2 = sides[E_BOTTOM].x2 = f->area.x2;
+		/* over the device's width: the columns beside it are never reached */
+		sides[E_TOP].x1 = sides[E_BOTTOM].x1 = dev_x1;
+		sides[E_TOP].x2 = sides[E_BOTTOM].x2 = dev_x2;
 		sides[E_TOP].y2 = LV_MAX(dev_y1 - ui_px(6), top + top_lines * lh);
 		sides[E_TOP].y1 = sides[E_TOP].y2 - top_lines * lh;
 		sides[E_BOTTOM].y1 = LV_MIN(dev_y2 + ui_px(6), bottom - bottom_lines * lh);
 		sides[E_BOTTOM].y2 = sides[E_BOTTOM].y1 + bottom_lines * lh;
+		/* the columns between the bands (with labels): a label of theirs
+		 * higher would lead down across a band's leader */
+		if (top_lines)
+			top = LV_MAX(top, sides[E_TOP].y2);
+		if (bottom_lines)
+			bottom = LV_MIN(bottom, sides[E_BOTTOM].y1);
 	}
 	for (int k = 0; k < EDGES; k++)
 		sides[k].where = (enum edge)k;
@@ -1088,6 +1139,16 @@ static int lay_out(const struct padmap *pm, const struct frame *f, const lv_font
 		c->ay = (a.y1 + a.y2) / 2;
 		c->area = a;
 		c->round = is_round(sp);
+		c->key = c->ay;
+		if (e == E_LEFT || e == E_RIGHT) {
+			/* another control between it and its column, at its height: its
+			 * label after that group's, its leader under the group */
+			int32_t to = e == E_LEFT ? f->area.x1 : f->area.x2;
+			int at;
+
+			if (!segment_clear(pm, f, c->ctl, c->ax, c->ay, to, c->ay, &at))
+				c->key = cluster_area(pm, f, at, c->ctl).y2 + LEADER_PAD + 3;	/* the way under that group */
+		}
 	}
 	for (int e = E_TOP; e <= E_BOTTOM; e++) {
 		struct side *sd = &sides[e];
@@ -1116,7 +1177,7 @@ static int lay_out(const struct padmap *pm, const struct frame *f, const lv_font
 		for (int i = 1; i < sd->n; i++)
 			for (int j = i; j > 0; j--) {
 				struct callout *a = &sd->c[j - 1], *b = &sd->c[j];
-				bool after = b->ay < a->ay || (b->ay == a->ay && (s ? b->ax > a->ax : b->ax < a->ax));
+				bool after = b->key < a->key || (b->key == a->key && (s ? b->ax > a->ax : b->ax < a->ax));
 				struct callout t;
 
 				if (!after)
@@ -1152,7 +1213,19 @@ static int lay_out(const struct padmap *pm, const struct frame *f, const lv_font
 			cuts += is_cut(sd->c[i].text, pm->label[sd->c[i].ctl]);
 		side_place(pm, f, sd, top, bottom);
 	}
-	/* a column's label on a band's: as a cut (another arrangement) */
+	/* a leader across a control or another leader: as a cut (another
+	 * arrangement, if one has none) */
+	for (int s = 0; s < EDGES; s++)
+		for (int i = 0; i < sides[s].n; i++) {
+			const struct callout *c = &sides[s].c[i];
+
+			cuts += !leader_clear(pm, f, &sides[s], c, NULL);
+			for (int t = s; t < EDGES; t++)
+				for (int j = t == s ? i + 1 : 0; j < sides[t].n; j++)
+					cuts += leaders_cross(&sides[s], c, &sides[t], &sides[t].c[j]);
+		}
+	/* (the columns between the bands: see above) a column's label on a
+	 * band's: as a cut (another arrangement) */
 	for (int s = E_LEFT; s <= E_RIGHT; s++)
 		for (int e = E_TOP; e <= E_BOTTOM; e++)
 			for (int i = 0; i < sides[s].n; i++)
@@ -1169,7 +1242,7 @@ static int lay_out(const struct padmap *pm, const struct frame *f, const lv_font
 static int band_lines(const struct padmap *pm, const struct frame *f, const lv_font_t *font, enum edge e)
 {
 	struct side band;
-	int32_t dev_w = lv_area_get_width(&f->area);
+	int32_t dev_w = (int32_t)((pm->lay.x2 - pm->lay.x1) * f->s);
 
 	memset(&band, 0, sizeof(band));
 	band.where = e;
@@ -1243,6 +1316,7 @@ static const char *ctl_name(int ctl);
 static lv_area_t label_area(const struct side *s, const struct callout *c);
 static bool text_place(const struct frame *f, const struct spot *sp, const lv_font_t *font, lv_area_t *room,
 		       int32_t *mx2, int32_t *my2);
+static int leader_points(const struct side *s, const struct callout *c, lv_point_t pt[4]);
 
 /* The layout of pm for obj's area now: arranged again only when that or a
  * label changed */
@@ -1305,6 +1379,18 @@ static void layout(lv_obj_t *obj, struct padmap *pm, struct frame *f, struct sid
 				     edge_names[s], (int)r.y1, (int)r.y2, c->lines,
 				     (int)(lv_font_get_line_height(c->font) - label_tight(c->font)),
 				     is_cut(c->text, pm->label[c->ctl]) ? ", cut" : "");
+				{
+					lv_point_t pt[4];
+					int n = leader_points(&pm->laid_sides[s], c, pt);
+
+					char line[96];
+					size_t len = 0;
+
+					for (int k = 0; k < n && len < sizeof(line); k++)
+						len += (size_t)snprintf(line + len, sizeof(line) - len, "%s%d,%d", k ? " " : "",
+									(int)pt[k].x, (int)pt[k].y);
+					LOGD("padmap", "leader %s: %s", ctl_name(c->ctl), line);
+				}
 			}
 	}
 	*f = pm->laid_f;

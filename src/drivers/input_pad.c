@@ -510,6 +510,18 @@ static void on_uevent(const struct uevent *u, void *ud)
 }
 #endif
 
+void pad_keys_as(const struct evdev_key_map *keys, int8_t as[GP_COUNT])
+{
+	/* what each of a pad's buttons is here: its key's in keys */
+	memset(as, GP_NONE, GP_COUNT);
+	for (const struct evdev_key_map *d = pad_keys_default; d->code; d++)
+		for (const struct evdev_key_map *k = keys; k->code; k++)
+			if (k->code == d->code) {
+				as[d->button] = (int8_t)k->button;
+				break;
+			}
+}
+
 static void *pad_open(const void *params, struct mainloop *ml)
 {
 	const struct pad_params *pp = params;
@@ -520,16 +532,9 @@ static void *pad_open(const void *params, struct mainloop *ml)
 	p->ml = ml;
 	p->keys = pp && pp->keys ? pp->keys : pad_keys_default;
 	{
-		/* what each of a pad's buttons is here: its key's in p->keys */
 		int8_t as[GP_COUNT];
 
-		memset(as, GP_NONE, sizeof(as));
-		for (const struct evdev_key_map *d = pad_keys_default; d->code; d++)
-			for (const struct evdev_key_map *k = p->keys; k->code; k++)
-				if (k->code == d->code) {
-					as[d->button] = (int8_t)k->button;
-					break;
-				}
+		pad_keys_as(p->keys, as);
 		input_pad_as_set(as);
 	}
 	for (int i = 0; i < INPUT_PADS; i++)

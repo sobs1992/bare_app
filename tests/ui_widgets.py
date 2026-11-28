@@ -537,7 +537,8 @@ def pad_spacing(log, name):
     whole in three lines when two do not hold it"""
     last = {}
     for ctl, side, y1, y2, lines, pitch, cut in re.findall(
-            r"\] D padmap: label (\w+): (left|right) (-?\d+)\.\.(-?\d+), (\d) lines (\d+) px apart(, cut)?", log):
+            r"\] D padmap: label (\w+): (left|right|top|bottom) (-?\d+)\.\.(-?\d+), (\d) lines (\d+) px apart(, cut)?",
+            log):
         last[ctl] = (side, int(y1), int(y2), int(lines), int(pitch), bool(cut))
     worst = None
     for side in ("left", "right"):
@@ -558,6 +559,60 @@ def pad_spacing(log, name):
     three = [k for k, v in last.items() if v[3] == 3]
     expect("controls drawing %s: a label too long for two lines whole in three" % name,
            any(not last[k][5] for k in three), str([(k, last[k]) for k in three]))
+
+
+def devices_drawn():
+    """each description as the drawing read it (the controls it logs) is the
+    one tests/devices.py reads; the letters on the controls in their
+    middle (within a pixel), all of a shape or none; no leader across a
+    control, short of its own or across another (uicheck: every run)"""
+    import devices
+    for look in ("ogu", "oga", "pad"):
+        d, bad = devices.parse(os.path.join(devices.DEVICES, look + ".ini"))
+        want = {}
+        for cid, shape, x, y, w, h, text, _ in d["controls"]:
+            if cid == "dpad":
+                a, l = h, (w - h) / 2
+                for arm, ax, ay, aw, ah in (("up", x, y - a / 2 - l / 2, a, l), ("down", x, y + a / 2 + l / 2, a, l),
+                                            ("left", x - a / 2 - l / 2, y, l, a),
+                                            ("right", x + a / 2 + l / 2, y, l, a)):
+                    want[arm] = ("arm", ax, ay, aw, ah)
+            elif cid != "-":
+                want["lstick" if cid == "stick" else cid] = (shape, x, y, w, h)
+        for pf in PLATFORMS:
+            for lang in LANGS:
+                name = "device %s %s %s" % (look, pf, lang)
+                log, _ = run(pf, lang, [("sleep", 2.5), ("ctl", "options Full Pad", 1.2), "a wait:1000",
+                                        "down wait:120 " * 8], games={"full": PAD_FULL}, tag="dev-%s-%s-%s" %
+                             (look, pf, lang), env_extra={"BARE_APP_DEVICE": look})
+                got = {}
+                for cid, shape, x, y, w, h in re.findall(
+                        r"\] D padmap: control (\S+) (\w+) (-?[\d.]+) (-?[\d.]+) ([\d.]+) ([\d.]+) as", log):
+                    got[cid] = (shape, float(x), float(y), float(w), float(h))
+                # PC: every button there (the power key not drawn: hidden)
+                drawn_want = {k: v for k, v in want.items()}
+                same = set(got) == set(drawn_want) and all(
+                    got[k][0] == drawn_want[k][0] and max(abs(got[k][i] - drawn_want[k][i]) for i in range(1, 5)) < 0.06
+                    for k in got)
+                expect(name + ": drawn as its description says", same and not bad,
+                       "%s / %s" % (sorted(set(got) ^ set(drawn_want)), bad[:2]))
+                texts = re.findall(r"\] D padmap: text (\S+) on (\S+): its middle ([\d.]+),([\d.]+), "
+                                   r"the control's ([\d.]+),([\d.]+)", log)
+                off = [(t, c) for t, c, a, b, x, y in texts if abs(float(a) - float(x)) > 1 or abs(float(b) - float(y)) > 1]
+                expect(name + ": each letter in its control's middle", not off, str(off))
+                lettered = {c for _, c, *_ in texts}
+                shapes = {}
+                for cid, shape, *_ in d["controls"]:
+                    for k in (["up", "down", "left", "right"] if cid == "dpad" else [cid]):
+                        shapes[k] = shape
+                with_text = {c[0] for c in d["controls"] if c[6]}
+                for shape in {shapes[c] for c in with_text}:
+                    group = {c for c in with_text if shapes[c] == shape}
+                    expect(name + ": the letters of its %ss all or none" % shape,
+                           not (group & lettered) or group <= lettered, str(sorted(group - lettered)))
+                if look in ("ogu", "pad") and pf == "pc-wide":
+                    expect(name + ": the letters of X Y A B on the big screen", {"x", "y", "a", "b"} <= lettered,
+                           str(sorted(lettered)))
 
 
 def pad():
@@ -599,14 +654,20 @@ def pad():
                    "a = " + b in after and after.index("a = " + b) < len(after) - 1 and
                    "a = " + a in after[after.index("a = " + b):], str(after[:10]))
             expect(name + ": a stick's rows light the stick", "focus lstick" in labels, "no stick focus")
-            expect(name + ": two sticks drawn", any(l.startswith("two sticks") for l in labels), str(labels[:2]))
+            # the platform's device (pc-wide: the GO Ultra's, pc-mem: the Go Advance's, one stick)
+            look = "ogu" if pf == "pc-wide" else "oga"
+            expect(name + ": the platform's device", any(l.startswith(look + " (") for l in labels), str(labels[:2]))
+            expect(name + ": its sticks drawn", ("control rstick" in log) == (look == "ogu") and
+                   "padmap: control lstick " in log, look)
             expect(name + ": labels beside it on the big screen only",
                    any(("labels" if pf == "pc-wide" else "no labels") == l.split(", ")[-1] for l in labels
-                       if "sticks" in l or "stick," in l), str(labels[:2]))
-            # one stick: the Go Advance's shape
+                       if l.startswith(look + " (")), str(labels[:2]))
+            # one stick on the GO Ultra's: the right one not drawn
             log, _ = run(pf, lang, ["lx=0 ly=0", ("sleep", 2.5), "y wait:900 a wait:900"],
-                         games={"pad": PAD_GAME}, tag="pad1-%s-%s" % (pf, lang))
-            expect(name + ": one stick: its shape", "padmap: one stick" in log, "not the one-stick shape")
+                         games={"pad": PAD_GAME}, tag="pad1-%s-%s" % (pf, lang), env_extra={"BARE_APP_DEVICE": "ogu"})
+            expect(name + ": one stick: the right one not drawn", "control lstick " in log and
+                   "control rstick" not in log, "rstick drawn")
+    devices_drawn()
 
 
 # ---- 3b. the controls of every game of the repository ---------------------------
@@ -633,16 +694,24 @@ def recipes():
         expect("recipes: the SDK's games found", False, SDK_GAMES)
         return
     folders = sorted(wine) + sorted(native) + ["doom", "homm3", "halflife"]
-    for pf in PLATFORMS:
-        for lang in LANGS:
-            steps = [("sleep", 2.0)]
-            for f in folders:
-                steps += [("ctl", "options %s" % f, 1.0), "a wait:900", "down wait:50 " * 32,
-                          ("ctl", "back", 0.4), ("ctl", "back", 0.6)]
-            log, _ = run(pf, lang, steps, tag="recipes-%s-%s" % (pf, lang), wine_ini=wine, native_ini=native)
-            opened = len(re.findall(r"\] D padmap: (?:two sticks|one stick)", log))
-            expect("recipes %s %s: the controls of every game opened" % (pf, lang), opened >= len(folders) - 3,
-                   "%d of %d" % (opened, len(folders)))
+    # the platform's device and an external pad's, both grids, both
+    # languages: eight runs, four at a time (each its own work directory)
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(case):
+        pf, lang, device = case
+        steps = [("sleep", 2.0)]
+        for f in folders:
+            steps += [("ctl", "options %s" % f, 1.0), "a wait:900", "down wait:50 " * 32,
+                      ("ctl", "back", 0.4), ("ctl", "back", 0.6)]
+        log, _ = run(pf, lang, steps, tag="recipes-%s-%s-%s" % (pf, lang, device or "own"), wine_ini=wine,
+                     native_ini=native, env_extra={"BARE_APP_DEVICE": device} if device else None)
+        opened = len(re.findall(r"\] D padmap: \w+ \(.*\), (?:no )?labels", log))
+        expect("recipes %s %s %s: the controls of every game opened" % (pf, lang, device or "own device"),
+               opened >= len(folders) - 3, "%d of %d" % (opened, len(folders)))
+    cases = [(pf, lang, device) for pf in PLATFORMS for lang in LANGS for device in (None, "pad")]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(one, cases))
 
 
 # ---- 4. the library's covers ------------------------------------------------------

@@ -1132,6 +1132,29 @@ static void ev(struct input_event *e, int *n, int type, int code, int value)
 }
 
 /* The driver on devices as the kernel's drivers give them, through core/input */
+/* An external pad's buttons as the platform makes them (the controls'
+ * drawing of a pad: its Start says what F1 does on the GO Ultra) */
+static void test_pad_as(void)
+{
+	static const struct evdev_key_map keys_ogu[] = {
+		{ BTN_DPAD_UP, GP_UP }, { BTN_EAST, GP_A }, { BTN_SOUTH, GP_B }, { BTN_START, GP_F1 },
+		{ BTN_SELECT, GP_F2 }, { BTN_MODE, GP_F6 }, { 0 }
+	};
+	int8_t as[GP_COUNT];
+
+	pad_keys_as(keys_ogu, as);
+	CHECK(as[GP_START] == GP_F1 && as[GP_SELECT] == GP_F2 && as[GP_MENU] == GP_F6);
+	CHECK(as[GP_A] == GP_A && as[GP_UP] == GP_UP);
+	CHECK(as[GP_X] == GP_NONE && as[GP_F1] == GP_NONE);	/* not in its table; not a pad's */
+	input_pad_as_set(as);
+	CHECK(input_pad_as(GP_START) == GP_F1 && input_pad_as(GP_X) == GP_NONE);
+	input_pad_as_set(NULL);	/* no pad driver: as named */
+	CHECK(input_pad_as(GP_START) == GP_START && input_pad_as(GP_MENU) == GP_MENU);
+	pad_keys_as(pad_keys_default, as);
+	for (int b = 0; b < GP_COUNT; b++)
+		CHECK(as[b] == GP_NONE || as[b] == b);
+}
+
 static void test_pad_driver(void)
 {
 	static const struct evdev_key_map keys_ogu[] = {
@@ -1740,6 +1763,7 @@ int main(void)
 	test_resample();
 	test_model_pcm();
 	test_pad_battery();
+	test_pad_as();
 	test_pad_driver();
 	test_joycons();
 	test_pad_triggers();
