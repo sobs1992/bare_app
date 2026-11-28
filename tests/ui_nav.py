@@ -35,6 +35,8 @@ import subprocess
 import sys
 import time
 
+import uicheck
+
 BARE_APP, FAKE, WORK = sys.argv[1:4]
 PLATFORMS = sys.argv[4:] or ["pc-mem"]
 GAMES = 12
@@ -75,6 +77,7 @@ def run(platform, steps):
         "BARE_APP_WINE_GAMES": os.path.join(WORK, "none"),
         "BARE_APP_LANG": "en",
     })
+    env.update(uicheck.ENV)
     env.pop("BARE_APP_SHOT", None)
     logpath = os.path.join(WORK, "log")
     with open(logpath, "w") as log:
@@ -104,8 +107,10 @@ def run(platform, steps):
         except subprocess.TimeoutExpired:
             p.kill()
             failures.append("%s: bare_app did not end" % platform)
-    with open(logpath) as f:
-        return f.read()
+    with open(logpath, errors="replace") as f:
+        log = f.read()
+    uicheck.verify("%s %s" % (platform, " ".join(s if isinstance(s, str) else s[1] if isinstance(s[1], str) else "" for s in steps)[:50]), log, failures)
+    return log
 
 
 def script_ms(words):

@@ -30,6 +30,8 @@ import subprocess
 import sys
 import time
 
+import uicheck
+
 BARE_APP, FAKE, WORK = sys.argv[1:4]
 PLATFORMS = sys.argv[4:] or ["pc-mem", "pc-wide"]
 LANGS = (os.environ.get("UI_LISTS_LANGS") or "ru en").split()
@@ -80,8 +82,8 @@ def run(platform, lang, steps, env_extra=None):
         "BARE_APP_NATIVE_DATA": os.path.join(WORK, "data"),
         "BARE_APP_WINE_GAMES": os.path.join(WORK, "none"),
         "BARE_APP_LANG": lang,
-        "BARE_APP_UI_CHECK": "1",
     })
+    env.update(uicheck.ENV)
     env.update(env_extra or {})
     env.pop("BARE_APP_SHOT", None)
     logpath = os.path.join(WORK, "log")

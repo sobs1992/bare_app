@@ -33,6 +33,8 @@ import subprocess
 import sys
 import time
 
+import uicheck
+
 BARE_APP, FAKE, WORK = sys.argv[1:4]
 failures = []
 cases = 0
@@ -98,6 +100,7 @@ def run(games, steps, bare_app=None):
         "BARE_APP_RUN": os.path.join(WORK, "run"),
         "BARE_APP_LANG": "en",
     })
+    env.update(uicheck.ENV)
     env.pop("BARE_APP_SHOT", None)
     logpath = os.path.join(WORK, "log")
     with open(logpath, "w") as log:
@@ -146,7 +149,9 @@ def run(games, steps, bare_app=None):
             p.kill()
             failures.append("bare_app did not end")
     with open(logpath, errors="replace") as f:
-        return f.read(), state
+        log = f.read()
+    uicheck.verify("run %d" % cases, log, failures)
+    return log, state
 
 
 def count(log, text):

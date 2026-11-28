@@ -1,0 +1,523 @@
+#!/usr/bin/env python3
+"""
+A row shows an entity, and what is done is done to that entity (B-2's
+review 1): a network (its name and security), a Bluetooth device (its
+address), a file (its name in its directory), an entry of the install
+folder or an update file (its path). Each case makes the entity leave the
+row between the press and what it does, and checks that nothing is done to
+the one now in its place:
+
+  wifi-forget   X on a saved network, it goes out of range, X again: the
+                neighbour now in its row is not forgotten ("X again" taken
+                back); X twice with nothing changed forgets it
+  wifi-a        A held on a network while it goes: let go, nothing joined
+  bt-forget     the same for a paired device
+  bt-pin        the pairing question (the one dialog, its own footer, No
+                in focus) is about its device: the device gone, the
+                question goes, answered No; Yes on it pairs (B-2's review 12)
+  files-menu    the menu opened on a file, the file replaced under it by
+                another: Delete deletes no other file
+  files-rename  a file's new name typed while the file is renamed away:
+                its rename fails, the keyboard stays with the name and the
+                error under the field, F1 again renames nothing else
+                (B-2's review 9: a name "a/b", a name there already: the
+                keyboard stays with what was typed, the error under it)
+  install       a scan of the install folder comes while the question is up
+                (or after Yes): the entry in its place is not installed
+  update        the update files' scan comes while the question is up (or
+                after Yes): another file is not installed
+  wifi-key      a key of 7 characters refused (the keyboard stays), 8, 63
+                taken, 64 typed: 63 taken (the field's limit)
+  kb-notes      a message while a keyboard is open waits until it closes, the
+                volume shows at once (B-2's review 7)
+  captions      a group's caption only over its rows, the spinner at the
+                switch while none is available (B-2's review 11)
+
+usage: ui_rows.py BARE_APP FAKE_GAME WORKDIR [case...]
+"""
+import os
+import re
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import time
+
+import uicheck
+
+BARE_APP, FAKE, WORK = sys.argv[1:4]
+CASES = sys.argv[4:]
+PF = "pc-mem"
+failures = []
+
+
+def script_ms(words):
+    ms = 0
+    for w in words.split():
+        if w.startswith("wait:"):
+            ms += int(w[5:])
+        elif "=" in w:
+            ms += 150
+        else:
+            ms += (int(w.split(":")[1]) if ":" in w else 30) + 150
+    return ms
+
+
+def run(tag, steps, env_extra=None, home_files=None, lang="en"):
+    """steps: script words, ("ctl", line[, s]), ("sleep", s), ("raw", words: not
+    waited for), ("touch", path), ("rm", path), ("call", fn); the log, HOME's files"""
+    work = os.path.join(WORK, tag)
+    shutil.rmtree(work, ignore_errors=True)
+    home = os.path.join(work, "home")
+    os.makedirs(home)
+    for name, data in (home_files or {}).items():
+        with open(os.path.join(home, name), "wb") as f:
+            f.write(data)
+    env = dict(os.environ)
+    env.update({"HOME": home, "BARE_APP_CONFIG": os.path.join(work, "conf"),
+                "BARE_APP_CTL": os.path.join(work, "ctl"), "BARE_APP_NATIVE_DIRS": os.path.join(work, "games"),
+                "BARE_APP_NATIVE_DATA": os.path.join(work, "data"), "BARE_APP_WINE_GAMES": os.path.join(work, "none"),
+                "BARE_APP_RUN": os.path.join(work, "run"), "BARE_APP_LANG": lang})
+    env.update(uicheck.ENV)
+    env.update(env_extra or {})
+    env.pop("BARE_APP_SHOT", None)
+    logpath = os.path.join(work, "log")
+    with open(logpath, "w") as log:
+        p = subprocess.Popen([BARE_APP, "--platform", PF, "-v"], stdin=subprocess.PIPE, stdout=log, stderr=log,
+                             env=env)
+        for _ in range(100):
+            if os.path.exists(env["BARE_APP_CTL"]):
+                break
+            time.sleep(0.05)
+        time.sleep(0.8)
+        for st in steps:
+            if isinstance(st, tuple):
+                if st[0] == "ctl":
+                    with open(env["BARE_APP_CTL"], "w") as f:
+                        f.write(st[1] + "\n")
+                    time.sleep(st[2] if len(st) > 2 else 0.8)
+                elif st[0] == "sleep":
+                    time.sleep(st[1])
+                elif st[0] == "raw":
+                    p.stdin.write((st[1] + "\n").encode())
+                    p.stdin.flush()
+                elif st[0] == "touch":
+                    open(st[1], "w").close()
+                elif st[0] == "rm":
+                    os.unlink(st[1])
+                elif st[0] == "call":
+                    st[1]()
+                elif st[0] == "seek":
+                    # down until the focus is on the row named (the order of a
+                    # group is the list's own): the log says where it is
+                    for _ in range(st[2] if len(st) > 2 else 12):
+                        with open(logpath, errors="replace") as f:
+                            at = re.findall(r"\] D focus: \d+/\d+ (.*)", f.read())
+                        if at and at[-1].startswith(st[1]):
+                            break
+                        p.stdin.write(b"down wait:250\n")
+                        p.stdin.flush()
+                        time.sleep(0.5)
+            else:
+                p.stdin.write((st + "\n").encode())
+                p.stdin.flush()
+                time.sleep(script_ms(st) / 1000 + 0.05)
+        time.sleep(0.5)
+        p.send_signal(signal.SIGTERM)
+        try:
+            p.wait(10)
+        except subprocess.TimeoutExpired:
+            p.kill()
+    files = sorted(os.listdir(home))
+    with open(logpath, errors="replace") as f:
+        log = f.read()
+    uicheck.verify(tag, log, failures)
+    return log, files
+
+
+def expect(name, cond, why=""):
+    print("%-72s %s" % (name, "ok" if cond else "FAIL: " + why), flush=True)
+    if not cond:
+        failures.append("%s: %s" % (name, why))
+
+
+def focus_to(text, n):
+    return " ".join(["down wait:200"] * n)
+
+
+# ---- Wi-Fi ---------------------------------------------------------------------
+
+def wifi_env(work_tag):
+    drop = os.path.join(WORK, work_tag + ".drop")
+    if os.path.exists(drop):
+        os.unlink(drop)
+    return drop, {"BARE_APP_SIM_WIFI_NETS": "4", "BARE_APP_SIM_WIFI_SAVED": "Network 02,Network 04",
+                  "BARE_APP_SIM_WIFI_DROP": "Network 02", "BARE_APP_SIM_WIFI_DROP_FILE": drop}
+
+
+def wifi_forget():
+    # rows: the switch, Network 01 (connected), Network 02, 04 (saved), 03
+    drop, env = wifi_env("wf")
+    log, _ = run("wifi-forget", [("ctl", "open wifi", 1.5), ("seek", "Network 02"), "x wait:200",
+                                 ("touch", drop), ("sleep", 1.8), "x wait:300", ("sleep", 0.5)], env)
+    focus = re.findall(r"\] D focus: \d+/\d+ (.*)", log)
+    expect("wifi-forget: X was on Network 02", "Network 02" in focus, str(focus[-3:]))
+    expect("wifi-forget: its neighbour not forgotten", 'forget "' not in log,
+           str(re.findall(r'I wifi: forget ".*"', log)))
+    # taken back when the row changed, not only when X came again
+    xs = [m.start() for m in re.finditer(r"D script: press x", log)]
+    back = log.find("forget Network 02: asked no more")
+    expect("wifi-forget: \"X again\" taken back as the row changed", len(xs) == 2 and 0 < back < xs[1] and
+           "note: taken back: X again" in log, "not taken back before the second X")
+    os.unlink(drop)
+    log, _ = run("wifi-forget2", [("ctl", "open wifi", 1.5), ("seek", "Network 02"), "x wait:200",
+                                  "x wait:500"], env)
+    expect("wifi-forget: X twice forgets it", 'I wifi: forget "Network 02"' in log, "not forgotten")
+
+
+def wifi_a():
+    drop, env = wifi_env("wa")
+    log, _ = run("wifi-a", [("ctl", "open wifi", 1.5), ("seek", "Network 02"), ("raw", "a:2000"),
+                            ("sleep", 0.4), ("touch", drop), ("sleep", 2.6)], env)
+    expect("wifi-a: A let go on a row now showing another: nothing joined", "connect to" not in log and
+           "A: the row changed under it" in log, str(re.findall(r"connect to.*", log)))
+    os.unlink(drop)
+    log, _ = run("wifi-a2", [("ctl", "open wifi", 1.5), ("seek", "Network 02"), "a wait:800"], env)
+    expect("wifi-a: A on it joins it", 'connect to "Network 02"' in log, "not joined")
+
+
+# ---- Bluetooth -------------------------------------------------------------------
+
+def bt_env(tag, addr):
+    drop = os.path.join(WORK, tag + ".drop")
+    if os.path.exists(drop):
+        os.unlink(drop)
+    return drop, {"BARE_APP_SIM_BT_DROP": addr, "BARE_APP_SIM_BT_DROP_FILE": drop}
+
+
+WH = "38:18:4C:00:00:02"	# WH-1000XM4, paired
+PIXEL = "B8:7B:C5:00:00:05"	# Pixel 7: asks to compare a code
+
+
+def bt_forget():
+    # rows: the switch, Xbox (connected), WH-1000XM4 (paired), the ones nearby
+    drop, env = bt_env("bf", WH)
+    log, _ = run("bt-forget", [("ctl", "open bluetooth", 1.5), ("seek", "WH-1000XM4"), "x wait:200",
+                               ("touch", drop), ("sleep", 1.0), "x wait:300", ("sleep", 0.3)], env)
+    expect("bt-forget: the neighbour not forgotten", "I bt: forget" not in log,
+           str(re.findall(r"I bt: forget.*", log)))
+    xs = [m.start() for m in re.finditer(r"D script: press x", log)]
+    back = log.find("forget %s: asked no more" % WH)
+    expect("bt-forget: \"X again\" taken back as the row changed", len(xs) == 2 and 0 < back < xs[1],
+           "not taken back before the second X")
+    os.unlink(drop)
+    log, _ = run("bt-forget2", [("ctl", "open bluetooth", 1.5), ("seek", "WH-1000XM4"), "x wait:200",
+                                "x wait:400"], env)
+    expect("bt-forget: X twice forgets it", "I bt: forget %s" % WH in log, "not forgotten")
+
+
+def bt_pin():
+    drop, env = bt_env("bp", PIXEL)
+    # Pixel 7 the 6th row: the switch, Xbox, WH, Keyboard, 8BitDo, Pixel
+    steps = [("ctl", "open bluetooth", 2.0), ("seek", "Pixel 7"), "a wait:2000"]
+    log, _ = run("bt-pin", steps + [("touch", drop), ("sleep", 1.0)], env)
+    expect("bt-pin: the question asked in the dialog", re.search(r"D dialog: .*Pixel 7.* / Yes", log),
+           "no dialog")
+    expect("bt-pin: its own footer, No in focus", "D footer: B No | A OK" in log,
+           str(re.findall(r"D footer: .*", log)[-3:]))
+    expect("bt-pin: the device gone, the question goes, answered No",
+           "the question about %s goes: answered No" % PIXEL in log and "D dialog: taken away" in log,
+           "still asked")
+    expect("bt-pin: nothing paired", "Paired" not in "".join(re.findall(r"note: message: (.*)", log)), "paired")
+    os.unlink(drop)
+    log, _ = run("bt-pin2", steps + ["down wait:200", "a wait:2500"], env)
+    expect("bt-pin: Yes pairs it", any("Paired" in m and "Pixel 7" in m
+                                       for m in re.findall(r"note: message: (.*)", log)), "not paired")
+
+
+# ---- files --------------------------------------------------------------------------
+
+FILES = {"a.txt": b"a\n", "b.txt": b"b\n", "c.txt": b"c\n"}
+
+
+def files_menu():
+    def swap():
+        home = os.path.join(WORK, "files-menu", "home")
+        os.unlink(os.path.join(home, "b.txt"))
+        with open(os.path.join(home, "b0.txt"), "w") as f:
+            f.write("other\n")
+    # rows: "..", a.txt, b.txt, c.txt; the menu: Edit, Rename, Delete...
+    log, files = run("files-menu", [("ctl", "open files", 1.0), "down wait:150 down wait:150", "x wait:400",
+                                    ("call", swap), ("sleep", 2.6),
+                                    "down wait:150 down wait:150 a wait:500", "a wait:1200"], home_files=FILES)
+    expect("files-menu: the file asked about not another one deleted", "b0.txt" in files and "a.txt" in files and
+           "c.txt" in files, str(files))
+
+
+def files_rename():
+    def away():
+        home = os.path.join(WORK, "files-rename", "home")
+        os.rename(os.path.join(home, "b.txt"), os.path.join(home, "b2.txt"))
+    t = Typist(PF)
+    log, files = run("files-rename", [("ctl", "open files", 1.0), "down wait:150 down wait:150", "x wait:400",
+                                      "down wait:150 a wait:700", ("call", away), ("sleep", 2.5), t.type("x"),
+                                      "f1 wait:1200", "f1 wait:1200"], home_files=FILES)
+    expect("files-rename: the file gone: nothing else renamed", "b2.txt" in files and "b.txtx" not in files and
+           "b2.txtx" not in files, str(files))
+    expect("files-rename: the keyboard stays, the error under the field", "kb: refused: b.txt" in log and
+           "D kb: cancel" not in log, str(re.findall(r"kb: refused.*", log)))
+    t = Typist(PF)
+    log, files = run("files-names", [("ctl", "open files", 1.0), "down wait:150 down wait:150", "x wait:400",
+                                     "down wait:150 a wait:700", "x wait:100 " * 5, t.type("a.txt"), "f1 wait:1200",
+                                     "x wait:100 " * 5, t.type("a/b"), "f1 wait:600", "x wait:100 " * 3,
+                                     t.type("d.txt"), "f1 wait:1200"], home_files=FILES)
+    refused = re.findall(r"kb: refused: (.*)", log)
+    expect("files-names: there already: refused under the field", any("a.txt" in r for r in refused), str(refused))
+    expect("files-names: \"a/b\": refused under the field", any("a/b" in r for r in refused), str(refused))
+    expect("files-names: the keyboard kept the name: then renamed", "d.txt" in files and "b.txt" not in files,
+           str(files))
+
+
+# ---- install, update ------------------------------------------------------------------
+
+FAKE_INSTALL = r"""#!/bin/sh
+# a fake game-install: the second scan and later slow, with another list
+n=$(cat "$0.n" 2>/dev/null || echo 0)
+case "$1" in
+scan)
+	echo $((n + 1)) > "$0.n"
+	if [ "$n" -ge 1 ]; then
+		sleep 1.5
+		printf 'entry\t/i/B\tfolder\tb\tGame B\t-\tnew\nentry\t/i/C\tfolder\tc\tGame C\t-\tnew\n'
+	else
+		printf 'entry\t/i/A\tfolder\ta\tGame A\t-\tnew\nentry\t/i/B\tfolder\tb\tGame B\t-\tnew\n'
+	fi;;
+install|remove) echo "$*" >> "$0.calls"; echo "done x";;
+esac
+exit 0
+"""
+
+
+def install():
+    for case, after in (("install", [("sleep", 3.0)]), ("install-yes", ["down wait:150", "a wait:3000"])):
+        d = os.path.join(WORK, case + "-bin")
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(d)
+        gi = os.path.join(d, "game-install")
+        with open(gi, "w") as f:
+            f.write(FAKE_INSTALL)
+        os.chmod(gi, 0o755)
+        log, _ = run(case, [("ctl", "open install", 1.5), "y wait:100", "a wait:400"] + after,
+                     {"BARE_APP_GAME_INSTALL": gi})
+        calls = open(gi + ".calls").read() if os.path.exists(gi + ".calls") else ""
+        expect("%s: the list changed: nothing installed" % case, not calls, calls.strip())
+        if case == "install":
+            expect("install: the question taken away", "the question's entry is gone" in log and
+                   "D dialog: taken away" in log, "still asked")
+        else:
+            expect("install-yes: control refused another entry", "entry 0 is not /i/A now: nothing done" in log,
+                   "not refused")
+
+
+def update():
+    for case, after in (("update", [("sleep", 4.0)]), ("update-yes", ["down wait:150", "a wait:4000"])):
+        d = os.path.join(WORK, case + "-bin")
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(os.path.join(d, "upd"))
+        ab = os.path.join(d, "ab-state")
+        with open(ab, "w") as f:
+            f.write('#!/bin/sh\n[ -e "$0.slow" ] && sleep 1\n'
+                    'case "$1" in version) [ "$2" = a ] && echo 1.0;; *) echo running=a;; esac\n')
+        su = os.path.join(d, "system-update")
+        with open(su, "w") as f:
+            f.write('#!/bin/sh\necho "$*" >> "$0.calls"\n')
+        for p in (ab, su):
+            os.chmod(p, 0o755)
+        rel = os.path.join(d, "sdk-release")
+        with open(rel, "w") as f:
+            f.write("FIRMWARE=test\n")
+
+        def upd(version):
+            import io
+            import tarfile
+            ini = ("FIRMWARE=test\nVERSION=%s\n" % version).encode()
+            with tarfile.open(os.path.join(d, "upd", "u-%s.upd" % version), "w", format=tarfile.USTAR_FORMAT) as t:
+                info = tarfile.TarInfo("update.ini")
+                info.size = len(ini)
+                t.addfile(info, io.BytesIO(ini))
+
+        def change():
+            os.unlink(os.path.join(d, "upd", "u-3.0.upd"))
+            upd("4.0")
+            open(ab + ".slow", "w").close()
+        upd("2.0")
+        upd("3.0")
+        env = {"BARE_APP_AB_STATE": ab, "BARE_APP_SYSTEM_UPDATE": su, "BARE_APP_SDK_RELEASE": rel,
+               "BARE_APP_UPDATE_DIRS": os.path.join(d, "upd")}
+        log, _ = run(case, [("ctl", "open update", 1.5), ("ctl", "back", 0.8), ("call", change),
+                            ("ctl", "open update", 0.4), "a wait:300"] + after, env)
+        calls = open(su + ".calls").read() if os.path.exists(su + ".calls") else ""
+        expect("%s: the files changed: nothing installed" % case, not calls, calls.strip())
+        if case == "update":
+            expect("update: the question taken away", "the question's file is gone" in log and
+                   "D dialog: taken away" in log, "still asked")
+        else:
+            expect("update-yes: control refused another file", re.search(r"update file 0 is not .*u-3.0.upd now", log),
+                   "not refused")
+
+
+# ---- the Wi-Fi key's length ---------------------------------------------------------
+
+def wifi_key():
+    for n, taken in ((7, None), (8, 8), (63, 63), (64, 63)):
+        # "a" a key of the first row's second: down to "a", then A n times
+        steps = [("ctl", "wifi-key Neighbour", 1.5), "down wait:150", "a wait:40 " * n, "f1 wait:1500"]
+        log, _ = run("wifi-key-%d" % n, steps)
+        done = re.findall(r"kb: done: (\d+) chars", log)
+        if taken is None:
+            expect("wifi-key %d: refused, the keyboard stays" % n, "kb: refused" in log and
+                   "connect to" not in log and "kb: cancel" not in log, str(done))
+        else:
+            expect("wifi-key %d: %d taken" % (n, taken), done and int(done[-1]) == taken and
+                   'connect to "Neighbour" with a new key' in log, str(done))
+
+
+PAGES = {
+    "lower": ["qwertyuiop\b", "asdfghjkl-_", "^zxcvbnm.,@"],
+    "upper": ["QWERTYUIOP\b", "ASDFGHJKL-_", "^ZXCVBNM.,@"],
+    "sym": ["1234567890\b", "-/:;()$&@\"'", "^.,?!#%*+=_"],
+    "sym2": ["[]{}<>^`\\|\b", "~/:;()$&@\"'", "^.,?!#%*+=_"],
+}
+BOTTOM = [4, 2, 10, 2, 5]	# page, left, space, right, done (half keys)
+
+
+def geometry(pf):
+    """the keys' middles (x) per row, as widgets/keyboard.c lays them out"""
+    h_px, w_px = (320, 480) if pf == "pc-mem" else (480, 854)
+    cell = h_px // 16
+    margin = cell + (w_px - w_px // cell * cell) // 2
+    width = w_px - 2 * margin
+    gap = max((3 * cell + 10) // 20, 2)
+    half = (width - 10 * gap) / 23
+    rows = []
+    for halves in ([2] * 10 + [3], [2] * 11, [3] + [2] * 10, BOTTOM):
+        x = int((width - (sum(halves) * half + (len(halves) - 1) * gap)) / 2)
+        mids = []
+        for hv in halves:
+            w = int(hv * half + 0.5)
+            mids.append((x + x + w - 1) // 2)
+            x += w + gap
+        rows.append(mids)
+    return rows
+
+
+class Typist:
+    """the presses that type a text, from the key in focus (0, 0) and the
+    page a..z, as a player walks the keys"""
+
+    def __init__(self, pf):
+        self.rows = geometry(pf)
+        self.page, self.r, self.c = "lower", 0, 0
+        self.out = []
+
+    def press(self, w):
+        self.out.append(w + " wait:60")
+
+    def go(self, r, c):
+        while self.r != r:
+            down = (r - self.r) % 4 <= 2
+            nr = (self.r + (1 if down else -1)) % 4
+            mid = self.rows[self.r][self.c]
+            self.c = min(range(len(self.rows[nr])), key=lambda i: (abs(self.rows[nr][i] - mid), i))
+            self.r = nr
+            self.press("down" if down else "up")
+        n = len(self.rows[r])
+        right = (c - self.c) % n <= n // 2
+        while self.c != c:
+            self.c = (self.c + (1 if right else -1)) % n
+            self.press("right" if right else "left")
+
+    def to_page(self, page):
+        # Y: a..z -> A..Z -> 1#2 -> a..z; the second page of signs by its shift key
+        if page == self.page:
+            return
+        if page == "sym2":
+            self.to_page("sym")
+            self.go(2, 0)
+            self.press("a")
+            self.page = "sym2"
+            return
+        if self.page == "sym2":
+            self.go(3, 0)	# the page key: back to a..z
+            self.press("a")
+            self.page = "lower"
+        order = ["lower", "upper", "sym"]
+        while self.page != page:
+            self.press("y")
+            self.page = order[(order.index(self.page) + 1) % 3]
+
+    def type(self, text):
+        for ch in text:
+            if ch == " ":
+                self.go(3, 2)
+                self.press("a")
+                continue
+            for page in (self.page, "lower", "upper", "sym", "sym2"):
+                hit = [(r, row.index(ch)) for r, row in enumerate(PAGES[page]) if ch in row and ch != "^"]
+                if hit:
+                    break
+            self.to_page(page)
+            self.go(*hit[0])
+            self.press("a")
+        return self.steps()
+
+    def steps(self):
+        s, self.out = " ".join(self.out), []
+        return s
+
+
+
+# ---- the keyboard holds the messages; the captions of empty groups ------------------
+
+def kb_notes():
+    """a message while the keyboard is open waits (B-2's review 7): shown once
+    it closes; the volume shows at once"""
+    log, _ = run("kb-notes", [("ctl", "wifi-key Neighbour", 1.5), ("ctl", "notify wifi-failed 0", 0.5),
+                              ("ctl", "notify volume 40", 0.6), ("sleep", 1.0), "b wait:1500"])
+    at_b = log.find("D kb: cancel")
+    msgs = [m.start() for m in re.finditer(r"note: message: ", log)]
+    expect("kb-notes: a message waits for the keyboard", "waits for the keyboard" in log and at_b > 0 and
+           msgs and all(m > at_b for m in msgs), "shown while it was open")
+    expect("kb-notes: the volume comes at once", re.search(r"note: level 40", log[:at_b] if at_b > 0 else ""),
+           "no level while open")
+
+
+def captions():
+    """a group's caption only over rows of it; looking: the spinner after
+    "Available" or, with none available, at the switch (B-2's review 11)"""
+    log, _ = run("captions-wifi", [("ctl", "open wifi", 2.5)], {"BARE_APP_SIM_WIFI_NETS": "1"})
+    st = re.findall(r"D wifi: \d+ networks: .*captions (\S+), spinner (.*)", log)
+    expect("captions: Wi-Fi with one network: its caption only", st and all(c == "C--" for c, _ in st), str(st[-3:]))
+    expect("captions: Wi-Fi scanning, none available: the spinner at the switch",
+           any(sp == "at the switch" for _, sp in st) and not any(sp == "after Available" for _, sp in st),
+           str(st[-3:]))
+    log, _ = run("captions-bt", [("ctl", "open bluetooth", 0.4)], {"BARE_APP_SIM_BT_DEVS": "2"})
+    st = re.findall(r"D bt: \d+ devices: .*captions (\S+), spinner (.*)", log)
+    expect("captions: Bluetooth with none nearby: no caption of them", st and all(c[2] == "-" for c, _ in st),
+           str(st[-3:]))
+    expect("captions: Bluetooth looking, none nearby: the spinner at the switch",
+           any(sp == "at the switch" for _, sp in st), str(st[-3:]))
+
+
+ALL = {"wifi-forget": wifi_forget, "wifi-a": wifi_a, "bt-forget": bt_forget, "bt-pin": bt_pin,
+       "files-menu": files_menu, "files-rename": files_rename, "install": install, "update": update,
+       "wifi-key": wifi_key, "kb-notes": kb_notes, "captions": captions}
+for c in CASES or ALL:
+    ALL[c]()
+if not os.environ.get("UI_ROWS_KEEP"):
+    shutil.rmtree(WORK, ignore_errors=True)
+if failures:
+    print("\n".join("FAIL " + f for f in failures))
+    sys.exit(1)
+print("ok")

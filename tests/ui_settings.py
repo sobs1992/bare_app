@@ -30,6 +30,8 @@ import subprocess
 import sys
 import time
 
+import uicheck
+
 BARE_APP, FAKE, WORK = sys.argv[1:4]
 failures = []
 ALL_FOOTERS = []
@@ -82,6 +84,7 @@ def run(steps, games=False, home_files=None):
         "BARE_APP_WINE_GAMES": os.path.join(WORK, "none"),
         "BARE_APP_LANG": "en",
     })
+    env.update(uicheck.ENV)
     env.pop("BARE_APP_SHOT", None)
     logpath = os.path.join(WORK, "log")
     with open(logpath, "w") as log:
@@ -114,6 +117,7 @@ def run(steps, games=False, home_files=None):
     with open(logpath, errors="replace") as f:
         text = f.read()
     ALL_FOOTERS.extend(re.findall(r"\] D footer: (.*)", text))
+    uicheck.verify("run of %s" % " ".join(s if isinstance(s, str) else s[1] for s in steps)[:50], text, failures)
     return text, files
 
 
@@ -184,8 +188,10 @@ expect("invariant 10: a control moved is marked", any(v.startswith("• ") and "
        "values %s" % values[-6:])
 
 # 4. B11: the editor and the encodings
+# every byte of Windows-1251 but 0x98 once, apart (B-2's review 5: a letter of
+# another language inside a Russian word is not Windows-1251's Russian)
 cp = ("Привет, мир!\r\nСтрока два: Ёё № «кавычки» — тире\n").encode("cp1251") + \
-     bytes(b for b in range(0x80, 0x100) if b != 0x98) + b"\n"
+     b" ".join(bytes([b]) for b in range(0x80, 0x100) if b != 0x98) + b"\n"
 latin = "caf\xe9 na\xefve r\xe9sum\xe9\n".encode("latin-1")
 utf = "Привет, мир\n".encode("utf-8")
 log, files = run([("ctl", "open files"), "down wait:300 a wait:1200 f1:100 wait:1500 b wait:800",

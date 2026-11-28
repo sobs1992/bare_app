@@ -827,7 +827,13 @@ static void s_cancelled(void)
 	snap();
 	CHECK(c.bt.request.ask == BT_ASK_TYPE && !strcmp(c.bt.request.code, "123456") &&
 	      !strcmp(c.bt.request.name, "Keyboard"));
-	act(ACT_BT_ANSWER, 0, NULL);
+	/* an answer about another device (its question went, this one came
+	 * meanwhile): nothing said to bluetoothd (B-2's review 12) */
+	fk.log[0] = '\0';
+	act(ACT_BT_ANSWER, 1, PAD);
+	CHECK_LOG("");
+	act(ACT_BT_ANSWER, 0, KBD);
+	CHECK_LOG("no");
 	fk_done(KBD, true, HAL_BT_ERR_REFUSED, false, false);
 }
 

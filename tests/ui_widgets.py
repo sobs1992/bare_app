@@ -5,7 +5,7 @@ The components of the plan's stage B-2 (docs/ARCHITECTURE.md "Сетка
 480x320, pc-wide 854x480), in Russian and in English:
 
   1. one notification (invariant 8): every kind control posts (the FIFO's
-     "notify") shows on the one plate ("D note: ...") at home, in the
+     "notify") shows on the one plate ("note: ...") at home, in the
      settings and over a game; none is cut or out of the grid (the plate
      measures itself under BARE_APP_UI_CHECK=1: "ui-check: a notification
      ..."); a volume shown changes in place, a message under it waits and
@@ -25,7 +25,7 @@ The components of the plan's stage B-2 (docs/ARCHITECTURE.md "Сетка
      "decode:"; before, LVGL's 4 MB cache held 17 of 30 and decoded them
      again on every pass).
 
-usage: ui_widgets.py BARE_APP FAKE_GAME WORKDIR [part...]   (part: notes kb pad covers)
+usage: ui_widgets.py BARE_APP FAKE_GAME WORKDIR [part...]   (part: notes messages kb pad covers)
 UI_WIDGETS_KEEP=1 keeps WORKDIR and the logs.
 """
 import os
@@ -36,8 +36,10 @@ import subprocess
 import sys
 import time
 
+import uicheck
+
 BARE_APP, FAKE, WORK = sys.argv[1:4]
-PARTS = sys.argv[4:] or ["notes", "kb", "pad", "covers"]
+PARTS = sys.argv[4:] or ["notes", "messages", "kb", "pad", "covers"]
 PLATFORMS = ["pc-mem", "pc-wide"]
 LANGS = ["ru", "en"]
 failures = []
@@ -55,7 +57,7 @@ def script_ms(words):
     return ms
 
 
-def run(platform, lang, steps, games=None, home_files=None, env_extra=None, tag="run"):
+def run(platform, lang, steps, games=None, home_files=None, env_extra=None, tag="run", allow=(), wine=None):
     """games: {dir: ini text, or (ini text, cover PNG bytes)}; home_files:
     {name: bytes}; returns the log and HOME's files and directories"""
     work = os.path.join(WORK, tag)
@@ -77,6 +79,13 @@ def run(platform, lang, steps, games=None, home_files=None, env_extra=None, tag=
         if cover:
             with open(os.path.join(gdir, d, "cover.png"), "wb") as f:
                 f.write(cover)
+    wdir = os.path.join(work, "wine")
+    for d, (ini, cover, cover_at) in (wine or {}).items():
+        os.makedirs(os.path.join(wdir, d, os.path.dirname(cover_at)), exist_ok=True)
+        with open(os.path.join(wdir, d, "wine.ini"), "w") as f:
+            f.write(ini)
+        with open(os.path.join(wdir, d, cover_at), "wb") as f:
+            f.write(cover)
     env = dict(os.environ)
     env.update({
         "HOME": home,
@@ -84,10 +93,10 @@ def run(platform, lang, steps, games=None, home_files=None, env_extra=None, tag=
         "BARE_APP_CTL": os.path.join(work, "ctl"),
         "BARE_APP_NATIVE_DIRS": gdir,
         "BARE_APP_NATIVE_DATA": os.path.join(work, "data"),
-        "BARE_APP_WINE_GAMES": os.path.join(work, "none"),
+        "BARE_APP_WINE_GAMES": wdir if wine else os.path.join(work, "none"),
         "BARE_APP_LANG": lang,
-        "BARE_APP_UI_CHECK": "1",
     })
+    env.update(uicheck.ENV)
     env.update(env_extra or {})
     env.pop("BARE_APP_SHOT", None)
     logpath = os.path.join(work, "log")
@@ -106,6 +115,8 @@ def run(platform, lang, steps, games=None, home_files=None, env_extra=None, tag=
                 time.sleep(st[2] if len(st) > 2 else 0.8)
             elif isinstance(st, tuple) and st[0] == "sleep":
                 time.sleep(st[1])
+            elif isinstance(st, tuple) and st[0] == "call":
+                st[1]()
             else:
                 p.stdin.write((st + "\n").encode())
                 p.stdin.flush()
@@ -124,7 +135,9 @@ def run(platform, lang, steps, games=None, home_files=None, env_extra=None, tag=
         for n in dirs:
             listing[os.path.relpath(os.path.join(d, n), home) + "/"] = None
     with open(logpath, errors="replace") as f:
-        return f.read(), listing
+        log = f.read()
+    uicheck.verify("%s %s %s" % (tag, platform, lang), log, failures, allow)
+    return log, listing
 
 
 def expect(name, cond, why=""):
@@ -149,6 +162,9 @@ NOTES = [
     ("bt-failed 1 Xbox Wireless Controller", "Xbox Wireless Controller"),	# no answer, connecting
     ("bt-failed 258 Xbox Wireless Controller", "Xbox Wireless Controller"),	# refused, pairing
     ("report 1 reports/bare-report-2026-11-28-0142.tar.gz", "bare-report"),
+    # a path longer than the notification's old 47 bytes: its end there too
+    # (shortened in its middle if it must be: B-2's review 13)
+    ("report 2 /data/reports/bare-report-Sid-Meiers-Pirates-2026-11-28-0412.tar.gz", "0412.tar.gz"),
     ("report 0", None),
     ("update-failed 0", None),
 ]
@@ -173,7 +189,7 @@ def notes():
                       ("ctl", "notify battery-low 5", 2.8), ("ctl", "quit-game", 1.5)]
             log, _ = run(pf, lang, steps, games=games, tag="notes-%s-%s" % (pf, lang))
             name = "notes %s %s" % (pf, lang)
-            shown = re.findall(r"\] D note: (.*)", log)
+            shown = re.findall(r"\] [DI] note: (.*)", log)
             msgs = [s for s in shown if s.startswith("message: ")]
             expect(name + ": every kind shown", len([m for m in msgs if "Queue Pad" not in m]) >= len(NOTES) + 1,
                    "%d messages of %d" % (len(msgs), len(NOTES) + 1))
@@ -192,6 +208,143 @@ def notes():
             expect(name + ": over a game", "level 45 sink 0" in game_part, "no volume plate over the game")
             bad = problems(log, "notification")
             expect(name + ": none cut, none out of the grid", not bad, "; ".join(sorted(set(bad))[:4]))
+
+
+# ---- 1b. every message's words (B-2's review 3) ------------------------------
+#
+# The messages are found in the code: every call of ui_note() / ui_note_ex()
+# of src/ (but the plate's own file), the S_ strings in its arguments, a name
+# of somebody else's where ui_note_ex() has one. A call whose words are made
+# of something else (formatted before it) must be in COMPOSED, or the test
+# fails: no message goes untested. Each is shown (the FIFO's "note", as the
+# screen would) in Russian and English on both grids with a long name: none
+# may be cut ("ui-check: a notification cut"), the name alone shortened.
+
+SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")
+LONG_NAME = "A rather long name of somebody else's 2026-11-28-0412.tar.gz"
+# the calls whose words are composed before them: file, a part of the call,
+# the messages it makes (S_ ids joined by "\n" or a format; "%s" the name's place)
+COMPOSED = {
+    ("backend.c", "BATTERY_EMPTY, UI_NOTE_WARN, text"): [["S_BATTERY_LOW_FMT"]],
+    ("backend.c", "text, NULL, 6000"): [["S_UPD_LAST_FAILED", "\n", "S_UPD_LAST_FAILED_WHY"]],
+    ("game.c", "text, NULL, BATTERY_WARN_MS"): [["S_BATTERY_LOW_FMT", "\n", "S_BATTERY_PLUG_IN"]],
+    ("files.c", "fmt, name"): [["%s: ", e] for e in ("S_FILES_ERR_ROFS", "S_FILES_ERR_NOSPC", "S_FILES_ERR_EXIST",
+                                                      "S_FILES_ERR_ACCES", "S_FILES_ERR_NOTEMPTY",
+                                                      "S_FILES_ERR_INVAL", "S_FILES_ERR_NOENT", "S_FILES_ERR_BIG",
+                                                      "S_FILES_ERR_BINARY", "S_FILES_ERR_BUSY")],
+    ("web.c", "why, c->web.why"): [["S_WEB_PIN_FAILED", ": %s"]],
+    ("backend.c", "tone, text, name, 200"): [],	# the FIFO's own (this test)
+}
+
+
+def c_strings(part):
+    import codecs
+    out = ""
+    for m in re.finditer(r'"((?:[^"\\]|\\.)*)"', part):
+        out += codecs.escape_decode(m.group(1).encode())[0].decode("utf-8")
+    return out
+
+
+def strings():
+    with open(os.path.join(SRC, "gui", "view", "core", "i18n.c"), encoding="utf-8") as f:
+        text = f.read()
+    out = {}
+    for m in re.finditer(r'\[(S_[A-Z0-9_]+)\]\s*=\s*\{(.*?)\}\s*,\s*\n', text, re.S):
+        body = m.group(2)
+        r = body.find("RU(")
+        en = c_strings(body[:r] if r >= 0 else body)
+        out[m.group(1)] = (en, c_strings(body[r:]) if r >= 0 else en)
+    return out
+
+
+def calls():
+    """(file, the call's arguments, its tone) of every message shown"""
+    found = []
+    for d, _, files in os.walk(SRC):
+        for n in files:
+            if not n.endswith(".c") or n == "notify.c":
+                continue
+            with open(os.path.join(d, n), encoding="utf-8") as f:
+                text = f.read()
+            for m in re.finditer(r"\bui_note(_ex)?\(", text):
+                i, depth = m.end(), 1
+                while depth:
+                    depth += {"(": 1, ")": -1}.get(text[i], 0)
+                    i += 1
+                found.append((n, m.group(1) == "_ex", text[m.end():i - 1]))
+    return found
+
+
+def top_args(args):
+    out, depth, cur = [], 0, ""
+    for ch in args:
+        if ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth -= 1
+        if ch == "," and not depth:
+            out.append(cur.strip())
+            cur = ""
+        else:
+            cur += ch
+    return out + [cur.strip()]
+
+
+def message_texts():
+    """every message: (what it is, tone, en text, ru text, a name or None)"""
+    tr = strings()
+    msgs, unknown = [], []
+
+    def fill(t):
+        return t.replace("%d", "100").replace("%%", "%")
+
+    for fname, ex, args in calls():
+        a = top_args(args)
+        tone = "warn" if "UI_NOTE_WARN" in args else "ok" if "UI_NOTE_OK" in args else "info"
+        named = ex and len(a) > 3 and a[3] != "NULL"
+        key = next((k for k in COMPOSED if k[0] == fname and k[1] in args), None)
+        if key:
+            for parts in COMPOSED[key]:
+                en = ru = ""
+                for x in parts:
+                    en += fill(tr[x][0]) if x in tr else x
+                    ru += fill(tr[x][1]) if x in tr else x
+                msgs.append(("+".join(p for p in parts if p.startswith("S_")), tone, en, ru,
+                             LONG_NAME if "%s" in en else None))
+            continue
+        ids = [i for i in re.findall(r"\bS_[A-Z0-9_]+", args) if i in tr]
+        if not ids:
+            unknown.append("%s: ui_note%s(%s)" % (fname, "_ex" if ex else "", args[:60]))
+            continue
+        for i in ids:
+            en, ru = fill(tr[i][0]), fill(tr[i][1])
+            msgs.append((i, tone, en, ru, LONG_NAME if named else None))
+    return msgs, unknown
+
+
+def messages():
+    msgs, unknown = message_texts()
+    expect("messages: every call's words known", not unknown, "; ".join(unknown[:4]))
+    expect("messages: found in the code", len(msgs) >= 40, "%d" % len(msgs))
+    for pf in PLATFORMS:
+        for lang in LANGS:
+            steps = [("sleep", 2.0)]
+            for what, tone, en, ru, name in msgs:
+                text = (ru if lang == "ru" else en).replace("\n", "\\n")
+                steps.append(("ctl", "note %s %s%s" % (tone, text, "\t" + name if name else ""), 0.35))
+            log, _ = run(pf, lang, steps, tag="msgs-%s-%s" % (pf, lang))
+            shown = re.findall(r"\] [DI] note: message: (.*)", log)
+            expect("messages %s %s: each shown" % (pf, lang), len(shown) == len(msgs),
+                   "%d of %d" % (len(shown), len(msgs)))
+            cut = [p for p in re.findall(r"\] W ui-check: (.*)", log) if "notification" in p]
+            expect("messages %s %s: none cut" % (pf, lang), not cut, "; ".join(cut[:3]))
+            # the application's words whole: only a name ever shortened
+            for (what, tone, en, ru, name), line in zip(msgs, shown):
+                words = (ru if lang == "ru" else en).replace("%s", " ").replace("\n", " ").split()
+                missing = [w for w in words if w not in line]
+                if missing:
+                    expect("messages %s %s: %s whole" % (pf, lang, what), False, "%s not in %r" % (missing, line))
+                    break
 
 
 # ---- 2. the keyboard ----------------------------------------------------------
@@ -301,7 +454,7 @@ def kb():
                      t.type("pass"), "f1 wait:400", t.type("1234"), "x wait:100", t.type("4"), "f1 wait:2500"]
             log, _ = run(pf, lang, steps, tag="kb-wifi-%s-%s" % (pf, lang))
             expect(name + ": a short key refused", re.search(r"kb: done: 4 chars", log) and
-                   re.search(r"note: message: .*(8|63)", log), "no refusal")
+                   re.search(r"kb: refused: .*(8|63)", log), "no refusal under the field")
             expect(name + ": the key typed, erased, done", "kb: done: 8 chars" in log, "no done with 8 chars")
             expect(name + ": Wi-Fi joined with it", "connected (Neighbour)" in log, "not joined")
             # cancel: nothing joined
@@ -326,6 +479,12 @@ def kb():
                                        t.type("zz"), "b wait:600"], home_files=files, tag="kb-files-b-%s-%s" % (pf, lang))
             expect(name + ": B leaves the name", "notes.txt" in home and "kb: cancel" in log, str(sorted(home)))
             # the editor: Y shows the keys under the text, A types, F1 saves, B hides
+            # a long text scrolled down and up, with the keys and without:
+            # its window whole lines (the check: "a text's window ...")
+            long = "".join("Line %d: some text here\n" % i for i in range(60)).encode()
+            run(pf, lang, [("ctl", "open files", 1.0), "down wait:200 a wait:900", "down wait:40 " * 30,
+                           "y wait:500", "down wait:40 " * 10, "up wait:40 " * 30, "b wait:300 b wait:500"],
+                home_files={"long.txt": long}, tag="kb-long-%s-%s" % (pf, lang))
             t = Typist(pf)
             log, home = run(pf, lang, [("ctl", "open files", 1.0), "down wait:200 a wait:900 y wait:500",
                                        t.type("ok "), "f1 wait:1200 b wait:400 b wait:600"],
@@ -341,7 +500,36 @@ PAD_GAME = ("name = Pad Game\nexe = @FAKE@\n[labels]\na = jump\nb = run\nx = fir
             "[labels.ru]\na = прыжок\nb = бег\nx = огонь\nstick = ходьба\n")
 
 
+# every button labelled, long labels, a long word: the drawing on the big
+# screen keeps every label within its place, breaks lines between words only
+# (the check, uicheck: "a drawn text ..."); a game with [labels] only shows
+# them in Russian too (B-2's review 16)
+PAD_FULL = ("name = Full Pad\nexe = @FAKE@\n[labels.ru]\n" +
+            "".join("%s = %s\n" % (b, t) for b, t in (
+                ("up", "вперёд"), ("down", "назад"), ("left", "шаг влево"), ("right", "шаг вправо"),
+                ("a", "открыть дверь"), ("b", "бег"), ("x", "огонь основным оружием"), ("y", "карта местности"),
+                ("l1", "стрейф и прицел"), ("r1", "огонь"), ("l2", "граната"), ("r2", "сменить оружие"),
+                ("select", "журнал заданий"), ("start", "главное меню игры"), ("f1", "меню"),
+                ("f2", "быстрая загрузка (в море)"), ("f3", "быстрая запись (в море)"), ("f4", "карта"),
+                ("stick", "ходьба и бег"), ("rstick", "поворот камеры, обзор и прицеливание"),
+                ("menu", "суперкалифраджилистикэкспиалидоцио"))))
+PAD_EN_ONLY = "name = English Pad\nexe = @FAKE@\n[labels]\na = jump high\nb = run fast\nstick = walk around\n"
+
+
 def pad():
+    for pf in PLATFORMS:
+        for lang in LANGS:
+            log, _ = run(pf, lang, [("sleep", 2.5), ("ctl", "options Full Pad", 1.2), "a wait:1000",
+                                    "down wait:120 " * 30], games={"full": PAD_FULL}, tag="padfull-%s-%s" % (pf, lang))
+            labels = [l for l in re.findall(r"\] D padmap: (.*)", log) if re.match(r"\w+ = \S", l)]
+            if lang == "ru":	# its labels are Russian ones only
+                expect("controls drawing %s ru: every control labelled" % pf, len(set(labels)) >= 20,
+                       str(len(set(labels))))
+        log, _ = run(pf, "ru", [("sleep", 2.5), ("ctl", "options English Pad", 1.2), "a wait:1000"],
+                     games={"en": PAD_EN_ONLY}, tag="paden-%s" % pf)
+        labels = re.findall(r"\] D padmap: (.*)", log)
+        expect("controls drawing %s ru: [labels] only: shown in Russian" % pf,
+               "a = jump high" in labels and "lstick = walk around" in labels, str(labels[:6]))
     for pf in PLATFORMS:
         for lang in LANGS:
             name = "controls drawing %s %s" % (pf, lang)
@@ -374,29 +562,72 @@ def pad():
 def covers():
     from PIL import Image
     import io
-    games = {}
+    games, colour = {}, {}
     for i in range(30):
-        im = Image.new("RGB", (240, 240), (30 + 7 * i, 90, 200 - 5 * i))
+        c = (30 + 7 * i, 90 + (i * 37) % 120, 200 - 5 * i)
+        im = Image.new("RGB", (240, 240), c)
         buf = io.BytesIO()
         im.save(buf, "PNG")
         games["g%02d" % i] = ("name = Game %02d\nexe = @FAKE@\n" % i, buf.getvalue())
+        colour["Game %02d" % i] = c
+    # one too big to decode in a frame: its tile keeps its title (B-2's
+    # review 15); one whose path is longer than 255 characters
+    big = io.BytesIO()
+    Image.new("RGB", (3000, 3000), (250, 10, 10)).save(big, "PNG")
+    games["huge"] = ("name = Huge Cover\nexe = @FAKE@\n", big.getvalue())
+    long_png = io.BytesIO()
+    Image.new("RGB", (240, 240), (10, 250, 10)).save(long_png, "PNG")
+    # a cover where game.ini says: a path of any length (more than 255 characters)
+    deep = os.path.join(WORK, "d" * 120, "e" * 120, "cover.png")
+    os.makedirs(os.path.dirname(deep), exist_ok=True)
+    with open(deep, "wb") as f:
+        f.write(long_png.getvalue())
+    games["longpath"] = ("name = Long Path\nexe = @FAKE@\ncover = %s\n" % deep, None)
+    wine = None
+    colour["Long Path"] = (10, 250, 10)
     for pf in PLATFORMS:
         name = "covers %s" % pf
-        steps = [("sleep", 3.0), "right wait:100 " * 11, "a wait:2500"]
+        steps = [("sleep", 3.0), "right wait:100 " * 11, "a wait:3500"]
         for _ in range(2):
-            steps += ["down wait:250 " * 7, "up wait:250 " * 7]
-        log, _ = run(pf, "en", steps, games=games, env_extra={"BARE_APP_FRAME_LOG": "1"}, tag="covers-" + pf)
-        dec = re.findall(r"\] I decode: \d+ us A:(\S+)", log)
+            steps += ["down wait:250 " * 8, "up wait:250 " * 8]
+        log, _ = run(pf, "en", steps, games=games, env_extra={"BARE_APP_FRAME_LOG": "1"}, tag="covers-" + pf,
+                     wine=wine)
+        made = re.findall(r"\] D covers: made (\S+)", log)
         # from the first press of Down on: the library scrolls
         at = log.find("D view: down down")
-        later = re.findall(r"\] I decode: \d+ us A:(\S+)", log[at:]) if at >= 0 else ["(never scrolled)"]
+        later = re.findall(r"\] I decode: \d+ us", log[at:]) if at >= 0 else ["(never scrolled)"]
         per = {}
-        for d in dec:
+        for d in made:
             per[d] = per.get(d, 0) + 1
         expect(name + ": no cover decoded while the library scrolls", not later, "%d decodes then" % len(later))
-        expect(name + ": all 30 made", len(per) == 30, "%d covers" % len(per))
-        expect(name + ": none not decoded", "W covers: " not in log, "a cover failed")
-        expect(name + ": no list problem", not problems(log), "; ".join(problems(log)[:3]))
+        expect(name + ": all 31 made", len(per) == 31, "%d covers" % len(per))
+        # home is built at the start, and again when the games' scan comes:
+        # a cover made once for a size (it changed: made again)
+        home_made = [p for p, n in per.items() if n > 2]
+        expect(name + ": none made more than once a size", not home_made, str(home_made[:3]))
+        expect(name + ": the huge one not decoded", "3000x3000, more than 1024 a side" in log and
+               not any("huge" in p for p in per), "decoded or not said")
+        expect(name + ": the long path made", any(len(p) > 255 for p in per), "not made")
+        shown = re.findall(r"\] D home: cover of (.+?): ([0-9a-f]{6}), its title (\w+)", log)
+        expect(name + ": under a cover no title, no play sign", shown and all(h == "hidden" for _, _, h in shown),
+               str([x for x in shown if x[2] != "hidden"][:3]))
+        shown = [(t, c) for t, c, _ in shown]
+        wrong = [(t, c) for t, c in shown if t in colour and
+                 max(abs(int(c[k * 2:k * 2 + 2], 16) - colour[t][k]) for k in range(3)) > 3]
+        expect(name + ": each tile its own game's cover", shown and not wrong,
+               "%d shown, wrong: %s" % (len(shown), wrong[:3]))
+    # a cover changed on the card: made again (its file's time and size), not
+    # every cover each time home is built (B-2's review 15)
+    def change():
+        im = Image.new("RGB", (240, 240), (250, 250, 0))
+        im.save(os.path.join(WORK, "covers-change", "games", "g00", "cover.png"))
+    log, _ = run("pc-mem", "en", [("sleep", 3.0), ("call", change), ("ctl", "reload", 2.5)],
+                 games={"g00": games["g00"], "g01": games["g01"]}, tag="covers-change")
+    shown = re.findall(r"\] D home: cover of Game 00: ([0-9a-f]{6})", log)
+    expect("covers: a cover changed on the card made again", shown[:1] == ["%02x%02x%02x" % colour["Game 00"]] and
+           shown[-1:] == ["fafa00"], str(shown))
+    made01 = re.findall(r"\] D covers: made \S*/g01/cover.png", log)
+    expect("covers: one not changed not made again", len(made01) == 1, "%d" % len(made01))
 
 
 for part in PARTS:
