@@ -48,10 +48,16 @@ static lv_obj_t *row(struct web *w, const char *name, enum ui_row_kind kind, lv_
 	lv_obj_set_style_text_font(value, UI_FONT_MID, 0);
 	lv_obj_set_style_text_color(value, ui_value_color(kind), 0);
 	lv_label_set_text(value, "");
-	if (kind == UI_ROW_INFO)
+	if (kind == UI_ROW_INFO) {
+		/* information as the settings' (a caption in the small font, as
+		 * high as its line): all five rows in the window of 854x480 */
+		lv_obj_set_style_text_font(label, UI_FONT_SMALL, 0);
+		lv_obj_set_style_text_font(value, UI_FONT_SMALL, 0);
+		lv_obj_set_style_min_height(r, 0, 0);
 		console_row_info(r);
-	else
+	} else {
 		lv_group_add_obj(w->group, r);
+	}
 	if (row_out)
 		*row_out = r;
 	return value;

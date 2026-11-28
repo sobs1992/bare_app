@@ -61,6 +61,15 @@ def setup():
         for k, v in attrs.items():
             with open(os.path.join(WORK, "sys", d, k), "w") as f:
                 f.write(v + "\n")
+    # the device in a browser with its server (ctl_web's test places), a PIN
+    web = os.path.join(WORK, "web")
+    os.makedirs(os.path.join(web, "udc", "x"))
+    os.makedirs(os.path.join(web, "card"))
+    with open(os.path.join(web, "udc", "x", "state"), "w") as f:
+        f.write("not attached\n")
+    with open(os.path.join(web, "S43web"), "w") as f:
+        f.write("#!/bin/sh\nexit 0\n")
+    os.chmod(os.path.join(web, "S43web"), 0o755)
     os.makedirs(os.path.join(home, "sub"))
     with open(os.path.join(home, "sub", "pic.png"), "wb") as f:
         f.write(b"\x89PNG")
@@ -269,6 +278,14 @@ for pf in PLATFORMS:
     scene(pf, "update", "update", [("ctl", "open update"), keys("down", 6), keys("up", 6)], False)
     scene(pf, "install", "install", [("ctl", "open install"), keys("down", 6)], False)
     scene(pf, "the device in a browser", "web", [("ctl", "open web"), keys("down", 6), keys("up", 6)], False)
+    # all its rows (round 2's R5: the mode, the PIN, Wi-Fi, the cable, the server)
+    web = os.path.join(WORK, "web")
+    WEB = {"BARE_APP_WEB_PIN": os.path.join(web, "pin"), "BARE_APP_WEB_SERVICE": os.path.join(web, "S43web"),
+           "BARE_APP_WEB_PIDFILE": os.path.join(web, "pid"), "BARE_APP_WEB_MODE_FILE": os.path.join(web, "mode"),
+           "BARE_APP_WEB_UDC": os.path.join(web, "udc"), "BARE_APP_WEB_CARD_RW": os.path.join(web, "card"),
+           "BARE_APP_WEB_WIFI": "nosuchif"}
+    scene(pf, "the device in a browser, its server", "web", [("ctl", "open web"), keys("down", 6), keys("up", 6)],
+          False, WEB)
     scene(pf, "battery, usage", "battery", [("ctl", "open battery"), "r1 wait:200 r1 wait:200",
                                             keys("down", 10), keys("up", 10)], False)
     # Settings > Devices (Wi-Fi, Bluetooth, Screen, Sound above it): the

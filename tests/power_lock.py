@@ -33,6 +33,7 @@ failures = []
 
 
 def expect(name, cond, why=""):
+    why = str(why)
     print("%-72s %s" % (name, "ok" if cond else "FAIL: " + why), flush=True)
     if not cond:
         failures.append("%s: %s" % (name, why))
@@ -104,13 +105,13 @@ def menu():
             expect("%s: its footer" % tag, footer in log, "footer")
             expect("%s: B and Cancel close it, nothing done" % tag,
                    log.count("power: menu: cancel") == 1 and "locked" not in log and "bye" in log and
-                   "screen-off" not in log, re.findall(r"power: menu: .*", log))
+                   "screen-off" not in log, str(re.findall(r"power: menu: .*", log)))
 
 
 def lock():
     log = run("lock", [HOLD, "down wait:300 a wait:600", "a wait:200 a wait:200 a wait:600"])
     expect("lock: Lock locks with the screen on", "power: menu: lock" in log and "] I view: locked" in log and
-           "screen-off" not in log, re.findall(r"view: .*lock.*|screen-off.*", log))
+           "screen-off" not in log, str(re.findall(r"view: .*lock.*|screen-off.*", log)))
     expect("lock: three presses of A unlock it", "] I view: unlocked" in log, "not unlocked")
 
 
@@ -132,7 +133,7 @@ def dark():
 def dark_nolock():
     log = run("dark-nolock", ["power wait:800", "power wait:800", "a wait:300"], conf="lock_screen=0\n")
     expect("dark-nolock: dark and on, never locked", "the screen goes dark" in log and
-           "the screen comes on" in log and "locked" not in log, re.findall(r"view: the screen.*", log))
+           "the screen comes on" in log and "locked" not in log, str(re.findall(r"view: the screen.*", log)))
 
 
 ALL = {"menu": menu, "lock": lock, "dark": dark, "dark-nolock": dark_nolock}

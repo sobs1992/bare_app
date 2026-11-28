@@ -54,6 +54,7 @@ failures = []
 
 
 def expect(name, cond, why=""):
+    why = str(why)
     print("%-72s %s" % (name, "ok" if cond else "FAIL: " + why), flush=True)
     if not cond:
         failures.append("%s: %s" % (name, why))
