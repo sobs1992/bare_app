@@ -17,15 +17,20 @@
  * column the labels go in the order of their controls from the top down
  * (one row of the D-pad from the outside in), each as near its control's
  * height as the ones above it let, never on each other and never out of
- * the object. A thin straight leader from the label to the control: as
- * the order of the labels is the order of the controls along the column,
- * no two leaders cross. A label longer than its column takes two lines
- * while the column has lines to spare (a column holds as many lines as
- * its height has); only then is it cut with dots (the whole of it is on
- * the screen's hint line when its row has the focus). More labels than
- * lines: what bare_app keeps (grey: the minimise button, the quick menu,
- * the volume) goes first, then the column's labels take the compact font;
- * never out of the object.
+ * the object; between two labels a gap (label_gap()) larger than between
+ * the lines of one, so a label of two lines reads as one (B-2's recheck).
+ * A thin straight leader from the label to the control: as the order of
+ * the labels is the order of the controls along the column, no two leaders
+ * cross; a leader that would run across another control drawn (Select's
+ * from beside the left stick) bends over it, or under it (leader_route()).
+ * A label longer than its column
+ * takes two lines while the column has room to spare, the longest first,
+ * then three for one that two do not hold; only then is it cut with dots
+ * (the whole of it is on the screen's hint line when its row has the
+ * focus). More labels than lines, or labels cut that its room would let
+ * be whole: what bare_app keeps (grey: the minimise button, the quick
+ * menu, the volume) goes first; then the column's labels take the compact
+ * font; never out of the object.
  *
  * Without labels (a small screen) the drawing alone; the screen's hint line
  * says the action.
@@ -36,9 +41,11 @@
  *
  * BARE_APP_UI_CHECK=1: the labels drawn are measured as the labels of
  * LVGL are (widgets/list.c, ui_list_texts()): each within its column and
- * the object, its text within its lines. Tests: each label and the focus
- * logged at the debug level ("padmap: ...").
+ * the object, its text within its lines; a leader across a control drawn
+ * is logged as "ui-check: ...". Tests: each label and the focus logged at
+ * the debug level ("padmap: ...").
  */
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -49,7 +56,7 @@
 #define LABEL_MAX 96
 /* The device's part of the object's width with labels: the largest of these
  * that cuts no label (else the one that cuts fewest) */
-static const float device_parts[] = { 0.72f, 0.66f, 0.60f, 0.54f, 0.48f };
+static const float device_parts[] = { 0.72f, 0.66f, 0.60f, 0.54f, 0.48f, 0.42f };
 #define PARTS ((int)(sizeof(device_parts) / sizeof(device_parts[0])))
 #define COLOR_BODY lv_color_hex(0x1c2029)
 #define COLOR_KEY lv_color_hex(0x2f3541)
@@ -116,9 +123,14 @@ static const struct layout oga_layout = {
 /* A label as laid out: its control, where it goes, what of it is shown */
 struct callout {
 	int ctl;
-	int32_t ax, ay;		/* the leader's end on the control */
+	int32_t ax, ay;		/* the control's edge towards the column: the order */
+	lv_area_t area;		/* the control drawn */
+	bool round;
+	int32_t tx, ty;		/* the leader's end on the control (leader_end()) */
 	int32_t y;		/* the label's top */
-	int lines;		/* 1 or 2 */
+	int lines;		/* 1 to 3 */
+	int bends;		/* the leader goes by k[0..bends) round a control */
+	lv_point_t k[2];
 	const lv_font_t *font;
 	char text[LABEL_MAX + 8];	/* shown: whole, or cut with dots */
 };
@@ -251,60 +263,281 @@ static void fit(char *out, size_t size, const char *t, const lv_font_t *font, in
 	}
 }
 
+/* Between two labels a gap; the lines of one label drawn closer than the
+ * font's line height (by label_tight(): its room stays lines x the line
+ * height, the text in its middle), so that a label of two lines reads as one */
+static int32_t label_gap(const lv_font_t *font)
+{
+	return LV_MAX(lv_font_get_line_height(font) / 6, 2);
+}
+
+static int32_t label_tight(const lv_font_t *font)
+{
+	return lv_font_get_line_height(font) / 5;
+}
+
+#define LINES_MAX 3
+
 /* The labels of one side in lines of font: true if they fit the height */
 static bool side_fit(struct side *s, const struct padmap *pm, const lv_font_t *font, int32_t height)
 {
 	int32_t lh = lv_font_get_line_height(font), w = s->x2 - s->x1 + 1;
-	int spare = (int)(height / lh) - s->n;
+	int32_t used = s->n * lh + (s->n > 1 ? (s->n - 1) * label_gap(font) : 0);
 
-	if (spare < 0)
+	if (used > height)
 		return false;
-	/* one line each; two for the longest that need them while lines are left */
+	/* one line each; two for the longest that need them while there is
+	 * room, then three for those two do not hold */
 	for (int i = 0; i < s->n; i++) {
 		s->c[i].font = font;
 		s->c[i].lines = 1;
 	}
-	while (spare > 0) {
-		int best = -1;
-		int32_t most = w;
+	for (int lines = 2; lines <= LINES_MAX; lines++)
+		while (used + lh <= height) {
+			int best = -1;
+			int32_t most = 0;
 
-		for (int i = 0; i < s->n; i++) {
-			int32_t need = width_of(pm->label[s->c[i].ctl], font);
+			for (int i = 0; i < s->n; i++) {
+				const char *t = pm->label[s->c[i].ctl];
+				int32_t need = width_of(t, font);
 
-			if (s->c[i].lines == 1 && need > most) {
-				most = need;
-				best = i;
+				if (s->c[i].lines == lines - 1 && !fits(t, font, w, lines - 1) && need > most) {
+					most = need;
+					best = i;
+				}
 			}
+			if (best < 0)
+				break;
+			s->c[best].lines = lines;
+			used += lh;
 		}
-		if (best < 0)
-			break;
-		s->c[best].lines = 2;
-		spare--;
-	}
 	for (int i = 0; i < s->n; i++)
 		fit(s->c[i].text, sizeof(s->c[i].text), pm->label[s->c[i].ctl], font, w, s->c[i].lines);
 	return true;
 }
 
+static int32_t label_h(const struct callout *c)
+{
+	return c->lines * lv_font_get_line_height(c->font);
+}
+
+/* Where a label's leader starts: at the column's edge towards the device,
+ * at the middle of the label whose top is y */
+static void leader_start(const struct side *s, const struct callout *c, int32_t y, int32_t *x0, int32_t *y0)
+{
+	*x0 = s->right ? s->x1 - ui_px(3) : s->x2 + ui_px(3);
+	*y0 = y + label_h(c) / 2;
+}
+
+/* The segment (x0, y0)-(x1, y1) misses the spot drawn as a: by more than
+ * pad pixels (a round one by its circle) */
+static bool misses(const struct spot *sp, lv_area_t a, int32_t pad, float x0, float y0, float x1, float y1)
+{
+	float dx = x1 - x0, dy = y1 - y0, len2 = dx * dx + dy * dy;
+
+	if (sp->shape != RECT) {
+		float cx = (a.x1 + a.x2) / 2.0f, cy = (a.y1 + a.y2) / 2.0f, r = (a.x2 - a.x1 + 1) / 2.0f + pad;
+		float t = len2 > 0 ? ((cx - x0) * dx + (cy - y0) * dy) / len2 : 0;
+		float px, py;
+
+		t = LV_CLAMP(0.0f, t, 1.0f);
+		px = x0 + t * dx - cx;
+		py = y0 + t * dy - cy;
+		return px * px + py * py > r * r;
+	}
+	/* a rectangle grown by pad: the segment's samples outside it (a pixel
+	 * apart: as fine as it is drawn) */
+	a.x1 -= pad;
+	a.y1 -= pad;
+	a.x2 += pad;
+	a.y2 += pad;
+	for (int k = 0, n = (int)LV_MAX(LV_ABS(dx), LV_ABS(dy)) + 1; k <= n; k++) {
+		float x = x0 + dx * k / n, y = y0 + dy * k / n;
+
+		if (x >= a.x1 && x <= a.x2 && y >= a.y1 && y <= a.y2)
+			return false;
+	}
+	return true;
+}
+
+/* How near a leader may pass another control: not touching it */
+#define LEADER_PAD 1
+
+/* The segment runs across no control drawn but ctl; the first one it
+ * crosses in *across (its index in the layout) if not */
+static bool segment_clear(const struct padmap *pm, const struct frame *f, int ctl, int32_t x0, int32_t y0,
+			  int32_t x1, int32_t y1, int *across)
+{
+	for (int i = 0; i < pm->lay->n; i++) {
+		const struct spot *sp = &pm->lay->spots[i];
+
+		if (sp->ctl == ctl || !drawn(pm, sp->ctl) ||
+		    misses(sp, spot_area(f, sp), LEADER_PAD, (float)x0, (float)y0, (float)x1, (float)y1))
+			continue;
+		if (across)
+			*across = i;
+		return false;
+	}
+	return true;
+}
+
+/* c's leader as drawn (its points: the start, the bends, the control)
+ * runs across no control but its own; the first one it crosses in *across
+ * if not */
+static bool leader_clear(const struct padmap *pm, const struct frame *f, const struct side *s,
+			 const struct callout *c, int *across)
+{
+	lv_point_t pt[4];
+	int n = 0;
+
+	leader_start(s, c, c->y, &pt[0].x, &pt[0].y);
+	for (n = 1; n <= c->bends; n++)
+		pt[n] = c->k[n - 1];
+	pt[n] = (lv_point_t){ c->tx, c->ty };
+	for (int i = 0; i < n; i++)
+		if (!segment_clear(pm, f, c->ctl, pt[i].x, pt[i].y, pt[i + 1].x, pt[i + 1].y, across))
+			return false;
+	return true;
+}
+
+/* Where c's leader may end on its control, the likeliest first: a round
+ * one at the point of its circle towards the label, then its top, bottom,
+ * the side towards the column; a key from above or below its label at the
+ * middle of its top or bottom edge (not by a corner, past its neighbours:
+ * F2's beside F1), then the middle of its edge towards the column, then
+ * the other of top and bottom. How many in end[] */
+static int leader_ends(const struct side *s, const struct callout *c, lv_point_t end[4])
+{
+	int32_t x0, y0, cx = (c->area.x1 + c->area.x2) / 2, cy = (c->area.y1 + c->area.y2) / 2;
+	lv_point_t top = { cx, c->area.y1 }, bottom = { cx, c->area.y2 }, side = { c->ax, cy };
+	int n = 0;
+
+	leader_start(s, c, c->y, &x0, &y0);
+	if (c->round) {
+		float dx = (float)(x0 - cx), dy = (float)(y0 - cy), d = sqrtf(dx * dx + dy * dy);
+		float r = (c->area.x2 - c->area.x1 + 1) / 2.0f;
+
+		if (d > 0)
+			end[n++] = (lv_point_t){ cx + (int32_t)(dx * r / d), cy + (int32_t)(dy * r / d) };
+		end[n++] = top;
+		end[n++] = bottom;
+		end[n++] = side;
+	} else if (y0 > c->area.y2) {
+		end[n++] = bottom;
+		end[n++] = side;
+		end[n++] = top;
+	} else if (y0 < c->area.y1) {
+		end[n++] = top;
+		end[n++] = side;
+		end[n++] = bottom;
+	} else {
+		end[n++] = side;
+		end[n++] = y0 < cy ? top : bottom;
+		end[n++] = y0 < cy ? bottom : top;
+	}
+	return n;
+}
+
+/* The controls drawn together with spot at (touching it, or one that does:
+ * the D-pad, the face buttons, F1..F6, a shoulder's two) but ctl, as one
+ * rectangle: what a bent leader goes round */
+static lv_area_t cluster_area(const struct padmap *pm, const struct frame *f, int at, int ctl)
+{
+	lv_area_t a = spot_area(f, &pm->lay->spots[at]);
+	int32_t near = ui_px(3) + 1;
+	bool grew = true;
+
+	while (grew) {
+		grew = false;
+		for (int i = 0; i < pm->lay->n; i++) {
+			const struct spot *sp = &pm->lay->spots[i];
+			lv_area_t b = spot_area(f, sp);
+
+			if (sp->ctl == ctl || !drawn(pm, sp->ctl) || (b.x1 >= a.x1 && b.x2 <= a.x2 && b.y1 >= a.y1 &&
+								    b.y2 <= a.y2))
+				continue;
+			if (b.x1 > a.x2 + near || b.x2 < a.x1 - near || b.y1 > a.y2 + near || b.y2 < a.y1 - near)
+				continue;
+			a.x1 = LV_MIN(a.x1, b.x1);
+			a.y1 = LV_MIN(a.y1, b.y1);
+			a.x2 = LV_MAX(a.x2, b.x2);
+			a.y2 = LV_MAX(a.y2, b.y2);
+			grew = true;
+		}
+	}
+	return a;
+}
+
+/* The leader straight to the first of its ends (leader_ends()) it reaches
+ * crossing no other control; if none, round the control it would cross:
+ * over it (by a point above its middle, else by its two upper corners from
+ * the near one), else under it the same way; straight if no way is clear
+ * (the check says so) */
+static void leader_route(const struct padmap *pm, const struct frame *f, const struct side *s, struct callout *c)
+{
+	int32_t x0, y0, pad = LEADER_PAD + 2;
+	lv_point_t end[4];
+	int at, n = leader_ends(s, c, end);
+
+	c->bends = 0;
+	leader_start(s, c, c->y, &x0, &y0);
+	for (int i = 0; i < n; i++) {
+		c->tx = end[i].x;
+		c->ty = end[i].y;
+		if (segment_clear(pm, f, c->ctl, x0, y0, c->tx, c->ty, NULL))
+			return;
+	}
+	for (int i = 0; i < n; i++) {
+		lv_area_t a;
+
+		c->bends = 0;
+		c->tx = end[i].x;
+		c->ty = end[i].y;
+		if (segment_clear(pm, f, c->ctl, x0, y0, c->tx, c->ty, &at))
+			return;
+		a = cluster_area(pm, f, at, c->ctl);
+		for (int way = 0; way < 4; way++) {
+			int32_t y = way & 1 ? a.y2 + pad : a.y1 - pad;
+			int32_t near = s->right ? a.x2 + pad : a.x1 - pad, far = s->right ? a.x1 - pad : a.x2 + pad;
+
+			if (way < 2) {
+				c->bends = 1;
+				c->k[0] = (lv_point_t){ (a.x1 + a.x2) / 2, y };
+			} else {
+				c->bends = 2;
+				c->k[0] = (lv_point_t){ near, y };
+				c->k[1] = (lv_point_t){ far, y };
+			}
+			if (leader_clear(pm, f, s, c, NULL))
+				return;
+		}
+	}
+	c->bends = 0;
+	c->tx = end[0].x;
+	c->ty = end[0].y;
+}
+
 /* Tops from the top down: each at its control's height unless the one
- * above is there; pushed up from the bottom if they ran out of room */
-static void side_place(struct side *s, int32_t top, int32_t bottom)
+ * above is there (and the gap); pushed up from the bottom if they ran out
+ * of room; then the leaders' ways */
+static void side_place(const struct padmap *pm, const struct frame *f, struct side *s, int32_t top,
+		       int32_t bottom)
 {
 	for (int i = 0; i < s->n; i++) {
-		int32_t h = s->c[i].lines * lv_font_get_line_height(s->c[i].font);
-
-		s->c[i].y = LV_MAX(s->c[i].ay - h / 2, top);
+		s->c[i].y = LV_MAX(s->c[i].ay - label_h(&s->c[i]) / 2, top);
 		if (i)
-			s->c[i].y = LV_MAX(s->c[i].y, s->c[i - 1].y +
-					   s->c[i - 1].lines * lv_font_get_line_height(s->c[i - 1].font));
+			s->c[i].y = LV_MAX(s->c[i].y,
+					   s->c[i - 1].y + label_h(&s->c[i - 1]) + label_gap(s->c[i - 1].font));
 	}
 	for (int i = s->n - 1; i >= 0; i--) {
-		int32_t h = s->c[i].lines * lv_font_get_line_height(s->c[i].font);
-		int32_t max = i == s->n - 1 ? bottom - h : s->c[i + 1].y - h;
+		int32_t h = label_h(&s->c[i]);
+		int32_t max = i == s->n - 1 ? bottom - h : s->c[i + 1].y - h - label_gap(s->c[i].font);
 
 		if (s->c[i].y > max)
 			s->c[i].y = max;
 	}
+	for (int i = 0; i < s->n; i++)
+		leader_route(pm, f, s, &s->c[i]);
 }
 
 static void side_drop(struct side *s, bool (*gone)(const struct padmap *pm, int ctl), const struct padmap *pm)
@@ -320,6 +553,16 @@ static void side_drop(struct side *s, bool (*gone)(const struct padmap *pm, int 
 static bool is_kept(const struct padmap *pm, int ctl)
 {
 	return pm->kept[ctl];
+}
+
+/* The game's labels of a side shown cut */
+static int side_cuts(const struct side *s, const struct padmap *pm)
+{
+	int n = 0;
+
+	for (int i = 0; i < s->n; i++)
+		n += strcmp(s->c[i].text, pm->label[s->c[i].ctl]) != 0;
+	return n;
 }
 
 /* Both columns of the object for the device drawn as f, in font: what goes
@@ -352,6 +595,8 @@ static int lay_out(const struct padmap *pm, const struct frame *f, const lv_font
 		c->ctl = sp->ctl;
 		c->ax = s ? a.x2 : a.x1;	/* the edge towards its column */
 		c->ay = (a.y1 + a.y2) / 2;
+		c->area = a;
+		c->round = sp->shape != RECT;
 	}
 	for (int s = 0; s < 2; s++) {
 		struct side *sd = &sides[s];
@@ -375,19 +620,29 @@ static int lay_out(const struct padmap *pm, const struct frame *f, const lv_font
 			sd->n = 0;
 			continue;
 		}
-		if (!side_fit(sd, pm, font, bottom - top)) {
+		if (side_fit(sd, pm, font, bottom - top) && side_cuts(sd, pm)) {
+			/* labels cut: without bare_app's own (grey) if that cuts fewer */
+			struct side without = *sd;
+
+			side_drop(&without, is_kept, pm);
+			if (without.n < sd->n && side_fit(&without, pm, font, bottom - top) &&
+			    side_cuts(&without, pm) < side_cuts(sd, pm))
+				*sd = without;
+		} else if (!side_fit(sd, pm, font, bottom - top)) {
 			side_drop(sd, is_kept, pm);	/* bare_app's own first */
 			if (!side_fit(sd, pm, font, bottom - top)) {
 				/* never out of the object: the lowest not said */
+				int32_t lh = lv_font_get_line_height(font);
+
 				cuts += sd->n;
-				sd->n = (int)((bottom - top) / lv_font_get_line_height(font));
+				sd->n = (int)((bottom - top + label_gap(font)) / (lh + label_gap(font)));
 				cuts -= sd->n;
 				side_fit(sd, pm, font, bottom - top);
 			}
 		}
 		for (int i = 0; i < sd->n; i++)
 			cuts += strcmp(sd->c[i].text, pm->label[sd->c[i].ctl]) != 0;
-		side_place(sd, top, bottom);
+		side_place(pm, f, sd, top, bottom);
 	}
 	return cuts;
 }
@@ -440,7 +695,7 @@ static void rect(lv_layer_t *layer, const lv_area_t *a, lv_color_t bg, int32_t r
 }
 
 static void text_in(lv_layer_t *layer, const lv_area_t *a, const char *t, const lv_font_t *font, lv_color_t c,
-		    lv_text_align_t align)
+		    lv_text_align_t align, int32_t line_space)
 {
 	lv_draw_label_dsc_t d;
 
@@ -450,6 +705,7 @@ static void text_in(lv_layer_t *layer, const lv_area_t *a, const char *t, const 
 	d.font = font;
 	d.color = c;
 	d.align = align;
+	d.line_space = line_space;
 	lv_draw_label(layer, &d, a);
 }
 
@@ -491,13 +747,13 @@ static void draw_spot(lv_layer_t *layer, const struct frame *f, const struct pad
 
 		t.y1 = (a.y1 + a.y2 + 1 - lh) / 2;
 		t.y2 = t.y1 + lh - 1;
-		text_in(layer, &t, sp->text, font, ink, LV_TEXT_ALIGN_CENTER);
+		text_in(layer, &t, sp->text, font, ink, LV_TEXT_ALIGN_CENTER, 0);
 	}
 }
 
 static lv_area_t label_area(const struct side *s, const struct callout *c)
 {
-	lv_area_t a = { s->x1, c->y, s->x2, c->y + c->lines * lv_font_get_line_height(c->font) - 1 };
+	lv_area_t a = { s->x1, c->y, s->x2, c->y + label_h(c) - 1 };
 
 	return a;
 }
@@ -511,11 +767,21 @@ static void draw_labels(lv_layer_t *layer, const struct padmap *pm, const struct
 			lv_area_t a = label_area(&sides[s], c);
 			/* the leader from the column's edge towards the device: the
 			 * texts are aligned to it */
-			int32_t ey = (a.y1 + a.y2) / 2, ex = s ? sides[s].x1 - ui_px(3) : sides[s].x2 + ui_px(3);
-			line(layer, ex, ey, c->ax, c->ay, lit ? UI_COLOR_ACCENT : COLOR_LEADER, lit ? LV_MAX(ui_px(2), 2) : 1);
+			int32_t ex, ey;
+
+			leader_start(&sides[s], c, c->y, &ex, &ey);
+			for (int k = 0; k < c->bends; k++) {
+				line(layer, ex, ey, c->k[k].x, c->k[k].y, lit ? UI_COLOR_ACCENT : COLOR_LEADER,
+				     lit ? LV_MAX(ui_px(2), 2) : 1);
+				ex = c->k[k].x;
+				ey = c->k[k].y;
+			}
+			line(layer, ex, ey, c->tx, c->ty, lit ? UI_COLOR_ACCENT : COLOR_LEADER, lit ? LV_MAX(ui_px(2), 2) : 1);
+			/* the lines closer together, in the middle of the room */
+			a.y1 += (c->lines - 1) * label_tight(c->font) / 2;
 			text_in(layer, &a, c->text, c->font,
 				lit ? UI_COLOR_ACCENT : pm->kept[c->ctl] ? UI_COLOR_DIM : lv_color_white(),
-				s ? LV_TEXT_ALIGN_LEFT : LV_TEXT_ALIGN_RIGHT);
+				s ? LV_TEXT_ALIGN_LEFT : LV_TEXT_ALIGN_RIGHT, -label_tight(c->font));
 		}
 }
 
@@ -542,7 +808,10 @@ static void on_draw(lv_event_t *e)
 			draw_spot(layer, &f, pm, &l->spots[i]);
 }
 
-/* For the check (widgets/list.c): each label drawn, its room and its text */
+static const char *ctl_name(int ctl);
+
+/* For the check (widgets/list.c): each label drawn, its room and its text,
+ * and its leader */
 static void texts(lv_obj_t *obj, void (*each)(lv_obj_t *obj, const lv_area_t *room, const char *text,
 					      const lv_font_t *font, bool wrap))
 {
@@ -555,9 +824,19 @@ static void texts(lv_obj_t *obj, void (*each)(lv_obj_t *obj, const lv_area_t *ro
 	arrange(obj, pm, &f, sides);
 	for (int s = 0; s < 2; s++)
 		for (int i = 0; i < sides[s].n; i++) {
-			lv_area_t a = label_area(&sides[s], &sides[s].c[i]);
+			const struct callout *c = &sides[s].c[i];
+			lv_area_t a = label_area(&sides[s], c);
+			int across;
 
-			each(obj, &a, sides[s].c[i].text, sides[s].c[i].font, sides[s].c[i].lines > 1);
+			each(obj, &a, c->text, c->font, c->lines > 1);
+			/* tests: where each label is, its lines and their pitch */
+			LOGD("padmap", "label %s: %s %d..%d, %d lines %d px apart%s", ctl_name(c->ctl), s ? "right" : "left",
+			     (int)a.y1, (int)a.y2, c->lines,
+			     (int)(lv_font_get_line_height(c->font) - label_tight(c->font)),
+			     strcmp(c->text, pm->label[c->ctl]) ? ", cut" : "");
+			if (!leader_clear(pm, &f, &sides[s], c, &across))
+				LOGW("ui-check", "screen %d: a leader across a control drawn (%s's across %s): \"%s\"",
+				     screens_shown(), ctl_name(c->ctl), ctl_name(pm->lay->spots[across].ctl), c->text);
 		}
 }
 

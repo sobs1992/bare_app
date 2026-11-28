@@ -525,6 +525,36 @@ PAD_FULL = ("name = Full Pad\nexe = @FAKE@\n[labels.ru]\n" +
 PAD_EN_ONLY = "name = English Pad\nexe = @FAKE@\n[labels]\na = jump high\nb = run fast\nstick = walk around\n"
 
 
+def pad_spacing(log, name):
+    """the labels of a column as last drawn (the check's "label" lines): a
+    gap between two labels larger than between the lines of one (B-2's
+    recheck: "прошлое / оружие" reads as one label), and the longest label
+    whole in three lines when two do not hold it"""
+    last = {}
+    for ctl, side, y1, y2, lines, pitch, cut in re.findall(
+            r"\] D padmap: label (\w+): (left|right) (-?\d+)\.\.(-?\d+), (\d) lines (\d+) px apart(, cut)?", log):
+        last[ctl] = (side, int(y1), int(y2), int(lines), int(pitch), bool(cut))
+    worst = None
+    for side in ("left", "right"):
+        col = sorted((v[1], v[2], v[3], v[4], k) for k, v in last.items() if v[0] == side)
+        for (a1, a2, al, ap, ak), (b1, b2, bl, bp, bk) in zip(col, col[1:]):
+            gap = b1 - a2 - 1
+            line_h = (a2 - a1 + 1) // al
+            # the drawn distance between two labels' lines against the
+            # pitch inside one: the gap plus what the tighter lines leave
+            between = gap + (line_h - ap) * (al - 1) // 2 + (line_h - bp) * (bl - 1) // 2 + line_h
+            inside = min([p for _, _, l, p, _ in col if l > 1] or [line_h])
+            if worst is None or between - inside < worst[0]:
+                worst = (between - inside, ak, bk, gap)
+    print("controls drawing %s: the nearest two labels %s px farther apart than the lines of one (%s, %s; "
+          "gap %s px)" % ((name,) + (worst or (None, None, None, None))))
+    expect("controls drawing %s: labels apart more than the lines of one" % name,
+           last and worst is not None and worst[0] >= 3, str(worst))
+    three = [k for k, v in last.items() if v[3] == 3]
+    expect("controls drawing %s: a label too long for two lines whole in three" % name,
+           any(not last[k][5] for k in three), str([(k, last[k]) for k in three]))
+
+
 def pad():
     for pf in PLATFORMS:
         for lang in LANGS:
@@ -534,6 +564,8 @@ def pad():
             if lang == "ru":	# its labels are Russian ones only
                 expect("controls drawing %s ru: every control labelled" % pf, len(set(labels)) >= 20,
                        str(len(set(labels))))
+            if pf == "pc-wide" and lang == "ru":	# labels on the big screen; its labels are Russian
+                pad_spacing(log, "%s %s" % (pf, lang))
         log, _ = run(pf, "ru", [("sleep", 2.5), ("ctl", "options English Pad", 1.2), "a wait:1000"],
                      games={"en": PAD_EN_ONLY}, tag="paden-%s" % pf)
         labels = re.findall(r"\] D padmap: (.*)", log)
