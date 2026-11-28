@@ -5,15 +5,18 @@
  * keys, nothing to switch between.
  *
  * A text of its own (ui_kb_open()): a panel over the whole screen, the
- * header saying what is typed, the field with its cursor under it, four
- * rows of keys at the bottom over the footer. The editor's text
+ * header saying what is typed, the field with its cursor under it, a line
+ * for what was refused, five rows of keys at the bottom over the footer. The editor's text
  * (ui_kb_open_for()): the keys and the footer only, at the bottom; the
  * text above is the editor's.
  *
- * The keys: four rows, at most 1.75 cells high (UI_KB_ROW_CELLS), as wide
- * as the body; the pages a..z, A..Z and two of digits and signs (all of
- * ASCII), the bottom row the same on all: the page, the cursor left, space,
- * the cursor right, done. The focus is the blue frame of every focused
+ * The keys: five rows 1.4 cells high (under UI_KB_ROW_CELLS; the five fit
+ * the body of 480x320 and 854x480 with the field and its error line), as
+ * wide as the body; the top row the digits 1..0 and erase, the same on
+ * every page (round 2's R4: digits without changing the page, and they do
+ * not move between pages), the bottom row the same on all too: the page,
+ * the cursor left, space, the cursor right, done; between them the pages
+ * a..z, A..Z and the signs (with the digits all of ASCII). The focus is the blue frame of every focused
  * thing (invariant 12); the D-pad and both sticks walk the keys alike
  * (they come as the D-pad, invariant 3), round at the edges, up and down to
  * the key nearest in the next row.
@@ -40,14 +43,15 @@
 #include "../widget.h"
 #include "core/log.h"
 
-#define ROWS 4
+#define ROWS 5
+#define PAGE_ROWS 3		/* rows 1-3: the page's; 0 the digits, 4 the bottom */
 #define KEYS_MAX 11		/* in a row */
 #define HALVES 23		/* a row's width in half keys */
 #define KEY_BG lv_color_hex(0x262b35)
 #define KEY_BG_FOCUS lv_color_hex(0x343a48)
 
 enum special { K_CHAR, K_BACKSPACE, K_SHIFT, K_PAGE, K_LEFT, K_RIGHT, K_SPACE, K_OK, K_ENTER };
-enum page { P_LOWER, P_UPPER, P_SYM, P_SYM2, PAGES };
+enum page { P_LOWER, P_UPPER, P_SYM, PAGES };
 
 struct key {
 	const char *text;	/* what it types (K_CHAR) */
@@ -59,34 +63,42 @@ struct key {
 #define BS { NULL, 3, K_BACKSPACE }
 #define SH { NULL, 3, K_SHIFT }
 
-/* Rows 1-3 of each page (row 4 is the same on all) */
-static const struct key rows[PAGES][3][KEYS_MAX] = {
+/* The top row, the same on every page */
+static const struct key digits[KEYS_MAX] = {
+	C("1"), C("2"), C("3"), C("4"), C("5"), C("6"), C("7"), C("8"), C("9"), C("0"), BS,
+};
+
+#define W3(t) { t, 3, K_CHAR }
+
+/* Rows 1-3 of each page (0 and 4 are the same on all), of one shape on all:
+ * the keys stay where they are when the page changes, only their labels */
+static const struct key rows[PAGES][PAGE_ROWS][KEYS_MAX] = {
 	[P_LOWER] = {
-		{ C("q"), C("w"), C("e"), C("r"), C("t"), C("y"), C("u"), C("i"), C("o"), C("p"), BS },
-		{ C("a"), C("s"), C("d"), C("f"), C("g"), C("h"), C("j"), C("k"), C("l"), C("-"), C("_") },
-		{ SH, C("z"), C("x"), C("c"), C("v"), C("b"), C("n"), C("m"), C("."), C(","), C("@") },
+		{ C("q"), C("w"), C("e"), C("r"), C("t"), C("y"), C("u"), C("i"), C("o"), C("p"), C("-") },
+		{ C("a"), C("s"), C("d"), C("f"), C("g"), C("h"), C("j"), C("k"), C("l"), C("_"), C("@") },
+		{ SH, C("z"), C("x"), C("c"), C("v"), C("b"), C("n"), C("m"), C("."), C(",") },
 	},
 	[P_UPPER] = {
-		{ C("Q"), C("W"), C("E"), C("R"), C("T"), C("Y"), C("U"), C("I"), C("O"), C("P"), BS },
-		{ C("A"), C("S"), C("D"), C("F"), C("G"), C("H"), C("J"), C("K"), C("L"), C("-"), C("_") },
-		{ SH, C("Z"), C("X"), C("C"), C("V"), C("B"), C("N"), C("M"), C("."), C(","), C("@") },
+		{ C("Q"), C("W"), C("E"), C("R"), C("T"), C("Y"), C("U"), C("I"), C("O"), C("P"), C("-") },
+		{ C("A"), C("S"), C("D"), C("F"), C("G"), C("H"), C("J"), C("K"), C("L"), C("_"), C("@") },
+		{ SH, C("Z"), C("X"), C("C"), C("V"), C("B"), C("N"), C("M"), C("."), C(",") },
 	},
+	/* every sign of ASCII (the shift's place a sign too: one page of them) */
 	[P_SYM] = {
-		{ C("1"), C("2"), C("3"), C("4"), C("5"), C("6"), C("7"), C("8"), C("9"), C("0"), BS },
 		{ C("-"), C("/"), C(":"), C(";"), C("("), C(")"), C("$"), C("&"), C("@"), C("\""), C("'") },
-		{ SH, C("."), C(","), C("?"), C("!"), C("#"), C("%"), C("*"), C("+"), C("="), C("_") },
-	},
-	[P_SYM2] = {
-		{ C("["), C("]"), C("{"), C("}"), C("<"), C(">"), C("^"), C("`"), C("\\"), C("|"), BS },
-		{ C("~"), C("/"), C(":"), C(";"), C("("), C(")"), C("$"), C("&"), C("@"), C("\""), C("'") },
-		{ SH, C("."), C(","), C("?"), C("!"), C("#"), C("%"), C("*"), C("+"), C("="), C("_") },
+		{ C("."), C(","), C("?"), C("!"), C("#"), C("%"), C("*"), C("+"), C("="), C("_"), C("~") },
+		{ W3("\\"), C("["), C("]"), C("{"), C("}"), C("<"), C(">"), C("^"), C("`"), C("|") },
 	},
 };
+
+/* The keys of each row, the same on every page */
+static const int row_keys[ROWS] = { KEYS_MAX, KEYS_MAX, KEYS_MAX, KEYS_MAX - 1, 5 };
 
 static const struct key bottom[] = {
 	{ NULL, 4, K_PAGE }, { NULL, 2, K_LEFT }, { NULL, 10, K_SPACE }, { NULL, 2, K_RIGHT }, { NULL, 5, K_OK },
 };
 #define BOTTOM_KEYS ((int)(sizeof(bottom) / sizeof(bottom[0])))
+_Static_assert(BOTTOM_KEYS == 5, "row_keys[]: the bottom row");
 
 struct ui_kb {
 	struct ui_kb_cfg cfg;
@@ -101,7 +113,9 @@ struct ui_kb {
 
 int32_t ui_kb_row_h(void)
 {
-	return ui_cell() * 3 / 2 + ui_cell() / 8;	/* 1.625 cells: under UI_KB_ROW_CELLS */
+	/* 1.4 cells (under UI_KB_ROW_CELLS): five rows, the field and its error
+	 * line in the body (480x320: 28 px, the middle font's line) */
+	return ui_cell() * 7 / 5;
 }
 
 static int32_t gap(void)
@@ -116,8 +130,9 @@ int32_t ui_kb_keys_h(void)
 
 static const struct key *key_of(const struct ui_kb *kb, int r, int c)
 {
-	return r < 3 ? &rows[kb->page][r][c] : &bottom[c];
+	return r == 0 ? &digits[c] : r <= PAGE_ROWS ? &rows[kb->page][r - 1][c] : &bottom[c];
 }
+
 
 static const char *label_of(const struct ui_kb *kb, const struct key *k)
 {
@@ -125,7 +140,7 @@ static const char *label_of(const struct ui_kb *kb, const struct key *k)
 		return LV_SYMBOL_NEW_LINE;
 	switch (k->sp) {
 	case K_BACKSPACE: return LV_SYMBOL_BACKSPACE;
-	case K_SHIFT:     return kb->page >= P_SYM ? "#+=" : LV_SYMBOL_UP;
+	case K_SHIFT:     return LV_SYMBOL_UP;
 	case K_PAGE:      return kb->page >= P_SYM ? "abc" : "123";
 	case K_LEFT:      return LV_SYMBOL_LEFT;
 	case K_RIGHT:     return LV_SYMBOL_RIGHT;
@@ -153,7 +168,7 @@ static void page_draw(struct ui_kb *kb)
 			ui_set_text(kb->label[r][c], label_of(kb, k));
 			/* the page's shift lit while on */
 			lv_obj_set_style_text_color(kb->label[r][c],
-						    (k->sp == K_SHIFT && (kb->page == P_UPPER || kb->page == P_SYM2)) ||
+						    (k->sp == K_SHIFT && kb->page == P_UPPER) ||
 						    (k->sp == K_OK && !kb->cfg.multiline) ? UI_COLOR_ACCENT
 											   : lv_color_white(), 0);
 		}
@@ -178,7 +193,7 @@ static void make_keys(struct ui_kb *kb, lv_obj_t *parent, int32_t width)
 	lv_obj_set_size(kb->keys, width, ui_kb_keys_h());
 	lv_obj_set_scrollable(kb->keys, false);
 	for (int r = 0; r < ROWS; r++) {
-		int n = r < 3 ? KEYS_MAX : BOTTOM_KEYS, halves = 0;
+		int n = row_keys[r], halves = 0;
 		float half;
 		int32_t x;
 
@@ -313,8 +328,9 @@ struct ui_kb *ui_kb_open(lv_obj_t *scr, const struct ui_kb_cfg *cfg)
 	kb->error = lv_label_create(kb->panel);
 	lv_obj_set_style_text_font(kb->error, UI_FONT_SMALL, 0);
 	lv_obj_set_style_text_color(kb->error, UI_COLOR_WARN, 0);
-	lv_label_set_long_mode(kb->error, LV_LABEL_LONG_MODE_WRAP);
-	lv_obj_set_width(kb->error, lv_area_get_width(&body));
+	/* one line: the keys right under it (dots, if ever longer) */
+	lv_label_set_long_mode(kb->error, LV_LABEL_LONG_MODE_DOTS);
+	lv_obj_set_size(kb->error, lv_area_get_width(&body), lv_font_get_line_height(UI_FONT_SMALL));
 	lv_obj_set_hidden(kb->error, true);
 	lv_obj_update_layout(kb->ta);
 	lv_obj_set_pos(kb->error, body.x1, body.y1 + lv_obj_get_height(kb->ta) + ui_px(4));
@@ -444,8 +460,7 @@ static void press(struct ui_kb *kb)
 	case K_CHAR:      type(kb, k->text); break;
 	case K_BACKSPACE: erase(kb); break;
 	case K_SHIFT:
-		page_set(kb, kb->page == P_LOWER ? P_UPPER : kb->page == P_UPPER ? P_LOWER :
-			 kb->page == P_SYM ? P_SYM2 : P_SYM);
+		page_set(kb, kb->page == P_LOWER ? P_UPPER : P_LOWER);	/* only on a..z, A..Z */
 		break;
 	case K_PAGE:      page_set(kb, kb->page >= P_SYM ? P_LOWER : P_SYM); break;
 	case K_LEFT:      lv_textarea_cursor_left(kb->ta); break;

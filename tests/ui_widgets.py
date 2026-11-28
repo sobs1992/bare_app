@@ -12,7 +12,7 @@ The components of the plan's stage B-2 (docs/ARCHITECTURE.md "Сетка
      comes back after it (never two plates);
   2. one keyboard (invariant 9): typed with the D-pad as a player does
      (the moves worked out from the keys' geometry, widgets/keyboard.c),
-     all four pages, erase, done and cancel, in every place that types:
+     all three pages and the digits' row, erase, done and cancel, in every place that types:
      the Wi-Fi key (done joins the network, a short key is refused, cancel
      joins nothing), a file's new name, a new folder, the editor's text
      (done saves, the file on disk is checked);
@@ -358,12 +358,14 @@ def messages():
 
 # ---- 2. the keyboard ----------------------------------------------------------
 
+# the top row the digits on every page (round 2's R4), then the page's rows
+DIGITS = "1234567890\b"
 PAGES = {
-    "lower": ["qwertyuiop\b", "asdfghjkl-_", "^zxcvbnm.,@"],
-    "upper": ["QWERTYUIOP\b", "ASDFGHJKL-_", "^ZXCVBNM.,@"],
-    "sym": ["1234567890\b", "-/:;()$&@\"'", "^.,?!#%*+=_"],
-    "sym2": ["[]{}<>^`\\|\b", "~/:;()$&@\"'", "^.,?!#%*+=_"],
+    "lower": [DIGITS, "qwertyuiop-", "asdfghjkl_@", "^zxcvbnm.,"],
+    "upper": [DIGITS, "QWERTYUIOP-", "ASDFGHJKL_@", "^ZXCVBNM.,"],
+    "sym": [DIGITS, "-/:;()$&@\"'", ".,?!#%*+=_~", "\\[]{}<>^`|"],
 }
+KB_ROWS = 5
 BOTTOM = [4, 2, 10, 2, 5]	# page, left, space, right, done (half keys)
 
 
@@ -376,7 +378,7 @@ def geometry(pf):
     gap = max((3 * cell + 10) // 20, 2)
     half = (width - 10 * gap) / 23
     rows = []
-    for halves in ([2] * 10 + [3], [2] * 11, [3] + [2] * 10, BOTTOM):
+    for halves in ([2] * 10 + [3], [2] * 11, [2] * 11, [3] + [2] * 9, BOTTOM):
         x = int((width - (sum(halves) * half + (len(halves) - 1) * gap)) / 2)
         mids = []
         for hv in halves:
@@ -401,8 +403,8 @@ class Typist:
 
     def go(self, r, c):
         while self.r != r:
-            down = (r - self.r) % 4 <= 2
-            nr = (self.r + (1 if down else -1)) % 4
+            down = (r - self.r) % KB_ROWS <= KB_ROWS // 2
+            nr = (self.r + (1 if down else -1)) % KB_ROWS
             mid = self.rows[self.r][self.c]
             self.c = min(range(len(self.rows[nr])), key=lambda i: (abs(self.rows[nr][i] - mid), i))
             self.r = nr
@@ -414,19 +416,9 @@ class Typist:
             self.press("right" if right else "left")
 
     def to_page(self, page):
-        # Y: a..z -> A..Z -> 1#2 -> a..z; the second page of signs by its shift key
+        # Y: a..z -> A..Z -> signs -> a..z
         if page == self.page:
             return
-        if page == "sym2":
-            self.to_page("sym")
-            self.go(2, 0)
-            self.press("a")
-            self.page = "sym2"
-            return
-        if self.page == "sym2":
-            self.go(3, 0)	# the page key: back to a..z
-            self.press("a")
-            self.page = "lower"
         order = ["lower", "upper", "sym"]
         while self.page != page:
             self.press("y")
@@ -435,10 +427,10 @@ class Typist:
     def type(self, text):
         for ch in text:
             if ch == " ":
-                self.go(3, 2)
+                self.go(4, 2)
                 self.press("a")
                 continue
-            for page in (self.page, "lower", "upper", "sym", "sym2"):
+            for page in (self.page, "lower", "upper", "sym"):
                 hit = [(r, row.index(ch)) for r, row in enumerate(PAGES[page]) if ch in row and ch != "^"]
                 if hit:
                     break
@@ -466,22 +458,31 @@ def kb():
                    re.search(r"kb: refused: .*(8|63)", log), "no refusal under the field")
             expect(name + ": the key typed, erased, done", "kb: done: 8 chars" in log, "no done with 8 chars")
             expect(name + ": Wi-Fi joined with it", "connected (Neighbour)" in log, "not joined")
+            # digits among letters with no change of page (round 2's R4)
+            t = Typist(pf)
+            steps = [("ctl", "open wifi", 1.5), "down wait:150 " * nets_down + "a wait:800",
+                     t.type("a1b2c3d4"), "f1 wait:2500"]
+            log, _ = run(pf, lang, steps, tag="kb-digits-%s-%s" % (pf, lang))
+            expect(name + ": digits typed on a..z, the page never changed",
+                   "kb: done: 8 chars, page 0" in log and "kb: page:" not in log and " y wait" not in " ".join(
+                       s for s in steps if isinstance(s, str)), str(re.findall(r"kb: (?:done|page).*", log)))
             # cancel: nothing joined
             t = Typist(pf)
             log, _ = run(pf, lang, [("ctl", "open wifi", 1.5), "down wait:150 " * nets_down + "a wait:800",
                                     t.type("pass1234"), "b wait:2000"], tag="kb-wifi-b-%s-%s" % (pf, lang))
             expect(name + ": B cancels the key", "kb: cancel" in log and "connected (Neighbour)" not in log,
                    "cancel not seen or joined")
-            # a file's name: all four pages, erase, done; a new folder; cancel
+            # a file's name: all three pages and the digits, erase, done; a new folder; cancel
             t = Typist(pf)
             files = {"notes.txt": b"hello\n"}
             steps = [("ctl", "open files", 1.0), "down wait:200 x wait:400 down wait:150 a wait:600",
-                     t.type("Q1[x"), "x wait:100", "f1 wait:1200",
+                     t.type("Q1[7x"), "x wait:100", "f1 wait:1200",
                      "x wait:400 down wait:150 down wait:150 down wait:150 a wait:600"]
             t2 = Typist(pf)
             steps += [t2.type("new dir"), "f1 wait:1200"]
             log, home = run(pf, lang, steps, home_files=files, tag="kb-files-%s-%s" % (pf, lang))
-            expect(name + ": rename typed on four pages", "notes.txtQ1[" in home, str(sorted(home)))
+            expect(name + ": rename typed on three pages and the digits", "notes.txtQ1[7" in home,
+                   str(sorted(home)))
             expect(name + ": a new folder", "new dir/" in home, str(sorted(home)))
             t = Typist(pf)
             log, home = run(pf, lang, [("ctl", "open files", 1.0), "down wait:200 x wait:400 down wait:150 a wait:600",
