@@ -13,10 +13,10 @@ come from the fallback font (a built-in Montserrat of the same size).
 ui_font_clock, the lock screen's).
 
 --icons FONT:CP[,CP...] adds icons the fallback does not have, drawn from
-another font at the same size (widget.h UI_SYMBOL_*): the settings'
-"Devices" gamepad is U+F11B of FontAwesome 4.7 (SIL OFL 1.1):
-
-  --icons /usr/share/fonts/truetype/font-awesome/fontawesome-webfont.ttf:0xF11B
+another font at the same size (widget.h UI_SYMBOL_*, FontAwesome 4.7, SIL
+OFL 1.1). The fonts of the repository, every icon of them included, are
+made by tools/gen_fonts.sh (ctest "fonts" compares): an icon added goes
+there, or the next regeneration loses it.
 """
 import argparse
 import os
