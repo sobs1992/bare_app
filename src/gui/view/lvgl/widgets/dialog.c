@@ -10,6 +10,7 @@
  * button cancels. Closing gives the keys back to the group that had them,
  * then calls what the answer does (on_cancel may be NULL).
  */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -29,10 +30,16 @@ struct dialog {
 };
 
 static int open_dialogs;	/* ui_dialog_open() */
+static char asking[200];	/* the last question's first line (the FIFO's "where") */
 
 bool ui_dialog_open(void)
 {
 	return open_dialogs > 0;
+}
+
+const char *ui_dialog_asking(void)
+{
+	return open_dialogs > 0 ? asking : "";
 }
 
 static void dialog_close(struct dialog *d)
@@ -116,6 +123,7 @@ static struct dialog *confirm(lv_obj_t *scr, const char *text, const char *code,
 		return NULL;
 	/* tests: the question asked (its first line) */
 	LOGD("dialog", "%.*s / %s", (int)strcspn(text, "\n"), text, ok ? ok : no ? no : tr(S_CANCEL));
+	snprintf(asking, sizeof(asking), "%.*s", (int)strcspn(text, "\n"), text);
 	open_dialogs++;
 	d->on_ok = on_ok_cb;
 	d->on_cancel = on_cancel_cb;

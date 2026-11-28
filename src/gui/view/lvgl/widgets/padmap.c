@@ -599,7 +599,7 @@ static void fit(char *out, size_t size, const char *t, const lv_font_t *font, in
  * height, the text in its middle), so that a label of two lines reads as one */
 static int32_t label_gap(const lv_font_t *font)
 {
-	return LV_MAX(lv_font_get_line_height(font) / 6, 2);
+	return LV_MAX(lv_font_get_line_height(font) / 6, ui_px(4));
 }
 
 static int32_t label_tight(const lv_font_t *font)
@@ -843,11 +843,12 @@ static void leader_route(const struct padmap *pm, const struct frame *f, const s
 		if (segment_clear(pm, f, c->ctl, x0, y0, c->tx, c->ty, NULL) && apart(s, c))
 			return;
 	}
-	/* a control behind its group (lay_out()'s key): to the way under the
-	 * group, along it past the group, up to the control's far side */
+	/* a control behind its group (lay_out()'s key): to the way over or
+	 * under the group (the middle of the room there), along it past the
+	 * group, to the control's far side */
 	if (c->key != c->ay) {
 		int32_t ends_x[2] = { s->right ? c->area.x1 : c->area.x2, (c->area.x1 + c->area.x2) / 2 };
-		int32_t ends_y[2] = { (c->area.y1 + c->area.y2) / 2, c->area.y2 };
+		int32_t ends_y[2] = { (c->area.y1 + c->area.y2) / 2, c->key < c->ay ? c->area.y1 : c->area.y2 };
 
 		if (!segment_clear(pm, f, c->ctl, x0, y0, end[0].x, end[0].y, &at)) {
 			lv_area_t a = cluster_area(pm, f, at, c->ctl);
@@ -1146,8 +1147,31 @@ static int lay_out(const struct padmap *pm, const struct frame *f, const lv_font
 			int32_t to = e == E_LEFT ? f->area.x1 : f->area.x2;
 			int at;
 
-			if (!segment_clear(pm, f, c->ctl, c->ax, c->ay, to, c->ay, &at))
-				c->key = cluster_area(pm, f, at, c->ctl).y2 + LEADER_PAD + 3;	/* the way under that group */
+			if (!segment_clear(pm, f, c->ctl, c->ax, c->ay, to, c->ay, &at)) {
+				lv_area_t g = cluster_area(pm, f, at, c->ctl);
+				int32_t above = g.y1 - (int32_t)f->y0, below = (int32_t)(f->y0 + pm->lay.h * f->s) - g.y2;
+
+				/* the way over or under that group: where there is more room
+				 * up to the next control (the body's edge if none) */
+				for (int k = 0; k < pm->lay.n; k++) {
+					const struct spot *o = &pm->lay.spots[k];
+					lv_area_t b = spot_area(f, o);
+
+					/* the way runs from the column past the group: what is
+					 * over or under any of that */
+					int32_t x1 = e == E_LEFT ? f->area.x1 : LV_MIN(g.x1, a.x1) - ui_px(3);
+					int32_t x2 = e == E_LEFT ? LV_MAX(g.x2, a.x2) + ui_px(3) : f->area.x2;
+
+					if (is_decor(o) || !drawn(pm, o) || o->shape == SH_SHOULDER || b.x2 < x1 ||
+					    b.x1 > x2 || (b.y1 >= g.y1 && b.y2 <= g.y2))
+						continue;
+					if (b.y2 < g.y1)
+						above = LV_MIN(above, g.y1 - b.y2);
+					else if (b.y1 > g.y2)
+						below = LV_MIN(below, b.y1 - g.y2);
+				}
+				c->key = above > below ? g.y1 - (above + 1) / 2 : g.y2 + (below + 1) / 2;
+			}
 		}
 	}
 	for (int e = E_TOP; e <= E_BOTTOM; e++) {

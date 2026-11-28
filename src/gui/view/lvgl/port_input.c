@@ -77,7 +77,8 @@ static void log_focus(lv_obj_t *was)
 }
 
 /* "where: screen 3, focus 2/9 "Wi-Fi", dialog 0, quick menu 0" at the info
- * level (the FIFO's "where": a tool checks where it got) */
+ * level (the FIFO's "where": a tool checks where it got); a question up:
+ * ', asking "Delete ...?"' after it */
 void port_input_where(void)
 {
 	lv_group_t *g = lv_indev_get_group(pi.indev);
@@ -88,8 +89,9 @@ void port_input_where(void)
 	for (i = 0; f && i < n && lv_group_get_obj_by_index(g, i) != f; i++)
 		;
 	t = ui_where_text() ? ui_where_text() : f ? first_text(f) : NULL;
-	LOGI("where", "screen %d, focus %u/%u \"%s\", dialog %d, quick menu %d", screens_shown(), f ? i + 1 : 0, n,
-	     t ? t : "-", ui_dialog_open(), quick_shown());
+	LOGI("where", "screen %d, focus %u/%u \"%s\", dialog %d, quick menu %d%s%s%s", screens_shown(), f ? i + 1 : 0, n,
+	     t ? t : "-", ui_dialog_open(), quick_shown(), ui_dialog_open() ? ", asking \"" : "",
+	     ui_dialog_asking(), ui_dialog_open() ? "\"" : "");
 }
 
 static void read_cb(lv_indev_t *indev, lv_indev_data_t *data)

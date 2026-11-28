@@ -164,6 +164,20 @@ static void cache_put(const char *path, uint64_t bytes)
 	c->bytes = bytes;
 }
 
+/* A game deleted by bare_app itself (its options): its size forgotten, the
+ * others' kept as they are (the card's stamp moved for that deletion only:
+ * the list after it shows the sizes at once, the next one in its place) */
+void sgames_deleted(const char *path)
+{
+	uint64_t now = card_stamp();
+
+	for (int i = 0; i < n_cache; i++)
+		if (!strcmp(cache[i].path, path))
+			cache[i] = cache[--n_cache];
+	for (int i = 0; i < n_cache; i++)
+		cache[i].card = now;
+}
+
 /* ---- the space ------------------------------------------------------------------- */
 
 static const char *place(const char *env, const char *(*of)(const struct platform *))
@@ -477,6 +491,8 @@ static void order(struct sgames *g)
 		list[i] = &g->e[i];
 		all &= g->e[i].st != SZ_WAIT;
 	}
+	if (all && !g->by_size)
+		LOGI(TAG, "every size known (%d games): the largest first", g->n);
 	g->by_size = all;
 	qsort(list, (size_t)g->n, sizeof(list[0]), all ? by_size : by_name);
 	for (int i = 0; i < g->n; i++)

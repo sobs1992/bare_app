@@ -64,6 +64,9 @@
 #include "games/game.h"
 #include "gui/action.h"
 #include "services/files.h"
+#if defined(CONFIG_SCREEN_FILES) && defined(CONFIG_SCREEN_SETTINGS)
+#include "settings_games.h"
+#endif
 
 /* The frame limits to choose from, in the order Right goes (more frames,
  * then none), the game's own put in among them if it is not one */
@@ -565,6 +568,9 @@ static void job_done(struct options *o, const struct files_progress *p)
 	if (part == PART_FILES && p->state == FILES_DONE) {
 		ui_note_ex(LV_SYMBOL_TRASH, UI_NOTE_OK, tr(S_OPT_GAME_DELETED_FMT), game_title(o->game), 0);
 		o->gone = true;
+#if defined(CONFIG_SCREEN_FILES) && defined(CONFIG_SCREEN_SETTINGS)
+		sgames_deleted(o->asked_path);	/* the list's other sizes stay */
+#endif
 		deleted_once = true;
 		deleted_at = lv_tick_get();
 		gui_action_post(ACT_BACK, 0);	/* its tile and its row go with its files */

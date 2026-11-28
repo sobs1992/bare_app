@@ -81,6 +81,9 @@ void ui_close_game_screen(lv_obj_t *scr);
 void ui_close_game_ended(void);
 /* A dialog is up (home is not built again under it by the games' watch) */
 bool ui_dialog_open(void);
+/* Its question's first line, "" none (the FIFO's "where": a tool checks what
+ * it is asked before it answers) */
+const char *ui_dialog_asking(void);
 /* widgets/battery.c: the battery as a frame with the percent inside */
 lv_obj_t *battery_icon_create(lv_obj_t *parent);
 void battery_icon_set(lv_obj_t *icon, int capacity, bool charging);

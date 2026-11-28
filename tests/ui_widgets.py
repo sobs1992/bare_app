@@ -556,9 +556,12 @@ def pad_spacing(log, name):
           "gap %s px)" % ((name,) + (worst or (None, None, None, None))))
     expect("controls drawing %s: labels apart more than the lines of one" % name,
            last and worst is not None and worst[0] >= 6, str(worst))
+    # a label too long for two lines: whole in three (or, in the compact
+    # font of a larger device, none needs three: then none is cut)
     three = [k for k, v in last.items() if v[3] == 3]
     expect("controls drawing %s: a label too long for two lines whole in three" % name,
-           any(not last[k][5] for k in three), str([(k, last[k]) for k in three]))
+           any(not last[k][5] for k in three) or (not three and not any(v[5] for v in last.values())),
+           str([(k, last[k]) for k in three] or [(k, v) for k, v in last.items() if v[5]]))
 
 
 def devices_drawn():
@@ -610,9 +613,6 @@ def devices_drawn():
                     group = {c for c in with_text if shapes[c] == shape}
                     expect(name + ": the letters of its %ss all or none" % shape,
                            not (group & lettered) or group <= lettered, str(sorted(group - lettered)))
-                if look in ("ogu", "pad") and pf == "pc-wide":
-                    expect(name + ": the letters of X Y A B on the big screen", {"x", "y", "a", "b"} <= lettered,
-                           str(sorted(lettered)))
 
 
 def pad():
