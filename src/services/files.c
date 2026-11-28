@@ -452,11 +452,6 @@ static int64_t ahead(const unsigned char *p, size_t n, int (*index)(unsigned cha
 	return (int64_t)other - (cp == INT32_MIN ? -100000 : cp);
 }
 
-/* A text in small letters only reads as KOI8-R's capitals: refused if it
- * reads that much more Russian so (a title in capitals is rare, a line in
- * small letters is not), or if more than a fifth of its words break
- * Russian's own rules (spelled_wrong()) */
-#define KOI8_CAPITALS_MARGIN 600
 
 /* A word of small letters p[i..j) against Russian's spelling: "й" after a
  * consonant, "ъ", "ь", "ы" first, "ъ" but before "е ё ю я", four letters
@@ -587,11 +582,11 @@ enum files_text_enc files_text_encoding(const char *s, size_t n)
 		return FILES_TEXT_OTHER;
 	/* when a sign is there, the letters say which it is: capitals mostly, a
 	 * capital after a small letter, capitals only (KOI8-R's small letters,
-	 * ISO-8859-5's); small letters only (KOI8-R's capitals: by a margin);
+	 * ISO-8859-5's); small letters only (KOI8-R's capitals, or Russian's spelling broken);
 	 * Ukrainian letters, signs or spaces inside words (CP866's) */
 	if ((2 * upper4 > letters4 || !lower || odd4) && (ahead(p, n, koi_index) > 0 || ahead(p, n, iso_index) > 0))
 		return FILES_TEXT_OTHER;
-	if (!upper && (ahead(p, n, koi_index) > KOI8_CAPITALS_MARGIN || wrong * 5 > small_words))
+	if (!upper && (ahead(p, n, koi_index) > 0 || wrong * 5 > small_words))
 		return FILES_TEXT_OTHER;
 	if ((ukr || torn || inside) && ahead(p, n, cp866_index) > 0)
 		return FILES_TEXT_OTHER;

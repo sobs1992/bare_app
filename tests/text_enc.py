@@ -67,6 +67,10 @@ RU = [
     "ЛИЦЕНЗИОННОЕ СОГЛАШЕНИЕ\nНастоящее соглашение заключается между вами и компанией.",
     "Ок",
     "мы",
+    # the cases only one rule tells (a sweep of the games' readmes): words
+    # torn by signs (ISO-8859-5's capitals), the CP866 reading
+    "ТРАНЗАКЦИЮ.",
+    "В Австралии:",
 ]
 # too short to tell: Windows-1251 may refuse them (others must still)
 SHORT = {"Да", "Ок", "мы"}
