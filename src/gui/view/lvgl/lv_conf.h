@@ -1011,7 +1011,7 @@
 #define LV_FONT_MONTSERRAT_10 0
 
 /** Montserrat 12 */
-#define LV_FONT_MONTSERRAT_12 0
+#define LV_FONT_MONTSERRAT_12 1	/* the letters on the controls drawn (widgets/padmap.c) */
 
 /** Montserrat 14 */
 #define LV_FONT_MONTSERRAT_14 1

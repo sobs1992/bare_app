@@ -108,7 +108,14 @@ def parse(path):
                 except ValueError:
                     bad.append("line %d: not numbers: %s" % (n, line))
                     continue
-                text = " ".join(parts[6:])
+                rest = parts[6:]
+                sides = [t for t in rest if t.startswith("label=")]
+                text = " ".join(t for t in rest if not t.startswith("label="))
+                for t in sides:
+                    if t[6:] not in ("left", "right", "top", "bottom"):
+                        bad.append("line %d: %s: left, right, top or bottom" % (n, t))
+                if len(sides) > 1 or len(text.split()) > 1:
+                    bad.append("line %d: one text, one label= at most" % n)
                 if shape not in SHAPES:
                     bad.append("line %d: unknown shape %s" % (n, shape))
                 if shape == "dpad" and cid != "dpad":
