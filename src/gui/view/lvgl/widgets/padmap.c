@@ -726,6 +726,9 @@ static void arrange(lv_obj_t *obj, const struct padmap *pm, struct frame *f, str
 	lay_out(pm, f, fonts[best_k], sides);
 }
 
+static const char *ctl_name(int ctl);
+static lv_area_t label_area(const struct side *s, const struct callout *c);
+
 /* The layout of pm for obj's area now: arranged again only when that or a
  * label changed */
 static void layout(lv_obj_t *obj, struct padmap *pm, struct frame *f, struct side **sides)
@@ -736,6 +739,18 @@ static void layout(lv_obj_t *obj, struct padmap *pm, struct frame *f, struct sid
 	if (!pm->laid || memcmp(&a, &pm->laid_f.area, sizeof(a))) {
 		arrange(obj, pm, &pm->laid_f, pm->laid_sides);
 		pm->laid = true;
+		/* tests: where each label is, its lines and their pitch (once an
+		 * arrangement: not a line each draw) */
+		for (int s = 0; s < 2; s++)
+			for (int i = 0; i < pm->laid_sides[s].n; i++) {
+				const struct callout *c = &pm->laid_sides[s].c[i];
+				lv_area_t r = label_area(&pm->laid_sides[s], c);
+
+				LOGD("padmap", "label %s: %s %d..%d, %d lines %d px apart%s", ctl_name(c->ctl),
+				     s ? "right" : "left", (int)r.y1, (int)r.y2, c->lines,
+				     (int)(lv_font_get_line_height(c->font) - label_tight(c->font)),
+				     is_cut(c->text, pm->label[c->ctl]) ? ", cut" : "");
+			}
 	}
 	*f = pm->laid_f;
 	*sides = pm->laid_sides;
@@ -870,8 +885,6 @@ static void on_draw(lv_event_t *e)
 			draw_spot(layer, &f, pm, &l->spots[i]);
 }
 
-static const char *ctl_name(int ctl);
-
 /* For the check (widgets/list.c): each label drawn, its room and its text,
  * and its leader */
 static void texts(lv_obj_t *obj, void (*each)(lv_obj_t *obj, const lv_area_t *room, const char *text,
@@ -891,11 +904,6 @@ static void texts(lv_obj_t *obj, void (*each)(lv_obj_t *obj, const lv_area_t *ro
 			int across;
 
 			each(obj, &a, c->text, c->font, c->lines > 1);
-			/* tests: where each label is, its lines and their pitch */
-			LOGD("padmap", "label %s: %s %d..%d, %d lines %d px apart%s", ctl_name(c->ctl), s ? "right" : "left",
-			     (int)a.y1, (int)a.y2, c->lines,
-			     (int)(lv_font_get_line_height(c->font) - label_tight(c->font)),
-			     is_cut(c->text, pm->label[c->ctl]) ? ", cut" : "");
 			if (!leader_clear(pm, &f, &sides[s], c, &across))
 				LOGW("ui-check", "screen %d: a leader across a control drawn (%s's across %s): \"%s\"",
 				     screens_shown(), ctl_name(c->ctl), ctl_name(pm->lay->spots[across].ctl), c->text);
