@@ -19,4 +19,7 @@
 extern const struct hal_mixer_ops mixer_sim;
 extern const struct hal_wifi_ops wifi_sim;
 extern const struct hal_power_ops power_sim;
+/* $BARE_APP_SIM_BACKLIGHT: a directory as /sys/class/backlight/X (brightness,
+ * max_brightness, bl_power); unset: none */
+extern const struct hal_backlight_ops backlight_sim;
 extern const struct hal_bt_ops bt_sim;

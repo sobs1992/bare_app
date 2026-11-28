@@ -71,6 +71,7 @@ const struct platform platform_pc = {
 #ifdef CONFIG_POWER
 	.power = { &power_sim, NULL },
 #endif
+	.backlight = { &backlight_sim, NULL },
 	.quit_combo = GP_BIT(GP_F6),
 	.config_path = "~/.config/bare_app.conf",
 	.battery_log = "~/.config/bare_app-battery",
@@ -95,6 +96,7 @@ const struct platform platform_pc_mem = {
 #ifdef CONFIG_POWER
 	.power = { &power_sim, NULL },
 #endif
+	.backlight = { &backlight_sim, NULL },
 	.quit_combo = GP_BIT(GP_F6),
 };
 
@@ -117,6 +119,7 @@ const struct platform platform_pc_wide = {
 #ifdef CONFIG_POWER
 	.power = { &power_sim, NULL },
 #endif
+	.backlight = { &backlight_sim, NULL },
 	.quit_combo = GP_BIT(GP_F6),
 };
 

@@ -36,7 +36,7 @@ BARE_APP, FAKE, WORK = sys.argv[1:4]
 PLATFORMS = sys.argv[4:] or ["pc-mem", "pc-wide"]
 LANGS = (os.environ.get("UI_LISTS_LANGS") or "ru en").split()
 SCREEN = {"home": 0, "input": 1, "settings": 2, "game": 4, "wifi": 5, "controls": 8, "options": 9,
-          "motion": 10, "files": 12, "tasks": 13, "battery": 15, "bluetooth": 16, "update": 17,
+          "motion": 10, "library": 11, "files": 12, "tasks": 13, "battery": 15, "bluetooth": 16, "update": 17,
           "install": 18, "memcal": 19, "web": 20}
 CHECK = re.compile(r"\] I ui-check: screen (-?\d+): (\d+) lists, (\d+) rows, (\d+) bars, (\d+) problems")
 PROBLEM = re.compile(r"\] W ui-check: (.*)")
@@ -53,6 +53,14 @@ def setup():
     # a name longer than a panel's row (cut with dots there)
     with open(os.path.join(home, "a file with a name far too long for one row of a panel.txt"), "w") as f:
         f.write("x\n")
+    # a battery and a backlight for the simulator: every row the GO Ultra's
+    # quick menu has (round 2's R9: the tall brightness and volume rows)
+    for d, attrs in (("battery", {"present": "1", "capacity": "77", "status": "Discharging"}),
+                     ("backlight", {"brightness": "100", "max_brightness": "255", "bl_power": "0"})):
+        os.makedirs(os.path.join(WORK, "sys", d))
+        for k, v in attrs.items():
+            with open(os.path.join(WORK, "sys", d, k), "w") as f:
+                f.write(v + "\n")
     os.makedirs(os.path.join(home, "sub"))
     with open(os.path.join(home, "sub", "pic.png"), "wb") as f:
         f.write(b"\x89PNG")
@@ -202,6 +210,19 @@ for pf in PLATFORMS:
                                          keys("up", 10)], not big)
     scene(pf, "quick menu over a game", "game", [("ctl", "launch Game 01"), ("sleep", 1.0), "f6:100 wait:400",
                                                  keys("down", 10)], not big)
+    # every row the GO Ultra has (brightness, volume, output, Wi-Fi,
+    # Bluetooth, monitor, battery, power; close over a game), down to the
+    # end and back: the window as full as it can be (R9) on home, in the
+    # library, over a game
+    FULL = {"BARE_APP_SIM_BATTERY": os.path.join(WORK, "sys", "battery"),
+            "BARE_APP_SIM_BACKLIGHT": os.path.join(WORK, "sys", "backlight")}
+    scene(pf, "quick menu, every row, home", "home", ["f6:100 wait:400", keys("down", 10), keys("up", 10)],
+          True, FULL)
+    scene(pf, "quick menu, every row, library", "library", ["right wait:150 right wait:150 right wait:150 a wait:800",
+                                                            "f6:100 wait:400", keys("down", 10), keys("up", 10)],
+          True, FULL)
+    scene(pf, "quick menu, every row, game", "game", [("ctl", "launch Game 01"), ("sleep", 1.0), "f6:100 wait:400",
+                                                       keys("down", 11), keys("up", 11)], True, FULL)
     scene(pf, "wifi", "wifi", [("ctl", "open wifi"), ("sleep", 1.0), keys("down", 12), keys("up", 12)], True)
     scene(pf, "bluetooth", "bluetooth", [("ctl", "open bluetooth"), ("sleep", 3.0), keys("down", 14),
                                          keys("up", 14)], True)

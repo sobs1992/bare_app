@@ -283,17 +283,55 @@ static void set_drawn(lv_obj_t *row, bool drawn)
 		lv_obj_set_style_opa(row, LV_OPA_TRANSP, 0);
 }
 
+/* The room left under the last row seen whole from start k (round 2's R9:
+ * rows of other heights leave some) */
+static int32_t room_under(const struct win *w, int k)
+{
+	int last = -1;
+
+	for (int i = 0; i < w->n; i++)
+		if (whole_at(w, i, k))
+			last = i;
+	return last < 0 ? w->h : start_of(w, k) + w->h + w->pb - w->rows[last].b;
+}
+
+/* Of the starts that show row f whole, the one leaving the least room under
+ * its rows (the window as full as it can be: round 2's R9, the quick menu's
+ * tall rows gone over the top left most of a row empty while there was more
+ * to show); of those, the nearest to k. Rows all of one height leave the
+ * same room from every start: the nearest, as little moved as can be. -1:
+ * none shows it. */
+static int fullest(const struct win *w, int k, int f, int kmax)
+{
+	int best = -1;
+	int32_t best_room = 0;
+
+	for (int j = 0; j <= kmax; j++) {
+		int32_t room;
+
+		if (!whole_at(w, f, j))
+			continue;
+		room = room_under(w, j);
+		if (best < 0 || room < best_room || (room == best_room && LV_ABS(j - k) < LV_ABS(best - k))) {
+			best = j;
+			best_room = room;
+		}
+	}
+	return best;
+}
+
 /*
  * Where the window starts (a row's index) with row f to show (-1: none),
- * the window at row k before. As it was, then row f in whole moving as
- * little as it can; the first row to focus with as much as there is above
- * it, the last one with as much as there is under it (the information at a
- * list's ends is seen with them); never past kmax. A row taller than the
- * window: its top.
+ * the window at row k before. The first row to focus with as much as there
+ * is above it, the last one with as much as there is under it (the
+ * information at a list's ends is seen with them); any other: of the starts
+ * that show it whole, the fullest (fullest(): as it was when that is as
+ * full as any, else moving as little as it can among the fullest); never
+ * past kmax. A row taller than the window: its top.
  */
 static int choose(const struct win *w, int k, int f)
 {
-	int kmax = kmax_of(w), first = -1, last = -1, i;
+	int kmax = kmax_of(w), first = -1, last = -1, i, best;
 
 	k = LV_CLAMP(0, k, kmax);
 	if (f < 0 || f >= w->n)
@@ -314,6 +352,9 @@ static int choose(const struct win *w, int k, int f)
 	}
 	if (f == first && whole_at(w, f, 0))
 		return 0;
+	best = fullest(w, k, f, kmax);
+	if (best >= 0)
+		return best;
 	if (whole_at(w, f, k))
 		return k;
 	if (w->rows[f].t < start_of(w, k) - w->pt) {
@@ -833,6 +874,26 @@ static void check_list(struct list *l)
 		if (bottom - r.y2 >= next.y2 - r.y2) {
 			LOGW(TAG, "screen %d: room for \"%s\" under the last row, left empty (%d px, it needs %d)",
 			     screens_shown(), name_of(rows[last + 1].obj), (int)(bottom - r.y2), (int)(next.y2 - r.y2));
+			problems++;
+		}
+	}
+	/* a window that could show more with the focus in it (R9): another
+	 * start showing the focused row leaves less room under its rows (not
+	 * the first or the last row to focus: they bring their ends) */
+	if (f >= 0 && n) {
+		int k = start_now(&w, lv_obj_get_scroll_y(l->obj)), firstf = -1, lastf = -1, best;
+
+		for (int i = 0; i < n; i++)
+			if (rows[i].focusable) {
+				if (firstf < 0)
+					firstf = i;
+				lastf = i;
+			}
+		best = f != firstf && f != lastf && whole_at(&w, f, k) ? fullest(&w, k, f, kmax_of(&w)) : -1;
+		if (best >= 0 && room_under(&w, best) < room_under(&w, k)) {
+			LOGW(TAG, "screen %d: list \"%s\": the window could show more with \"%s\" (%d px empty under "
+			     "its rows, %d from another start)", screens_shown(), name_of(rows[0].obj), name_of(rows[f].obj),
+			     (int)room_under(&w, k), (int)room_under(&w, best));
 			problems++;
 		}
 	}

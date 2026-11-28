@@ -864,3 +864,45 @@ const struct hal_power_ops power_sim = {
 	.close = psim_close,
 };
 #endif
+
+/* ---- backlight: a backlight directory of $BARE_APP_SIM_BACKLIGHT ---------- */
+
+static struct backlight_sysfs_params sim_backlight = { .min_percent = 5 };
+
+static void *blsim_open(const void *params)
+{
+	(void)params;
+	sim_backlight.path = getenv("BARE_APP_SIM_BACKLIGHT");
+	return sim_backlight.path && *sim_backlight.path ? backlight_sysfs.open(&sim_backlight) : NULL;
+}
+
+static int blsim_get(void *h)
+{
+	return backlight_sysfs.get(h);
+}
+
+static int blsim_set(void *h, int percent)
+{
+	return backlight_sysfs.set(h, percent);
+}
+
+static int blsim_power(void *h, bool on)
+{
+	return backlight_sysfs.power(h, on);
+}
+
+static void blsim_close(void *h)
+{
+	backlight_sysfs.close(h);
+}
+
+/* the quick menu's and the settings' brightness on the PC (tests: every row
+ * the GO Ultra shows) */
+const struct hal_backlight_ops backlight_sim = {
+	.name = "backlight-sim",
+	.open = blsim_open,
+	.get = blsim_get,
+	.set = blsim_set,
+	.power = blsim_power,
+	.close = blsim_close,
+};
