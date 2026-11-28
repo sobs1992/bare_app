@@ -264,6 +264,23 @@ void ui_list_check(void);
 void ui_list_texts(lv_obj_t *obj, void (*fn)(lv_obj_t *obj, void (*each)(lv_obj_t *obj, const lv_area_t *room,
 									  const char *text, const lv_font_t *font,
 									  bool wrap)));
+/* A row shows an entity (a network, a device, an entry, a file, a copy) and
+ * A does what it does to the entity the row in focus showed when A went
+ * down, wherever that row is when A is let go (the focus follows its entity
+ * when a list changes under a held A; LVGL then sends CLICKED to the row
+ * focused now). ui_press_down() (LV_EVENT_PRESSED): A went down on row
+ * showing key (a text naming the entity, "" or NULL none); ui_press_up()
+ * (LV_EVENT_CLICKED): A let go on row showing key: true if the same entity
+ * (then done, wherever its row went), false if another or none (nothing
+ * done); either way forgotten. tag: the log's. */
+#define UI_PRESS_KEY_MAX 320
+struct ui_press {
+	char key[UI_PRESS_KEY_MAX];
+	lv_obj_t *row;		/* only compared: it may be gone */
+	bool down;
+};
+void ui_press_down(struct ui_press *p, lv_obj_t *row, const char *key);
+bool ui_press_up(struct ui_press *p, lv_obj_t *row, const char *key, const char *tag);
 /* The bar's middle x pixels right of the list's right edge (the settings'
  * categories: on the line between the columns), not beside it */
 void ui_list_bar_at(lv_obj_t *obj, int32_t x);

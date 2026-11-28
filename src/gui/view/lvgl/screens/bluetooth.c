@@ -25,9 +25,10 @@
  * Rows are made once and reused, put in the groups' order each time; the
  * focus stays on the device it was on when the list changes (gone: the
  * same place). A row shows a device: what is done is done to a device, by
- * its address (B-2's review 1), the one the row showed when A went down
- * (pressed and let go on the same row showing the same device, else
- * nothing), the one X was first pressed on ("X again: forget" taken back
+ * its address (B-2's review 1), the one the row in focus showed when A
+ * went down (let go on the row in focus showing the same device, wherever
+ * that row went meanwhile, else nothing: ui_press_down/up(); the switch is
+ * one too), the one X was first pressed on ("X again: forget" taken back
  * once the row in focus shows another). A group's caption only above rows
  * of it; while devices are looked for, a spinner after "Devices nearby",
  * or after the switch's name when none is nearby (B-2's review 11).
@@ -54,8 +55,7 @@ struct bt_screen {
 	int count;
 	bool on;
 	lv_obj_t *head_spinner;
-	char pressed[BT_ADDR_MAX + 1];	/* A went down on it, in pressed_row */
-	lv_obj_t *pressed_row;
+	struct ui_press press;		/* what A went down on */
 	char forget[BT_ADDR_MAX + 1];	/* X pressed once on it, "" none */
 	char forget_name[BT_NAME_MAX + 1];
 	uint32_t forget_at;
@@ -111,11 +111,24 @@ static void update_footer(struct bt_screen *b)
 			   tr(d->connected ? S_BT_DISCONNECT : S_BT_CONNECT), NULL);
 }
 
-/* A on the switch's row: on or off (the switch is the row's picture of it) */
+#define KEY_SWITCH "the switch"
+
+/* A on the switch's row: on or off (the switch is the row's picture of it),
+ * if A went down on it (not on a device whose row went, the focus then
+ * falling on the switch) */
+static void on_head_press(lv_event_t *e)
+{
+	struct bt_screen *b = lv_event_get_user_data(e);
+
+	ui_press_down(&b->press, b->head, KEY_SWITCH);
+}
+
 static void on_head_click(lv_event_t *e)
 {
 	struct bt_screen *b = lv_event_get_user_data(e);
 
+	if (!ui_press_up(&b->press, b->head, KEY_SWITCH, "bt"))
+		return;
 	if (!lv_obj_has_state(b->sw, LV_STATE_DISABLED))
 		gui_action_post(ACT_BT_ENABLE, !lv_obj_has_state(b->sw, LV_STATE_CHECKED));
 }
@@ -149,10 +162,12 @@ static void on_press(lv_event_t *e)
 	lv_obj_t *row = lv_event_get_current_target(e);
 	int i = row_index(b, row);
 
-	b->pressed_row = i >= 0 ? row : NULL;
-	snprintf(b->pressed, sizeof(b->pressed), "%s", i >= 0 ? b->devs[i].addr : "");
+	ui_press_down(&b->press, row, i >= 0 ? b->devs[i].addr : NULL);
 }
 
+/* A let go: LVGL sends it to the row in focus now, which may be another
+ * than the one it went down on (the list changed, the focus followed the
+ * device): done if this row shows the device A went down on */
 static void on_click(lv_event_t *e)
 {
 	struct bt_screen *b = lv_event_get_user_data(e);
@@ -160,15 +175,9 @@ static void on_click(lv_event_t *e)
 	int i = row_index(b, row);
 	const struct bt_dev *d;
 
-	if (i < 0)
+	if (!ui_press_up(&b->press, row, i >= 0 ? b->devs[i].addr : NULL, "bt") || i < 0)
 		return;
 	d = &b->devs[i];
-	if (b->pressed_row != row || strcmp(d->addr, b->pressed)) {
-		LOGD("bt", "A: the row changed under it (%s), nothing done", d->addr);
-		b->pressed_row = NULL;
-		return;
-	}
-	b->pressed_row = NULL;
 	if (d->busy != BT_IDLE)
 		return;
 	if (!d->paired)
@@ -311,6 +320,7 @@ static void *bt_init(lv_obj_t *parent, lv_obj_t **root)
 	 * (the frame of every row, inside the screen), A turns it over */
 	r = b->head = console_row(body);
 	lv_group_add_obj(lv_group_get_default(), r);
+	lv_obj_add_event_cb(r, on_head_press, LV_EVENT_PRESSED, b);
 	lv_obj_add_event_cb(r, on_head_click, LV_EVENT_CLICKED, b);
 	lv_obj_add_event_cb(r, on_focused, LV_EVENT_FOCUSED, b);
 	ui_icon_slot_create(r, UI_FONT_MID, LV_SYMBOL_BLUETOOTH);

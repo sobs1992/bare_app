@@ -655,6 +655,29 @@ void ui_list_bar(lv_obj_t *host, const lv_area_t *track, int first, int shown, i
 	lv_obj_invalidate(host);
 }
 
+/* ---- A on a row: the entity it showed (B-2's review 1, its recheck) ------------- */
+
+void ui_press_down(struct ui_press *p, lv_obj_t *row, const char *key)
+{
+	p->row = row;
+	snprintf(p->key, sizeof(p->key), "%s", key ? key : "");
+	p->down = key && *key;
+}
+
+bool ui_press_up(struct ui_press *p, lv_obj_t *row, const char *key, const char *tag)
+{
+	bool down = p->down, same = down && key && !strcmp(key, p->key);
+
+	p->down = false;
+	if (!down)
+		LOGD(tag, "A let go on %s: not pressed on an entity, nothing done", key && *key ? key : "-");
+	else if (!same)
+		LOGD(tag, "A pressed on %s, let go on %s: nothing done", p->key, key && *key ? key : "-");
+	else if (row != p->row)
+		LOGD(tag, "A on %s: its row moved while held, done", p->key);
+	return same;
+}
+
 void ui_list_init(lv_display_t *disp)
 {
 	memset(lists, 0, sizeof(lists));

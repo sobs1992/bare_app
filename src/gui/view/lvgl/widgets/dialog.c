@@ -2,12 +2,13 @@
  * A question over the screen: a dimmed backdrop, a box with the text and
  * two buttons, Cancel first (focused) and the one that does it, and at the
  * bottom the dialog's own footer (B Cancel, A OK: the hints of what is in
- * front, not of the screen under it; B12). The buttons look and take the
- * focus as the rows of a list do (invariant 12: one look of the focus, the
- * accent frame, no ring of the theme, no fill of their own). It has a
- * focus group of its own while it is up; B on a button cancels. Closing
- * gives the keys back to the group that had them, then calls what the
- * answer does (on_cancel may be NULL).
+ * front, not of the screen under it; B12; a box of one button: B closes
+ * it as A does, its footer says both, "B Close, A OK" for ui_info()). The
+ * buttons look and take the focus as the rows of a list do (invariant 12:
+ * one look of the focus, the accent frame, no ring of the theme, no fill of
+ * their own). It has a focus group of its own while it is up; B on a
+ * button cancels. Closing gives the keys back to the group that had them,
+ * then calls what the answer does (on_cancel may be NULL).
  */
 #include <stdlib.h>
 #include <string.h>
@@ -78,6 +79,8 @@ static void on_ok(lv_event_t *e)
 	if (d->on_ok)
 		d->on_ok(d->ud);	/* d is freed later, by on_delete */
 }
+
+static void info_ok(void *ud);
 
 static void button(lv_obj_t *parent, const char *text, lv_event_cb_t cb, struct dialog *d)
 {
@@ -174,8 +177,9 @@ static struct dialog *confirm(lv_obj_t *scr, const char *text, const char *code,
 	lv_obj_set_style_text_color(footer, lv_color_white(), 0);
 	if (ok)
 		footer_set(footer, "B", no ? no : tr(S_CANCEL), "A", tr(S_OK), NULL);
-	else	/* the one button: A on it, B too */
-		footer_set(footer, "A", no ? no : tr(S_CANCEL), NULL);
+	else	/* the one button: A on it, B too (a box of information: B closes it) */
+		footer_set(footer, "B", on_ok_cb == info_ok ? tr(S_CLOSE) : no ? no : tr(S_CANCEL), "A",
+			   no ? no : tr(S_CANCEL), NULL);
 
 	port_input_set_group(d->group);
 	lv_group_focus_obj(lv_group_get_obj_by_index(d->group, 0));	/* Cancel */

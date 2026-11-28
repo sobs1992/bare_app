@@ -97,6 +97,7 @@ struct options {
 	int n_copies, picked;
 	char picked_path[200];		/* the copy the question is about (B-2's review 1) */
 	struct dialog *copy_dialog;
+	struct ui_press copy_press;	/* the copy A went down on */
 	/* the command of the screen (SAVES_LISTING, SAVES_RESTORING; SAVES_IDLE
 	 * none): asked for, or this game's one running when the screen opened */
 	struct saves_wait wait;
@@ -535,14 +536,37 @@ static void on_copy_yes(void *ud)
 	saves_ask(o, c, SAVES_RESTORING);
 }
 
+/* The copy row r shows (its path) as the text ui_press_*() compares, NULL
+ * not a copy's row */
+static const char *copy_key(const struct options *o, lv_obj_t *r, char *buf, size_t size)
+{
+	for (int i = 0; r && i < o->n_copies; i++)
+		if (o->copy_row[i] == r) {
+			snprintf(buf, size, "copy %s", o->copies[i].path);
+			return buf;
+		}
+	return NULL;
+}
+
+static void on_copy_press(lv_event_t *e)
+{
+	struct options *o = lv_event_get_user_data(e);
+	lv_obj_t *r = lv_event_get_current_target(e);
+	char key[UI_PRESS_KEY_MAX];
+
+	ui_press_down(&o->copy_press, r, copy_key(o, r, key, sizeof(key)));
+}
+
+/* A let go on a copy's row (the one in focus now: the list may have been
+ * made again meanwhile): about the copy it went down on, or nothing */
 static void on_copy(lv_event_t *e)
 {
 	struct options *o = lv_event_get_user_data(e);
 	lv_obj_t *target = lv_event_get_target_obj(e);
-	char text[1024], date[32];
+	char text[1024], date[32], key[UI_PRESS_KEY_MAX];
 	int n;
 
-	if (o->wait.want)
+	if (!ui_press_up(&o->copy_press, target, copy_key(o, target, key, sizeof(key)), "options") || o->wait.want)
 		return;
 	for (o->picked = 0; o->picked < o->n_copies && o->copy_row[o->picked] != target; o->picked++)
 		;
@@ -570,7 +594,10 @@ static void on_restore(lv_event_t *e)
 static void copies_show(struct options *o, const struct gui_ctx *c)
 {
 	int32_t at = lv_obj_get_index(o->restore_row);
-	char name[64], value[96], size[48];
+	char name[64], value[96], size[48], was_buf[UI_PRESS_KEY_MAX], key[UI_PRESS_KEY_MAX];
+	/* the copy in focus, if one is: the focus stays on it */
+	const char *was = copy_key(o, lv_group_get_focused(o->group), was_buf, sizeof(was_buf));
+	lv_obj_t *again = NULL;
 
 	for (int i = 0; i < o->n_copies; i++) {
 		lv_group_remove_obj(o->copy_row[i]);
@@ -589,8 +616,11 @@ static void copies_show(struct options *o, const struct gui_ctx *c)
 		v = row(o, name, true, &o->copy_row[i]);
 		ui_set_text(v, value);
 		lv_obj_move_to_index(o->copy_row[i], at + 2 + i);	/* under the result's note */
+		lv_obj_add_event_cb(o->copy_row[i], on_copy_press, LV_EVENT_PRESSED, o);
 		lv_obj_add_event_cb(o->copy_row[i], on_copy, LV_EVENT_CLICKED, o);
 		o->n_copies++;
+		if (was && !strcmp(was, copy_key(o, o->copy_row[i], key, sizeof(key))))
+			again = o->copy_row[i];
 	}
 	ui_set_text(o->restore_value, o->n_copies ? "" : tr(S_OPT_NO_COPIES));
 	/* the question about a copy the new list has not where it was: taken away */
@@ -598,7 +628,7 @@ static void copies_show(struct options *o, const struct gui_ctx *c)
 			       strcmp(o->copies[o->picked].path, o->picked_path)))
 		ui_dialog_cancel(o->copy_dialog);
 	if (o->n_copies)
-		lv_group_focus_obj(o->copy_row[0]);
+		lv_group_focus_obj(again ? again : o->copy_row[0]);
 }
 
 /* The command of the screen has ended (c saves.state) */

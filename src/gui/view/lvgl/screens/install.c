@@ -15,7 +15,10 @@
  * A row shows an entry: a question is about that entry (its path), and the
  * action names it (control does nothing if its list has another there,
  * B-2's review 1); a scan that comes while the question is up and has not
- * that entry where it was takes the question away. An installer this device
+ * that entry where it was takes the question away. A does what it does to
+ * the entry (or program) the row in focus showed when it went down, let go
+ * on a row showing the same (ui_press_down/up()); a scan builds the rows
+ * again with the focus on the entry it was on. An installer this device
  * cannot unpack says why in a box with OK (not a notification: too long).
  */
 #include <stdint.h>
@@ -40,10 +43,14 @@ struct install {
 	int removing;		/* the entry the removal dialog is about, -1 an install's */
 	char asked_path[256];	/* the entry the dialog is about (both) */
 	struct dialog *dialog;
+	struct ui_press press;	/* what A went down on */
 };
+
+#define PROGRAM_ROW 0x10000	/* + k: the user data of program k's row */
 
 static void build(struct install *u, const struct gui_ctx *c);
 static void on_key(lv_event_t *e);
+static void on_press(lv_event_t *e);
 
 static lv_obj_t *note(lv_obj_t *parent, const char *text, lv_color_t color)
 {
@@ -75,6 +82,7 @@ static lv_obj_t *row(struct install *u, const char *name, lv_event_cb_t cb, int 
 	if (cb) {
 		lv_obj_set_user_data(r, (void *)(intptr_t)i);
 		lv_group_add_obj(u->group, r);
+		lv_obj_add_event_cb(r, on_press, LV_EVENT_PRESSED, u);
 		lv_obj_add_event_cb(r, cb, LV_EVENT_CLICKED, u);
 		lv_obj_add_event_cb(r, on_key, LV_EVENT_KEY, u);	/* keys go to the focus */
 	}
@@ -88,6 +96,47 @@ static void show_focused(struct install *u)
 	if (!f)
 		return;
 	ui_list_show(u->list, f);
+}
+
+/* The entity row r shows as the text ui_press_*() compares: an entry (its
+ * path) or, while its programs are listed, one of them; NULL not a row */
+static const char *row_key(const struct install *u, lv_obj_t *r, char *buf, size_t size)
+{
+	int i;
+
+	if (!r || r == u->list)
+		return NULL;
+	i = (int)(intptr_t)lv_obj_get_user_data(r);
+	if (i >= PROGRAM_ROW) {	/* a program's row: of the entry picked, if one is */
+		const struct install_entry *e = &u->entries[u->picking >= 0 ? u->picking : 0];
+
+		i -= PROGRAM_ROW;
+		if (u->picking < 0 || i >= e->n_exes)
+			return NULL;
+		snprintf(buf, size, "program %s of %s", e->exes[i], e->path);
+	} else {
+		if (i < 0 || i >= u->n)
+			return NULL;
+		snprintf(buf, size, "entry %s", u->entries[i].path);
+	}
+	return buf;
+}
+
+static void on_press(lv_event_t *e)
+{
+	struct install *u = lv_event_get_user_data(e);
+	lv_obj_t *r = lv_event_get_current_target(e);
+	char key[UI_PRESS_KEY_MAX];
+
+	ui_press_down(&u->press, r, row_key(u, r, key, sizeof(key)));
+}
+
+/* A let go on r (the row in focus now): on the entity it went down on? */
+static bool press_up(struct install *u, lv_obj_t *r)
+{
+	char key[UI_PRESS_KEY_MAX];
+
+	return ui_press_up(&u->press, r, row_key(u, r, key, sizeof(key)), "install");
 }
 
 /* ---- what A does ------------------------------------------------------------ */
@@ -137,7 +186,7 @@ static void on_entry(lv_event_t *e)
 	int i = (int)(intptr_t)lv_obj_get_user_data(lv_event_get_target_obj(e));
 	const struct gui_ctx *c = view_ctx();
 
-	if (i < 0 || i >= u->n)
+	if (!press_up(u, lv_event_get_target_obj(e)) || i < 0 || i >= u->n)
 		return;
 	switch (u->entries[i].state) {
 	case INSTALL_NEW:
@@ -165,8 +214,10 @@ static void on_entry(lv_event_t *e)
 static void on_program(lv_event_t *e)
 {
 	struct install *u = lv_event_get_user_data(e);
-	int k = (int)(intptr_t)lv_obj_get_user_data(lv_event_get_target_obj(e));
+	int k = (int)(intptr_t)lv_obj_get_user_data(lv_event_get_target_obj(e)) - PROGRAM_ROW;
 
+	if (!press_up(u, lv_event_get_target_obj(e)))
+		return;
 	if (u->picking >= 0 && k >= 0 && k < u->entries[u->picking].n_exes)
 		ask(u, INSTALL_ARG(u->picking, k, false));
 }
@@ -251,9 +302,29 @@ static const char *state_text(enum install_entry_state s)
 	}
 }
 
+/* The row showing key in focus, if there is one (the focus stays on its
+ * entry when the rows are made again) */
+static void focus_key(struct install *u, const char *key)
+{
+	char buf[UI_PRESS_KEY_MAX];
+	uint32_t n = lv_group_get_obj_count(u->group);
+
+	for (uint32_t k = 0; key && k < n; k++) {
+		lv_obj_t *r = lv_group_get_obj_by_index(u->group, k);
+		const char *rk = row_key(u, r, buf, sizeof(buf));
+
+		if (rk && !strcmp(rk, key)) {
+			lv_group_focus_obj(r);
+			return;
+		}
+	}
+}
+
 static void build(struct install *u, const struct gui_ctx *c)
 {
-	char text[512];
+	char text[512], was_buf[UI_PRESS_KEY_MAX];
+	/* the entity in focus, by the rows as they were */
+	const char *was = row_key(u, lv_group_get_focused(u->group), was_buf, sizeof(was_buf));
 
 	lv_group_remove_all_objs(u->group);
 	ui_hint_set(u->hint, tr(S_INST_HINT_HOW));	/* the rows' own come with their focus */
@@ -333,7 +404,8 @@ static void build(struct install *u, const struct gui_ctx *c)
 		snprintf(text, sizeof(text), tr(S_INST_PICK_FMT), e->title);
 		note(u->dyn, text, UI_COLOR_DIM);
 		for (int k = 0; k < e->n_exes; k++)
-			row(u, e->exes[k], on_program, k);
+			row(u, e->exes[k], on_program, PROGRAM_ROW + k);
+		focus_key(u, was);
 		footer_set(u->footer, "B", tr(S_BACK), "A", tr(S_OK), NULL);
 		show_focused(u);
 		return;
@@ -358,6 +430,7 @@ static void build(struct install *u, const struct gui_ctx *c)
 			ui_set_text(value, state_text(u->entries[i].state));
 		}
 	}
+	focus_key(u, was);
 	footer_set(u->footer, "X", tr(S_FILES_DELETE), "Y", tr(S_INST_RESCAN), "B", tr(S_BACK), "A", tr(S_OK),
 		   NULL);
 	show_focused(u);

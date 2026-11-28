@@ -18,10 +18,11 @@
  * the network it was on (its group may change; gone: the same place).
  *
  * A row shows a network: what is done is done to a network (B-2's review
- * 1), the one the row showed when the button went down (A: pressed and let
- * go on the same row showing the same network, else nothing), the one X was
- * pressed on first (the second X forgets it only if the row in focus still
- * shows it). When the network asked about leaves the row in focus (out of
+ * 1), the one the row in focus showed when the button went down (A: let go
+ * on the row in focus showing the same network, wherever that row went
+ * meanwhile, else nothing: ui_press_down/up(); the switch is one too), the
+ * one X was pressed on first (the second X forgets it only if the row in
+ * focus still shows it). When the network asked about leaves the row in focus (out of
  * range, the focus moved to the one now in its place) "X again" is taken
  * back: its note goes, the next X asks again.
  *
@@ -29,6 +30,7 @@
  * scans, a spinner after "Available", or after the switch's name when no
  * network is available.
  */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -55,8 +57,7 @@ struct wifi_screen {
 	char ip[16];
 	char wrong[WIFI_SSID_MAX + 1];		/* the last one a key was wrong for */
 	lv_timer_t *rescan;
-	struct wifi_net pressed;		/* A went down on it, in pressed_row */
-	lv_obj_t *pressed_row;
+	struct ui_press press;			/* what A went down on */
 	struct wifi_net forget;			/* X pressed once on it, if forget_armed */
 	bool forget_armed;
 	uint32_t forget_at;
@@ -64,11 +65,24 @@ struct wifi_screen {
 
 static struct wifi_screen *shown;	/* for wifi_screen_wrong_key() */
 
-/* A on the switch's row: on or off (the switch is the row's picture of it) */
+#define KEY_SWITCH "the switch"
+
+/* A on the switch's row: on or off (the switch is the row's picture of it),
+ * if A went down on it (not on a network whose row went, the focus then
+ * falling on the switch) */
+static void on_head_press(lv_event_t *e)
+{
+	struct wifi_screen *w = lv_event_get_user_data(e);
+
+	ui_press_down(&w->press, w->head, KEY_SWITCH);
+}
+
 static void on_head_click(lv_event_t *e)
 {
 	struct wifi_screen *w = lv_event_get_user_data(e);
 
+	if (!ui_press_up(&w->press, w->head, KEY_SWITCH, "wifi"))
+		return;
 	if (!lv_obj_has_state(w->sw, LV_STATE_DISABLED))
 		gui_action_post(ACT_WIFI_ENABLE, !lv_obj_has_state(w->sw, LV_STATE_CHECKED));
 }
@@ -128,34 +142,39 @@ static void forget_check(struct wifi_screen *w)
 		forget_disarm(w);
 }
 
+/* The network row i shows as the text ui_press_*() compares: its name and
+ * whether it is secured (same_net()) */
+static const char *net_key(const struct wifi_screen *w, int i, char *buf, size_t size)
+{
+	if (i < 0)
+		return NULL;
+	snprintf(buf, size, "\"%s\"%s", w->nets[i].ssid, w->nets[i].secured ? " (secured)" : "");
+	return buf;
+}
+
 static void on_press(lv_event_t *e)
 {
 	struct wifi_screen *w = lv_event_get_user_data(e);
 	lv_obj_t *row = lv_event_get_current_target(e);
-	int i = row_index(w, row);
+	char key[UI_PRESS_KEY_MAX];
 
-	w->pressed_row = i >= 0 ? row : NULL;
-	if (i >= 0)
-		w->pressed = w->nets[i];
+	ui_press_down(&w->press, row, net_key(w, row_index(w, row), key, sizeof(key)));
 }
 
+/* A let go: LVGL sends it to the row in focus now, which may be another
+ * than the one it went down on (the list changed, the focus followed the
+ * network): done if this row shows the network A went down on */
 static void on_click(lv_event_t *e)
 {
 	struct wifi_screen *w = lv_event_get_user_data(e);
 	lv_obj_t *row = lv_event_get_current_target(e);
 	int i = row_index(w, row);
+	char key[UI_PRESS_KEY_MAX];
 	const struct wifi_net *n;
 
-	if (i < 0)
+	if (!ui_press_up(&w->press, row, net_key(w, i, key, sizeof(key)), "wifi") || i < 0)
 		return;
 	n = &w->nets[i];
-	if (w->pressed_row != row || !same_net(n, &w->pressed)) {
-		/* the row shows another network than when A went down */
-		LOGD("wifi", "A: the row changed under it (%s), nothing done", n->ssid);
-		w->pressed_row = NULL;
-		return;
-	}
-	w->pressed_row = NULL;
 	if (is_current(w, n))
 		return;		/* already there */
 	if (!strcmp(w->wrong, n->ssid))
@@ -260,6 +279,7 @@ static void *wifi_init(lv_obj_t *parent, lv_obj_t **root)
 	 * (the frame of every row, inside the screen), A turns it over */
 	r = w->head = console_row(body);
 	lv_group_add_obj(lv_group_get_default(), r);
+	lv_obj_add_event_cb(r, on_head_press, LV_EVENT_PRESSED, w);
 	lv_obj_add_event_cb(r, on_head_click, LV_EVENT_CLICKED, w);
 	lv_obj_add_event_cb(r, on_focused, LV_EVENT_FOCUSED, w);
 	ui_icon_slot_create(r, UI_FONT_MID, LV_SYMBOL_WIFI);
@@ -352,12 +372,13 @@ static void update_list(struct wifi_screen *w, const struct gui_ctx *c)
 	lv_group_t *g = lv_obj_get_group(w->head);
 	lv_obj_t *focused = g ? lv_group_get_focused(g) : NULL, *want;
 	int was = row_index(w, focused), i, k = 0, at = 1, n[GROUPS] = { 0 };
-	char focus_ssid[WIFI_SSID_MAX + 1] = "";
+	struct wifi_net focus_net;
 	bool on = c->wifi.available && c->wifi.enabled;
 	int total = on ? c->wifi.count : 0;
 
+	memset(&focus_net, 0, sizeof(focus_net));
 	if (was >= 0)
-		memcpy(focus_ssid, w->nets[was].ssid, sizeof(focus_ssid));
+		focus_net = w->nets[was];
 	/* the rows in the groups' order, each group after its caption */
 	for (int gr = 0; gr < GROUPS; gr++) {
 		for (i = 0; i < total; i++)
@@ -380,7 +401,7 @@ static void update_list(struct wifi_screen *w, const struct gui_ctx *c)
 	lv_obj_set_hidden(w->head_spinner, !c->wifi.scanning || !on || n[G_AVAILABLE] || !total);
 	if (was >= 0) {
 		/* stay on the same network; if it is gone, on the same place */
-		for (i = 0; i < w->count && strcmp(w->nets[i].ssid, focus_ssid); i++)
+		for (i = 0; i < w->count && !same_net(&w->nets[i], &focus_net); i++)
 			;
 		if (i == w->count)
 			i = MIN(was, w->count - 1);

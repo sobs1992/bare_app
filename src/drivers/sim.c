@@ -73,6 +73,9 @@ const struct hal_mixer_ops mixer_sim = {
  * $BARE_APP_SIM_WIFI_DROP_FILE is there (a test's switch), the list
  * scanned again and again meanwhile (the tests of rows that show another
  * network than when a button went down: B-2's review 1).
+ * BARE_APP_SIM_WIFI_STAY=SSID: churn never takes that one out of range and
+ * joining it always fails (a wrong key): A on it can be pressed again and
+ * again while the list moves it from row to row (its recheck).
  */
 #define SIM_NETS 7	/* more than a screen holds */
 #define SIM_NETS_MAX 30
@@ -98,6 +101,7 @@ struct wsim {
 	bool saved[SIM_NETS_MAX];
 	bool churn;
 	const char *drop, *drop_file;	/* BARE_APP_SIM_WIFI_DROP{,_FILE}, NULL none */
+	const char *stay;		/* BARE_APP_SIM_WIFI_STAY, NULL none */
 	int gone;		/* churn: the network out of range now, -1 none */
 	unsigned scans;
 	enum { IDLE, SCANNING, JOINING } pending;
@@ -147,6 +151,9 @@ static void *wsim_open(const void *params)
 	s->drop_file = getenv("BARE_APP_SIM_WIFI_DROP_FILE");
 	if (!s->drop || !*s->drop || !s->drop_file || !*s->drop_file)
 		s->drop = s->drop_file = NULL;
+	s->stay = getenv("BARE_APP_SIM_WIFI_STAY");
+	if (s->stay && !*s->stay)
+		s->stay = NULL;
 	if (n) {
 		s->count = CLAMP(atoi(n), 0, SIM_NETS_MAX);
 		for (i = 0; i < s->count; i++) {
@@ -192,6 +199,8 @@ static void churn(struct wsim *s)
 		s->nets[i].signal = CLAMP(s->nets[i].signal + ((int)((s->scans + (unsigned)i) % 5) - 2) * 7, 3, 99);
 	if (s->count > 2)
 		s->gone = s->gone < 0 ? 1 + (int)(s->scans % (unsigned)(s->count - 1)) : -1;
+	if (s->gone >= 0 && s->stay && !strcmp(s->nets[s->gone].ssid, s->stay))
+		s->gone = -1;	/* that one stays in range */
 }
 
 static int wsim_fd(void *h)
@@ -231,6 +240,14 @@ static uint32_t wsim_process(void *h)
 	} else if (s->pending == JOINING) {
 		s->st = (struct hal_wifi_status){ HAL_WIFI_DISCONNECTED, "", "" };
 		s->events |= HAL_WIFI_EV_STATUS | HAL_WIFI_EV_WRONG_KEY;
+	}
+	if (s->pending == JOINING && (s->churn || s->drop)) {
+		/* joined or not, the scans go on (a join took the timer) */
+		s->pending = IDLE;
+		wsim_scan(s);
+		ev = s->events;
+		s->events = 0;
+		return ev;
 	}
 	s->pending = IDLE;
 	ev = s->events;
@@ -283,6 +300,8 @@ static int wsim_connect(void *h, const char *ssid, const char *key)
 	if (i < 0 || !s->on || (key && strlen(key) < 8))
 		return -1;
 	s->key_right = !s->nets[i].secured || (key ? !strncmp(key, "pass", 4) : s->saved[i]);
+	if (s->stay && !strcmp(ssid, s->stay))
+		s->key_right = false;	/* BARE_APP_SIM_WIFI_STAY: never joins */
 	s->st = (struct hal_wifi_status){ HAL_WIFI_CONNECTING, "", "" };
 	snprintf(s->st.ssid, sizeof(s->st.ssid), "%s", ssid);
 	s->pending = JOINING;
@@ -344,7 +363,9 @@ const struct hal_wifi_ops wifi_sim = {
 /* ---- Bluetooth: made-up devices, answers after a short delay ------------ */
 
 #ifdef CONFIG_BLUETOOTH
-#define BT_SIM_DEVS 8
+#define BT_SIM_DEVS 8		/* those of the table */
+#define BT_SIM_MAX 30		/* with made-up ones (BARE_APP_SIM_BT_DEVS) */
+#define BT_CHURN_POLLS 1	/* churn: the list changes every poll */
 #define BT_FOUND_MS 700		/* discovery hears the devices nearby */
 #define BT_STEP_MS 900		/* a pairing or connection step */
 #define BT_TYPE_MS 350		/* a keyboard's digit */
@@ -370,9 +391,9 @@ static const struct {
 
 struct bsim {
 	int tfd;
-	int count;		/* of bsim_devs[] there */
+	int count;		/* of bsim_devs[] there, then made-up ones */
 	bool adapter, powered, discovering, found;
-	struct hal_bt_dev devs[BT_SIM_DEVS];
+	struct hal_bt_dev devs[BT_SIM_MAX];
 	int busy;		/* index being paired or connected, -1 none */
 	bool after_pair;	/* ...connecting once paired */
 	int step;		/* digits typed (TYPE_CODE) */
@@ -386,12 +407,48 @@ struct bsim {
 	 * at every BT_POLL_MS (B-2's review 1, 12) */
 	const char *drop, *drop_file;
 	bool dropped;
+	/* BARE_APP_SIM_BT_CHURN=1: every BT_CHURN_POLLS polls a device goes
+	 * (not BARE_APP_SIM_BT_STAY=ADDR, nor one being paired or connected)
+	 * and the one gone before comes back: the list moves the devices from
+	 * row to row (B-2's review 1, its recheck) */
+	bool churn;
+	const char *stay;
+	int gone;		/* the device gone now, -1 none */
+	unsigned polls;
 };
 #define BT_POLL_MS 200
 
 static bool bsim_dropped(const struct bsim *s, const char *addr)
 {
 	return s->drop && !strcmp(addr, s->drop) && access(s->drop_file, F_OK) == 0;
+}
+
+/* How pairing device i goes (a made-up one: just works) */
+static enum bsim_how bsim_how(int i)
+{
+	return i < BT_SIM_DEVS ? bsim_devs[i].how : JUST_WORKS;
+}
+
+/* The list changes looked at again and again (the drop's switch, churn) */
+static bool bsim_polls(const struct bsim *s)
+{
+	return s->drop || s->churn;
+}
+
+static void bsim_churn(struct bsim *s)
+{
+	int i;
+
+	if (++s->polls % BT_CHURN_POLLS || s->count < 3)
+		return;
+	if (s->gone >= 0) {
+		s->gone = -1;	/* back */
+	} else {
+		i = 1 + (int)((s->polls / BT_CHURN_POLLS) % (unsigned)(s->count - 1));
+		if (!(s->stay && !strcmp(s->devs[i].addr, s->stay)) && i != s->busy)
+			s->gone = i;
+	}
+	s->events |= HAL_BT_EV_DEVICES;
 }
 
 static void bsim_arm(struct bsim *s, int ms)
@@ -432,14 +489,29 @@ static void *bsim_open(const void *params)
 	s->drop_file = getenv("BARE_APP_SIM_BT_DROP_FILE");
 	if (!s->drop || !*s->drop || !s->drop_file || !*s->drop_file)
 		s->drop = s->drop_file = NULL;
-	if (s->drop)
+	s->churn = getenv("BARE_APP_SIM_BT_CHURN") && *getenv("BARE_APP_SIM_BT_CHURN") == '1';
+	s->stay = getenv("BARE_APP_SIM_BT_STAY");
+	s->gone = -1;
+	if (bsim_polls(s))
 		bsim_arm(s, BT_POLL_MS);
 	s->powered = true;
 	s->busy = -1;
-	/* BARE_APP_SIM_BT_DEVS=N: the first N only; BARE_APP_SIM_BT_LONG=1:
+	/* BARE_APP_SIM_BT_DEVS=N: the first N only, past the table's made-up
+	 * ones ("Device 09".., every third paired); BARE_APP_SIM_BT_LONG=1:
 	 * names too long for a row */
-	s->count = getenv("BARE_APP_SIM_BT_DEVS") ? CLAMP(atoi(getenv("BARE_APP_SIM_BT_DEVS")), 0, BT_SIM_DEVS)
+	s->count = getenv("BARE_APP_SIM_BT_DEVS") ? CLAMP(atoi(getenv("BARE_APP_SIM_BT_DEVS")), 0, BT_SIM_MAX)
 						  : BT_SIM_DEVS;
+	for (i = BT_SIM_DEVS; i < BT_SIM_MAX; i++) {
+		static const enum hal_bt_kind kinds[] = { HAL_BT_GAMEPAD, HAL_BT_HEADPHONES, HAL_BT_KEYBOARD,
+							  HAL_BT_SPEAKER, HAL_BT_PHONE };
+		struct hal_bt_dev *d = &s->devs[i];
+
+		snprintf(d->addr, sizeof(d->addr), "02:00:00:00:00:%02X", i + 1);
+		snprintf(d->name, sizeof(d->name), "Device %02d", i + 1);
+		d->kind = kinds[i % 5];
+		d->paired = i % 3 == 0;
+		d->battery = -1;
+	}
 	for (i = 0; i < BT_SIM_DEVS; i++) {
 		struct hal_bt_dev *d = &s->devs[i];
 
@@ -493,7 +565,7 @@ static void bsim_step(struct bsim *s)
 	int i = s->busy;
 
 	if (d->busy == HAL_BT_PAIRING) {
-		switch (bsim_devs[i].how) {
+		switch (bsim_how(i)) {
 		case NO_ANSWER:
 			d->busy = HAL_BT_IDLE;
 			bsim_done(s, true, HAL_BT_ERR_NO_ANSWER);
@@ -520,7 +592,7 @@ static void bsim_step(struct bsim *s)
 		bsim_arm(s, BT_STEP_MS);
 	} else if (d->busy == HAL_BT_CONNECTING) {
 		d->busy = HAL_BT_IDLE;
-		if (bsim_devs[i].how == NO_ANSWER) {
+		if (bsim_how(i) == NO_ANSWER) {
 			bsim_done(s, false, HAL_BT_ERR_NO_ANSWER);
 		} else {
 			d->connected = true;
@@ -556,8 +628,10 @@ static uint32_t bsim_process(void *h)
 			s->dropped = !s->dropped;
 			s->events |= HAL_BT_EV_DEVICES;
 		}
+		if (s->churn && (s->busy < 0 || s->req.ask == HAL_BT_ASK_CONFIRM))
+			bsim_churn(s);
 		/* the drop's switch looked at again, unless a step comes */
-		if (s->drop && (s->busy < 0 || (s->req.ask == HAL_BT_ASK_CONFIRM)))
+		if (bsim_polls(s) && (s->busy < 0 || (s->req.ask == HAL_BT_ASK_CONFIRM)))
 			bsim_arm(s, BT_POLL_MS);
 	}
 	ev = s->events;
@@ -593,7 +667,7 @@ static int bsim_devices(void *h, struct hal_bt_dev *out, int max)
 			const struct hal_bt_dev *d = &s->devs[i];
 			bool heard = s->powered && s->found && (s->discovering || d->busy != HAL_BT_IDLE);
 
-			if (bsim_dropped(s, d->addr))
+			if (bsim_dropped(s, d->addr) || i == s->gone)
 				continue;
 			if ((pass == 0 && d->paired && d->connected) || (pass == 1 && d->paired && !d->connected) ||
 			    (pass == 2 && !d->paired && (heard || d->busy != HAL_BT_IDLE))) {
@@ -613,7 +687,7 @@ static int bsim_set_powered(void *h, bool on)
 	if (!s->adapter)
 		return -1;
 	s->powered = on;
-	for (i = 0; !on && i < BT_SIM_DEVS; i++) {
+	for (i = 0; !on && i < BT_SIM_MAX; i++) {
 		s->devs[i].connected = false;
 		s->devs[i].busy = HAL_BT_IDLE;
 	}

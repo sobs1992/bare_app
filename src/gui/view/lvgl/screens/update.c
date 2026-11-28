@@ -10,6 +10,11 @@
  * the device can be used meanwhile (the running system is not touched).
  * Installed: "Restart now" (ACT_REBOOT). A start that went back from an
  * updated slot that did not come up is said at the top.
+ *
+ * A row shows a file (its path), the spare system or the restart: A does
+ * what it does to the one the row in focus showed when it went down, let go
+ * on a row showing the same (ui_press_down/up()); a scan builds the rows
+ * again with the focus on what it was on.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -33,7 +38,45 @@ struct update {
 	struct dialog *dialog;
 	struct update_file files[UPDATE_FILES_MAX];	/* those shown */
 	int n_files;
+	struct ui_press press;			/* what A went down on */
 };
+
+/* the user data of a row: a file's index, or one of these */
+#define ROW_ROLLBACK (-2)
+#define ROW_RESTART (-3)
+
+/* What row r shows as the text ui_press_*() compares, NULL not a row */
+static const char *row_key(const struct update *u, lv_obj_t *r, char *buf, size_t size)
+{
+	int i;
+
+	if (!r)
+		return NULL;
+	i = (int)(intptr_t)lv_obj_get_user_data(r);
+	if (i == ROW_ROLLBACK || i == ROW_RESTART)
+		return i == ROW_ROLLBACK ? "the spare system" : "restart";
+	if (i < 0 || i >= u->n_files)
+		return NULL;
+	snprintf(buf, size, "file %s", u->files[i].path);
+	return buf;
+}
+
+static void on_press(lv_event_t *e)
+{
+	struct update *u = lv_event_get_user_data(e);
+	lv_obj_t *r = lv_event_get_current_target(e);
+	char key[UI_PRESS_KEY_MAX];
+
+	ui_press_down(&u->press, r, row_key(u, r, key, sizeof(key)));
+}
+
+/* A let go on r (the row in focus now): on what it went down on? */
+static bool press_up(struct update *u, lv_obj_t *r)
+{
+	char key[UI_PRESS_KEY_MAX];
+
+	return ui_press_up(&u->press, r, row_key(u, r, key, sizeof(key)), "update");
+}
 
 static lv_obj_t *note(lv_obj_t *parent, const char *text, lv_color_t color)
 {
@@ -48,8 +91,8 @@ static lv_obj_t *note(lv_obj_t *parent, const char *text, lv_color_t color)
 }
 
 /* A row: its name and its value at the right (returned); in the group if
- * cb (A on it) */
-static lv_obj_t *row(struct update *u, lv_obj_t *parent, const char *name, lv_event_cb_t cb, void *ud)
+ * cb (A on it), what it shows the user data id (a file's index, ROW_*) */
+static lv_obj_t *row(struct update *u, lv_obj_t *parent, const char *name, lv_event_cb_t cb, void *ud, int id)
 {
 	lv_obj_t *r = console_row(parent), *label, *value;
 
@@ -63,7 +106,9 @@ static lv_obj_t *row(struct update *u, lv_obj_t *parent, const char *name, lv_ev
 	lv_obj_set_style_text_color(value, UI_COLOR_DIM, 0);
 	lv_label_set_text(value, "");
 	if (cb) {
+		lv_obj_set_user_data(r, (void *)(intptr_t)id);
 		lv_group_add_obj(u->group, r);
+		lv_obj_add_event_cb(r, on_press, LV_EVENT_PRESSED, ud);
 		lv_obj_add_event_cb(r, cb, LV_EVENT_CLICKED, ud);
 	} else {
 		console_row_info(r);	/* the versions: information, captions */
@@ -93,7 +138,7 @@ static void on_install(lv_event_t *e)
 	char text[512];
 	int i = (int)(intptr_t)lv_obj_get_user_data(r);
 
-	if (i < 0 || i >= u->n_files)
+	if (!press_up(u, r) || i < 0 || i >= u->n_files)
 		return;
 	u->asked = i;
 	snprintf(u->asked_path, sizeof(u->asked_path), "%s", u->files[i].path);
@@ -106,6 +151,8 @@ static void on_rollback(lv_event_t *e)
 	struct update *u = lv_event_get_user_data(e);
 	char text[512];
 
+	if (!press_up(u, lv_event_get_target_obj(e)))
+		return;
 	u->asked = -1;
 	snprintf(text, sizeof(text), tr(S_UPD_ROLLBACK_ASK_FMT), lv_label_get_text(u->other));
 	ui_confirm_owned(u->scr, text, tr(S_UPD_RESTART), on_yes, NULL, u, &u->dialog);
@@ -113,8 +160,8 @@ static void on_rollback(lv_event_t *e)
 
 static void on_restart(lv_event_t *e)
 {
-	(void)e;
-	gui_action_post(ACT_REBOOT, 0);
+	if (press_up(lv_event_get_user_data(e), lv_event_get_target_obj(e)))
+		gui_action_post(ACT_REBOOT, 0);
 }
 
 /* ---- the parts that change -------------------------------------------------- */
@@ -161,8 +208,10 @@ static void show_focused(struct update *u)
 /* The files, the rollback, the install's state: made again */
 static void build(struct update *u, const struct gui_ctx *c)
 {
-	char text[256];
-	lv_obj_t *first = NULL;
+	char text[256], was_buf[UI_PRESS_KEY_MAX], key[UI_PRESS_KEY_MAX];
+	lv_obj_t *first = NULL, *again = NULL;
+	/* what is in focus, by the rows as they were */
+	const char *was = row_key(u, lv_group_get_focused(u->group), was_buf, sizeof(was_buf));
 
 	lv_group_remove_all_objs(u->group);
 	ui_hint_set(u->hint, "");	/* the rows' own come with their focus */
@@ -190,7 +239,7 @@ static void build(struct update *u, const struct gui_ctx *c)
 	case UPDATE_DONE:
 		snprintf(text, sizeof(text), tr(S_UPD_DONE_FMT), c->update.result);
 		note(u->dyn, text, lv_color_white());
-		ui_hint_for(lv_obj_get_parent(row(u, u->dyn, tr(S_UPD_RESTART), on_restart, u)), u->hint,
+		ui_hint_for(lv_obj_get_parent(row(u, u->dyn, tr(S_UPD_RESTART), on_restart, u, ROW_RESTART)), u->hint,
 			    tr(S_UPD_HINT_RESTART));	/* the group's only one: focused */
 		footer_set(u->footer, "B", tr(S_BACK), "A", tr(S_OK), NULL);
 		show_focused(u);
@@ -211,25 +260,28 @@ static void build(struct update *u, const struct gui_ctx *c)
 			continue;
 
 		snprintf(text, sizeof(text), tr(S_UPD_INSTALL_FMT), u->files[i].version);
-		value = row(u, u->dyn, text, on_install, u);
-		lv_obj_set_user_data(lv_obj_get_parent(value), (void *)(intptr_t)i);
+		value = row(u, u->dyn, text, on_install, u, i);
 		ui_hint_for(lv_obj_get_parent(value), u->hint, tr(S_UPD_HINT_INSTALL));
 		/* where it is: the card or the device */
 		ui_set_text(value, strncmp(u->files[i].path, "/games/", 7) ? tr(S_UPD_IN_MEMORY) : tr(S_UPD_ON_CARD));
 		if (!first)
 			first = lv_obj_get_parent(value);
+		if (was && !strcmp(was, row_key(u, lv_obj_get_parent(value), key, sizeof(key))))
+			again = lv_obj_get_parent(value);
 	}
 	if (!first)
 		note(u->dyn, c->update.seq ? tr(S_UPD_NONE) : tr(S_OPT_COUNTING), UI_COLOR_DIM);
 	if (c->update.other[0] && c->update.state != UPDATE_RUNNING) {
-		lv_obj_t *value = row(u, u->dyn, tr(S_UPD_ROLLBACK), on_rollback, u);
+		lv_obj_t *value = row(u, u->dyn, tr(S_UPD_ROLLBACK), on_rollback, u, ROW_ROLLBACK);
 
 		ui_hint_for(lv_obj_get_parent(value), u->hint, tr(S_UPD_HINT_ROLLBACK));
 		if (!first)
 			first = lv_obj_get_parent(value);
+		if (was && !strcmp(was, "the spare system"))
+			again = lv_obj_get_parent(value);
 	}
 	if (first)
-		lv_group_focus_obj(first);
+		lv_group_focus_obj(again ? again : first);
 	if (first)
 		footer_set(u->footer, "B", tr(S_BACK), "A", tr(S_OK), NULL);
 	else
@@ -263,8 +315,8 @@ static void *update_init(lv_obj_t *parent, lv_obj_t **root)
 		u->failed = note(u->list, text, UI_COLOR_WARN);	/* as it was, in one sentence */
 	}
 	lv_obj_set_hidden(u->failed, true);
-	u->version = row(u, u->list, tr(S_UPD_INSTALLED), NULL, NULL);
-	u->other = row(u, u->list, tr(S_UPD_PREVIOUS), NULL, NULL);
+	u->version = row(u, u->list, tr(S_UPD_INSTALLED), NULL, NULL, 0);
+	u->other = row(u, u->list, tr(S_UPD_PREVIOUS), NULL, NULL, 0);
 	u->dyn = lv_obj_create(u->list);
 	lv_obj_remove_style_all(u->dyn);
 	lv_obj_set_size(u->dyn, LV_PCT(100), LV_SIZE_CONTENT);

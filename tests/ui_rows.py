@@ -10,8 +10,19 @@ the one now in its place:
   wifi-forget   X on a saved network, it goes out of range, X again: the
                 neighbour now in its row is not forgotten ("X again" taken
                 back); X twice with nothing changed forgets it
-  wifi-a        A held on a network while it goes: let go, nothing joined
+  wifi-a        A held on a network while it goes: let go, nothing joined;
+                held on the only network while it goes (the focus falls on
+                the switch): let go, Wi-Fi not switched off
+  wifi-move     30 networks changing all the time, 60 presses of A (40 to
+                900 ms) on one that never goes itself: each joins it, also
+                when its row moved while A was held (the recheck of B-2's
+                review: A let go on the row in focus showing the same
+                network, wherever that row is)
   bt-forget     the same for a paired device
+  bt-a          A held on a device while it goes: nothing done; on the only
+                one: Bluetooth not switched off
+  bt-move       wifi-move's for 30 devices: each press connects or
+                disconnects that one
   bt-pin        the pairing question (the one dialog, its own footer, No
                 in focus) is about its device: the device gone, the
                 question goes, answered No; Yes on it pairs (B-2's review 12)
@@ -23,9 +34,16 @@ the one now in its place:
                 (B-2's review 9: a name "a/b", a name there already: the
                 keyboard stays with what was typed, the error under it)
   install       a scan of the install folder comes while the question is up
-                (or after Yes): the entry in its place is not installed
+                (or after Yes): the entry in its place is not installed; it
+                comes while A is held on an entry: the question is about
+                that entry where its row went (C, B: B), or none if it is
+                gone (A)
   update        the update files' scan comes while the question is up (or
-                after Yes): another file is not installed
+                after Yes): another file is not installed; while A is held:
+                the question is about that file where its row went, or none
+  info          the box of one button (an installer this device does not
+                unpack: ui_info()): its footer says B too ("B Close, A OK"),
+                B closes it as A does
   wifi-key      a key of 7 characters refused (the keyboard stays), 8, 63
                 taken, 64 typed: 63 taken (the field's limit)
   kb-notes      a message while a keyboard is open waits until it closes, the
@@ -181,10 +199,51 @@ def wifi_a():
     log, _ = run("wifi-a", [("ctl", "open wifi", 1.5), ("seek", "Network 02"), ("raw", "a:2000"),
                             ("sleep", 0.4), ("touch", drop), ("sleep", 2.6)], env)
     expect("wifi-a: A let go on a row now showing another: nothing joined", "connect to" not in log and
-           "A: the row changed under it" in log, str(re.findall(r"connect to.*", log)))
+           re.search(r'A pressed on "Network 02" \(secured\), let go on "Network \d+".*: nothing done', log),
+           str(re.findall(r"connect to.*|A pressed on .*", log)))
     os.unlink(drop)
     log, _ = run("wifi-a2", [("ctl", "open wifi", 1.5), ("seek", "Network 02"), "a wait:800"], env)
     expect("wifi-a: A on it joins it", 'connect to "Network 02"' in log, "not joined")
+    # the only network goes under a held A: the focus falls on the switch,
+    # A let go there switches nothing
+    drop = os.path.join(WORK, "wa1.drop")
+    if os.path.exists(drop):
+        os.unlink(drop)
+    log, _ = run("wifi-a-switch", [("ctl", "open wifi", 1.5), ("seek", "Network 01"), ("raw", "a:2000"),
+                                   ("sleep", 0.4), ("touch", drop), ("sleep", 2.6)],
+                 {"BARE_APP_SIM_WIFI_NETS": "1", "BARE_APP_SIM_WIFI_DROP": "Network 01",
+                  "BARE_APP_SIM_WIFI_DROP_FILE": drop})
+    expect("wifi-a: the only network gone under A: let go on the switch, nothing switched",
+           "action wifi-enable" not in log and 'let go on the switch: nothing done' in log,
+           str(re.findall(r"action wifi-enable.*|A pressed on .*", log)))
+    os.unlink(drop)
+
+
+# 60 presses: as many short (40..200 ms) as long (500..900 ms), the lengths
+# of the reviewer's measure
+PRESSES = [40, 80, 120, 160, 200, 500, 600, 700, 800, 900] * 6
+
+
+def moves(log, tag, key):
+    return log.count("D %s: A on %s: its row moved while held, done" % (tag, key))
+
+
+def wifi_move():
+    # Network 15 (open: joined without a key; never out of range, never
+    # joined: the simulator's wrong key) last of those available, under
+    # networks that come and go: its row moves
+    env = {"BARE_APP_SIM_WIFI_NETS": "30", "BARE_APP_SIM_WIFI_CHURN": "1",
+           "BARE_APP_SIM_WIFI_SAVED": "Network 04,Network 08", "BARE_APP_SIM_WIFI_STAY": "Network 15"}
+    steps = [("ctl", "open wifi", 1.5), ("seek", "Network 15", 24)]
+    steps += ["a:%d wait:1500" % ms for ms in PRESSES]
+    log, _ = run("wifi-move", steps, env)
+    joins = re.findall(r'I wifi: connect to "(.*?)"', log)
+    moved = moves(log, "wifi", '"Network 15"')
+    print("wifi-move: %d presses, %d joins, the row moved under %d of them" % (len(PRESSES), len(joins), moved))
+    expect("wifi-move: every press joins the network pressed on (%d of %d)" % (len(joins), len(PRESSES)),
+           len(joins) == len(PRESSES) and set(joins) == {"Network 15"}, str(joins[:8]) + " ...")
+    expect("wifi-move: none refused", "nothing done" not in log, str(re.findall(r"A pressed on .*|A let go .*", log)))
+    expect("wifi-move: its row moved under some of them (else the case is not tested)", moved >= 3, str(moved))
 
 
 # ---- Bluetooth -------------------------------------------------------------------
@@ -196,6 +255,7 @@ def bt_env(tag, addr):
     return drop, {"BARE_APP_SIM_BT_DROP": addr, "BARE_APP_SIM_BT_DROP_FILE": drop}
 
 
+XBOX = "E4:17:D8:00:00:01"	# Xbox Wireless Controller, connected
 WH = "38:18:4C:00:00:02"	# WH-1000XM4, paired
 PIXEL = "B8:7B:C5:00:00:05"	# Pixel 7: asks to compare a code
 
@@ -215,6 +275,47 @@ def bt_forget():
     log, _ = run("bt-forget2", [("ctl", "open bluetooth", 1.5), ("seek", "WH-1000XM4"), "x wait:200",
                                 "x wait:400"], env)
     expect("bt-forget: X twice forgets it", "I bt: forget %s" % WH in log, "not forgotten")
+
+
+def bt_a():
+    drop, env = bt_env("ba", WH)
+    log, _ = run("bt-a", [("ctl", "open bluetooth", 1.5), ("seek", "WH-1000XM4"), ("raw", "a:2000"),
+                          ("sleep", 0.4), ("touch", drop), ("sleep", 2.6)], env)
+    expect("bt-a: A let go on a row now showing another: nothing done",
+           not re.search(r"I bt: (connect|disconnect|pair) ", log) and
+           "A pressed on %s, let go on " % WH in log, str(re.findall(r"I bt: (?:dis)?connect.*|A pressed on .*", log)))
+    os.unlink(drop)
+    log, _ = run("bt-a2", [("ctl", "open bluetooth", 1.5), ("seek", "WH-1000XM4"), "a wait:800"], env)
+    expect("bt-a: A on it connects it", "I bt: connect %s" % WH in log, "not connected")
+    # the only device goes: the focus falls on the switch
+    drop, env = bt_env("ba1", XBOX)
+    env["BARE_APP_SIM_BT_DEVS"] = "1"
+    log, _ = run("bt-a-switch", [("ctl", "open bluetooth", 1.5), ("seek", "Xbox"), ("raw", "a:2000"),
+                                 ("sleep", 0.4), ("touch", drop), ("sleep", 2.6)], env)
+    expect("bt-a: the only device gone under A: let go on the switch, nothing switched",
+           "action bt-enable" not in log and "let go on the switch: nothing done" in log and
+           not re.search(r"I bt: (connect|disconnect|pair) ", log),
+           str(re.findall(r"action bt-enable.*|A pressed on .*", log)))
+    os.unlink(drop)
+
+
+MOVER = "02:00:00:00:00:1C"	# Device 28, paired, made-up: under other paired ones
+
+
+def bt_move():
+    env = {"BARE_APP_SIM_BT_DEVS": "30", "BARE_APP_SIM_BT_CHURN": "1", "BARE_APP_SIM_BT_STAY": MOVER}
+    steps = [("ctl", "open bluetooth", 1.5), ("seek", "Device 28", 20)]
+    steps += ["a:%d wait:1400" % ms for ms in PRESSES]
+    log, _ = run("bt-move", steps, env)
+    done = re.findall(r"I bt: (connect|disconnect|pair) (\S+)", log)
+    moved = moves(log, "bt", MOVER)
+    print("bt-move: %d presses, %d done, the row moved under %d of them" % (len(PRESSES), len(done), moved))
+    expect("bt-move: every press connects or disconnects the device pressed on (%d of %d)" %
+           (len(done), len(PRESSES)), len(done) == len(PRESSES) and {a for _, a in done} == {MOVER} and
+           all(d == ("connect" if i % 2 == 0 else "disconnect") for i, (d, _) in enumerate(done)),
+           str(done[:6]) + " ...")
+    expect("bt-move: none refused", "nothing done" not in log, str(re.findall(r"A pressed on .*|A let go .*", log)))
+    expect("bt-move: its row moved under some of them (else the case is not tested)", moved >= 3, str(moved))
 
 
 def bt_pin():
@@ -289,7 +390,7 @@ scan)
 	echo $((n + 1)) > "$0.n"
 	if [ "$n" -ge 1 ]; then
 		sleep 1.5
-		printf 'entry\t/i/B\tfolder\tb\tGame B\t-\tnew\nentry\t/i/C\tfolder\tc\tGame C\t-\tnew\n'
+		printf 'entry\t/i/C\tfolder\tc\tGame C\t-\tnew\nentry\t/i/B\tfolder\tb\tGame B\t-\tnew\n'
 	else
 		printf 'entry\t/i/A\tfolder\ta\tGame A\t-\tnew\nentry\t/i/B\tfolder\tb\tGame B\t-\tnew\n'
 	fi;;
@@ -318,6 +419,26 @@ def install():
         else:
             expect("install-yes: control refused another entry", "entry 0 is not /i/A now: nothing done" in log,
                    "not refused")
+    # A held while the scan comes (A, B -> C, B): on B, whose row moves
+    # under C: asked about B; on A, gone: nothing asked
+    for case, keys, want in (("install-hold", "down wait:150", "Game B"), ("install-hold-gone", "", None)):
+        d = os.path.join(WORK, case + "-bin")
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(d)
+        gi = os.path.join(d, "game-install")
+        with open(gi, "w") as f:
+            f.write(FAKE_INSTALL)
+        os.chmod(gi, 0o755)
+        steps = [("ctl", "open install", 1.5)] + ([keys] if keys else []) + ["y wait:100", ("raw", "a:2600"),
+                                                                             ("sleep", 3.2)]
+        log, _ = run(case, steps, {"BARE_APP_GAME_INSTALL": gi})
+        asked = re.findall(r"D dialog: (.*)", log)
+        if want:
+            expect("%s: asked about the entry A went down on, its row moved" % case,
+                   len(asked) == 1 and want in asked[0] and "its row moved while held" in log, str(asked))
+        else:
+            expect("%s: the entry gone under A: nothing asked" % case,
+                   not asked and "A pressed on entry /i/A, let go on entry /i/C: nothing done" in log, str(asked))
 
 
 def update():
@@ -365,6 +486,73 @@ def update():
         else:
             expect("update-yes: control refused another file", re.search(r"update file 0 is not .*u-3.0.upd now", log),
                    "not refused")
+    # A held on 3.0 while the scan comes: 4.0 added over it (asked about
+    # 3.0, its row moved), or 3.0 gone (nothing asked)
+    for case, gone in (("update-hold", False), ("update-hold-gone", True)):
+        d = os.path.join(WORK, case + "-bin")
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(os.path.join(d, "upd"))
+        ab = os.path.join(d, "ab-state")
+        with open(ab, "w") as f:
+            f.write('#!/bin/sh\n[ -e "$0.slow" ] && sleep 1\n'
+                    'case "$1" in version) [ "$2" = a ] && echo 1.0;; *) echo running=a;; esac\n')
+        su = os.path.join(d, "system-update")
+        with open(su, "w") as f:
+            f.write('#!/bin/sh\necho "$*" >> "$0.calls"\n')
+        for p in (ab, su):
+            os.chmod(p, 0o755)
+        rel = os.path.join(d, "sdk-release")
+        with open(rel, "w") as f:
+            f.write("FIRMWARE=test\n")
+
+        def upd(version, d=d):
+            import io
+            import tarfile
+            ini = ("FIRMWARE=test\nVERSION=%s\n" % version).encode()
+            with tarfile.open(os.path.join(d, "upd", "u-%s.upd" % version), "w", format=tarfile.USTAR_FORMAT) as t:
+                info_ = tarfile.TarInfo("update.ini")
+                info_.size = len(ini)
+                t.addfile(info_, io.BytesIO(ini))
+
+        def change(d=d, ab=ab, gone=gone, upd=upd):
+            if gone:
+                os.unlink(os.path.join(d, "upd", "u-3.0.upd"))
+            upd("4.0")
+            open(ab + ".slow", "w").close()
+        upd("2.0")
+        upd("3.0")
+        env = {"BARE_APP_AB_STATE": ab, "BARE_APP_SYSTEM_UPDATE": su, "BARE_APP_SDK_RELEASE": rel,
+               "BARE_APP_UPDATE_DIRS": os.path.join(d, "upd")}
+        log, _ = run(case, [("ctl", "open update", 1.5), ("ctl", "back", 0.8), ("call", change),
+                            ("ctl", "open update", 0.4), ("raw", "a:2600"), ("sleep", 3.2)], env)
+        asked = re.findall(r"D dialog: (.*)", log)
+        if not gone:
+            expect("update-hold: asked about the file A went down on, its row moved",
+                   len(asked) == 1 and "3.0" in asked[0] and "its row moved while held" in log, str(asked))
+        else:
+            expect("update-hold-gone: the file gone under A: nothing asked",
+                   not asked and re.search(r"A pressed on file .*u-3.0.upd, let go on file .*u-4.0.upd: nothing done",
+                                           log), str(asked))
+
+
+def info():
+    d = os.path.join(WORK, "info-bin")
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    gi = os.path.join(d, "game-install")
+    with open(gi, "w") as f:
+        f.write("#!/bin/sh\n[ \"$1\" = scan ] && printf 'entry\\t/i/setup_x.exe\\tinstaller\\t-\\tSetup X\\t-\\t"
+                "installer\\n'\nexit 0\n")
+    os.chmod(gi, 0o755)
+    # A opens it, B closes it, A opens it again (were B nothing, that A
+    # would close it: one box)
+    log, _ = run("info", [("ctl", "open install", 1.5), "a wait:600", "b wait:600", "a wait:600"],
+                 {"BARE_APP_GAME_INSTALL": gi})
+    boxes = re.findall(r"D dialog: (.*)", log)
+    expect("info: the box asked", len(boxes) >= 1, str(boxes))
+    expect("info: its footer says B too", "D footer: B Close | A OK" in log,
+           str(re.findall(r"D footer: .*", log)[-4:]))
+    expect("info: B closes it, the screen stays (A opens it again)", len(boxes) == 2, str(len(boxes)))
 
 
 # ---- the Wi-Fi key's length ---------------------------------------------------------
@@ -510,8 +698,9 @@ def captions():
            any(sp == "at the switch" for _, sp in st), str(st[-3:]))
 
 
-ALL = {"wifi-forget": wifi_forget, "wifi-a": wifi_a, "bt-forget": bt_forget, "bt-pin": bt_pin,
-       "files-menu": files_menu, "files-rename": files_rename, "install": install, "update": update,
+ALL = {"wifi-forget": wifi_forget, "wifi-a": wifi_a, "wifi-move": wifi_move, "bt-forget": bt_forget,
+       "bt-a": bt_a, "bt-move": bt_move, "bt-pin": bt_pin,
+       "files-menu": files_menu, "files-rename": files_rename, "install": install, "update": update, "info": info,
        "wifi-key": wifi_key, "kb-notes": kb_notes, "captions": captions}
 for c in CASES or ALL:
     ALL[c]()
