@@ -45,11 +45,11 @@ enum tune_field {
 };
 
 /* The tuning panel in place of the middle buttons (hidden meanwhile):
- * between the D-pad and X Y A B, from the top down as far as its rows
- * need; the values move down under it when it is longer (two sticks)
- * (quarter cells) */
-#define TUNE_X 26
-#define TUNE_W 37
+ * between the D-pad and X Y A B, a quarter cell from each (not touching
+ * Y: B-2's recheck), from the top down as far as its rows need; the values
+ * move down under it when it is longer (two sticks) (quarter cells) */
+#define TUNE_X 25
+#define TUNE_W 38
 #define TEXT_Y 32		/* the values and the hint */
 
 #define LEFT_STICK  (GP_BIT(GP_AXIS_LX) | GP_BIT(GP_AXIS_LY))
@@ -89,11 +89,13 @@ static const struct {
 	int8_t x, y, w, h;
 	bool round;
 } spots[GP_COUNT] = {
-	/* the D-pad around 3.75 cells, X Y A B around 18.25: 1.75 cell buttons */
-	[GP_UP]    = { 12, 8, 7, 7, false },  [GP_DOWN]  = { 12, 22, 7, 7, false },
-	[GP_LEFT]  = { 5, 15, 7, 7, false },  [GP_RIGHT] = { 19, 15, 7, 7, false },
-	[GP_X]     = { 70, 8, 7, 7, true },   [GP_B]     = { 70, 22, 7, 7, true },
-	[GP_Y]     = { 63, 15, 7, 7, true },  [GP_A]     = { 77, 15, 7, 7, true },
+	/* the D-pad around 3.375 cells, X Y A B around 18.875 (the tuning
+	 * panel between them a quarter cell or more from each): 1.75 cell
+	 * buttons */
+	[GP_UP]    = { 10, 8, 7, 7, false },  [GP_DOWN]  = { 10, 22, 7, 7, false },
+	[GP_LEFT]  = { 3, 15, 7, 7, false },  [GP_RIGHT] = { 17, 15, 7, 7, false },
+	[GP_X]     = { 72, 8, 7, 7, true },   [GP_B]     = { 72, 22, 7, 7, true },
+	[GP_Y]     = { 65, 15, 7, 7, true },  [GP_A]     = { 79, 15, 7, 7, true },
 	/* the shoulders */
 	[GP_L2]    = { 0, 0, 10, 6, false },  [GP_L1]    = { 12, 0, 10, 6, false },
 	[GP_R1]    = { 66, 0, 10, 6, false }, [GP_R2]    = { 78, 0, 10, 6, false },
@@ -323,10 +325,8 @@ static void show_tune(struct input_test *t)
 				lv_snprintf(text, sizeof(text), "%d%%", (int)lrintf(v * 100));
 			ui_set_value(t->row_value[s][f], text, tune_changed(s, f));
 			lv_obj_set_state(t->row[s][f], LV_STATE_CHECKED, t->sel == s * TUNE_FIELDS + f);
-			/* blue, as a value that can be changed; white on the
-			 * picked row's blue */
-			lv_obj_set_style_text_color(t->row_value[s][f], t->sel == s * TUNE_FIELDS + f ?
-						    lv_color_white() : ui_value_color(UI_ROW_CHOICE), 0);
+			/* blue, as a value that can be changed, on the picked row too */
+			lv_obj_set_style_text_color(t->row_value[s][f], ui_value_color(UI_ROW_CHOICE), 0);
 			if (t->sel != s * TUNE_FIELDS + f)
 				continue;
 			/* two sticks' rows may not fit: the one picked in view
@@ -704,11 +704,17 @@ static void tune_panel(struct input_test *t, lv_obj_t *pad, int32_t q)
 			lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
 			lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
 			lv_obj_set_style_pad_hor(row, ui_px(4), 0);
-			lv_obj_set_style_pad_ver(row, ui_px(1), 0);
+			lv_obj_set_style_pad_ver(row, LV_MAX(ui_px(2), 2), 0);	/* the frame clear of the text */
 			lv_obj_set_style_pad_column(row, ui_px(4), 0);
+			/* the row picked: the focus's frame, as everywhere
+			 * (invariant 12), not a fill */
 			lv_obj_set_style_radius(row, ui_px(6), 0);
-			lv_obj_set_style_bg_color(row, UI_COLOR_ON, LV_STATE_CHECKED);
+			lv_obj_set_style_bg_color(row, lv_color_hex(0x232833), LV_STATE_CHECKED);
 			lv_obj_set_style_bg_opa(row, LV_OPA_COVER, LV_STATE_CHECKED);
+			lv_obj_set_style_outline_width(row, LV_MAX(ui_px(2), 2), LV_STATE_CHECKED);
+			lv_obj_set_style_outline_pad(row, -LV_MAX(ui_px(2), 2), LV_STATE_CHECKED);
+			lv_obj_set_style_outline_color(row, UI_COLOR_ACCENT, LV_STATE_CHECKED);
+			lv_obj_set_style_outline_opa(row, LV_OPA_COVER, LV_STATE_CHECKED);
 			lv_obj_set_scrollable(row, false);
 			name = lv_label_create(row);
 			lv_obj_set_style_text_font(name, UI_FONT_SMALL, 0);
@@ -769,9 +775,9 @@ static void *input_test_init(lv_obj_t *parent, lv_obj_t **root)
 	/* the sticks under the D-pad and X Y A B */
 	axes = input_axes_present();
 	if (axes & LEFT_STICK)
-		stick_box(t, pad, 15 * q - t->stick / 2, stick_y, &t->dot[0], t->edge[0]);
+		stick_box(t, pad, 13 * q - t->stick / 2, stick_y, &t->dot[0], t->edge[0]);
 	if (axes & RIGHT_STICK)
-		stick_box(t, pad, 73 * q - t->stick / 2, stick_y, &t->dot[1], t->edge[1]);
+		stick_box(t, pad, 75 * q - t->stick / 2, stick_y, &t->dot[1], t->edge[1]);
 	if (t->dot[0] || t->dot[1])
 		tune_panel(t, pad, q);
 
