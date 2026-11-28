@@ -44,7 +44,7 @@ TABLE = [
     ("Devices", ["Pad triggers", "Motion sensor", "Input test"]),
     ("Games", ["Controls at the start"]),
     ("Battery", []),
-    ("System", ["Language", "Date and time", "Platform"]),
+    ("System", ["Language", "Date and time", "Stress test", "Platform"]),
 ]
 
 
@@ -163,9 +163,23 @@ foot = re.findall(r"\] D footer: (.*)", log)
 expect("invariant 10: 35 FPS marked", "• 35 FPS" in values, "values %s" % values[-6:])
 expect("invariant 10: X back to 30 FPS, unmarked", "30 FPS" in values[values.index("• 35 FPS"):]
        if "• 35 FPS" in values else False, "values %s" % values[-6:])
-expect("invariant 10: X in the hints only while marked",
-       any(l.startswith("X Reset") for l in foot) and
-       any("FPS" not in l and l.startswith("B Back | ") for l in foot), "footers %s" % foot[-8:])
+# X exactly while the frame limit is marked: the footers in the order they
+# came, each after the value shown last (B-1's review: "any footer without
+# X" passed a mutation that always shows X)
+state, by_state = None, {"plain": [], "marked": [], "reset": []}
+for kind, text in re.findall(r"\] D (value|footer): (.*)", log):
+    if kind == "value":
+        if "FPS" in text:
+            state = "marked" if text.startswith("\u2022") else ("reset" if state == "marked" else "plain")
+        else:
+            state = None	# the controls' values: another screen
+    elif state and "Change" in text:
+        by_state[state].append(text)
+expect("invariant 10: X while the limit is marked", by_state["marked"] and
+       all(t.startswith("X Reset") for t in by_state["marked"]), "%s" % by_state["marked"])
+expect("invariant 10: no X before it is changed, none after X",
+       by_state["reset"] and all(not t.startswith("X ") for t in by_state["plain"] + by_state["reset"]),
+       "plain %s, reset %s" % (by_state["plain"][-2:], by_state["reset"][-2:]))
 expect("invariant 10: a control moved is marked", any(v.startswith("• ") and "FPS" not in v for v in values),
        "values %s" % values[-6:])
 
@@ -173,8 +187,12 @@ expect("invariant 10: a control moved is marked", any(v.startswith("• ") and "
 cp = ("Привет, мир!\r\nСтрока два: Ёё № «кавычки» — тире\n").encode("cp1251") + \
      bytes(b for b in range(0x80, 0x100) if b != 0x98) + b"\n"
 latin = "caf\xe9 na\xefve r\xe9sum\xe9\n".encode("latin-1")
+utf = "Привет, мир\n".encode("utf-8")
 log, files = run([("ctl", "open files"), "down wait:300 a wait:1200 f1:100 wait:1500 b wait:800",
-                  "down wait:300 a wait:1200"], home_files={"a1251.txt": cp, "b-latin1.txt": latin})
+                  "down wait:300 a wait:1200", "down wait:300 a wait:1200"],
+                 home_files={"a1251.txt": cp, "b-latin1.txt": latin, "c-utf8.txt": utf})
+expect("B11 (review): the UTF-8 file says UTF-8 in the title", "title: c-utf8.txt  (UTF-8)" in log,
+       "no encoding in the title")
 expect("B11: the CP1251 file opened as CP1251", "a1251.txt (CP1251)" in log, "not opened as CP1251")
 expect("B11: saved unchanged: the same bytes", files.get("a1251.txt") == cp,
        "%d bytes, was %d" % (len(files.get("a1251.txt", b"")), len(cp)))
@@ -182,6 +200,17 @@ expect("B11: it was saved", "files: save" in log or "save:" in log, "no save in 
 expect("B11: the Latin-1 file not opened, said why", "b-latin1.txt: not UTF-8 nor CP1251" in log,
        "opened or nothing said")
 expect("B11: the Latin-1 file untouched", files.get("b-latin1.txt") == latin, "changed")
+
+# B-1's review: what is not Windows-1251 is not opened as it (each one
+# alone in a folder: A opens it)
+OTHERS = {"koi8": "Привет, мир! Строка два.\n".encode("koi8-r"),
+          "cp866": "Привет, мир! Строка два.\n".encode("cp866"),
+          "latin3": "Le caf\xe9\xe9\xe9 est tr\xe8s bon\n".encode("latin-1"),
+          "short1251": "Да\n".encode("cp1251")}
+for name, data in OTHERS.items():
+    log, files = run([("ctl", "open files"), "down wait:300 a wait:1200"], home_files={name + ".txt": data})
+    expect("B11 (review): %s not opened, said why" % name, "%s.txt: not UTF-8 nor CP1251" % name in log and
+           "(CP1251)" not in log, "opened as CP1251 or nothing said")
 
 # 5. B12: one order of the hints; the quick menu over home built again
 

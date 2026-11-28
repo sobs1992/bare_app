@@ -38,6 +38,23 @@ failures = []
 cases = 0
 
 
+def bench_copy():
+    """the stress test with a stub (the fake game) in place of bare_app_bench:
+    a copy of bare_app beside it (game_proc_sibling()); None without one"""
+    with open(BARE_APP, "rb") as f:
+        if b"bare_app_bench" not in f.read():
+            return None
+    d = os.path.join(os.path.dirname(os.path.abspath(WORK)), os.path.basename(WORK) + "-bench")
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    shutil.copy(BARE_APP, os.path.join(d, "bare_app"))
+    shutil.copy(FAKE, os.path.join(d, "bare_app_bench"))
+    return os.path.join(d, "bare_app")
+
+
+BENCH = bench_copy()
+
+
 def make_games(games):
     """games: [(dir, name, env dict, extra ini lines)]"""
     root = os.path.join(WORK, "games")
@@ -63,7 +80,7 @@ def script_ms(words):
     return ms
 
 
-def run(games, steps):
+def run(games, steps, bare_app=None):
     """steps: script words, ("ctl", line), ("sleep", s); the log and the state"""
     global cases
     cases += 1
@@ -84,7 +101,7 @@ def run(games, steps):
     env.pop("BARE_APP_SHOT", None)
     logpath = os.path.join(WORK, "log")
     with open(logpath, "w") as log:
-        p = subprocess.Popen([BARE_APP, "--platform", "pc-mem", "-v"], stdin=subprocess.PIPE,
+        p = subprocess.Popen([bare_app or BARE_APP, "--platform", "pc-mem", "-v"], stdin=subprocess.PIPE,
                              stdout=log, stderr=log, env=env)
         for _ in range(100):
             if os.path.exists(env["BARE_APP_CTL"]):
@@ -197,8 +214,19 @@ closed_well("quick menu, B then Close", log, state, saved=save())
 # 4. F6 held over a game: nothing closes, nothing is said
 log, state = run(G, [START, "f6:2300 wait:800", "b wait:1500"])
 expect("F6 held over a game: no close", count(log, "closing the game") == 0, "it closed")
-expect("F6 held over a game: the game went on (B ended it itself)", "exit status 0" in log,
-       "the game did not get B after the hold")
+# B after the hold reached the game, which ended by itself: no close, no
+# game left when the test looks (bare_app still running; B-1's review:
+# "exit status 0" is logged by bare_app's own end too)
+expect("F6 held over a game: the game went on (B ended it itself)",
+       state is not None and state.get("running") is None and count(log, "closing the game") == 0,
+       "state %s" % state)
+
+# 4b. X on another game's tile while one is minimised: nothing (B-1's review)
+G2 = G + [("g01", "Game 01", {}, "")]
+log, state = run(G2, [START, MINIMISE, "right wait:300 x wait:800"])
+expect("X on another tile, one minimised: no question", count(log, "D dialog:") == 0, "a dialog was asked")
+expect("X on another tile, one minimised: it still runs", state is not None and state.get("running") == "g00",
+       "state %s" % state)
 
 # 5. a game deaf to SIGTERM: killed after its stop_wait, the tile ordinary
 GH = [("g00", "Game 00", {"FAKE_GAME_HANG": "1"}, "stop_wait = 800\n")]
@@ -257,6 +285,63 @@ expect("another game: the minimised one closed the one way", count(log, "closing
        "fake: SIGTERM, saving" in log.split("main: signal 15")[0], "not closed by view_game_close()")
 expect("another game: the other one runs", state is not None and state.get("running") == "g01",
        "state %s" % state)
+
+# 13. the task manager's question when the game ends under it (closed by
+# the FIFO): it goes, its Close then closes nothing (B-1's review)
+log, state = run(G2, [START, MINIMISE, ("ctl", "open tasks"), ("sleep", 1.0), "y wait:700",
+                      ("ctl", "quit-game"), ("sleep", 1.0), "down wait:300 a wait:1500"])
+expect("task manager: the question goes with the game", "D dialog: taken away" in log, "it stayed")
+expect("task manager: one close only (the FIFO's)", count(log, "closing the game") == 1,
+       "%d closes" % count(log, "closing the game"))
+
+# 14. a game started before home has its tiles (the FIFO at once): the
+# quick menu's Close asks over home and closes it
+log, state = run(G, [("ctl", "launch Game 00"), ("sleep", 1.0), QUICK_CLOSE, CLOSE])
+closed_well("started before home, quick menu Close", log, state, saved=save())
+
+# 15. home built again under the question (the FIFO's reload): one question,
+# Close closes
+log, state = run(G, [START, "f6:100 wait:700 up wait:300 up wait:300 a wait:200", ("ctl", "reload"),
+                     ("sleep", 1.5), CLOSE])
+closed_well("home built again, quick menu Close", log, state, saved=save())
+
+# 17. Right held into the quick menu over a game (B-1's review): the game
+# lets go of it when the menu comes, the menu gets none of it (no repeats
+# changing a value), its release is nobody's
+log, state = run(G, [START, ("ctl", "press right"), ("sleep", 0.4), "f6:100 wait:1500", ("ctl", "release right"),
+                     ("sleep", 0.5), "b wait:800"])
+downs, ups = count(log, "fake: button 3 down"), count(log, "fake: button 3 up")
+expect("Right held into the quick menu: the game let go of it", downs >= 1 and ups == downs,
+       "%d down, %d up" % (downs, ups))
+expect("Right held into the quick menu: nothing changed there", "action set-brightness" not in log and
+       "action set-volume" not in log, "a value changed")
+
+# 16. a program without a tile (the stress test, a stub in its place): the
+# quick menu's Close asks over the screen it was started from, Cancel
+# back to it, Close closes; nothing is asked later over another game
+if BENCH:
+    bench_steps = [("ctl", "open settings"), "down wait:200 " * 7 + "right wait:300", None]
+    log, _ = run(G2, bench_steps[:2], bare_app=BENCH)
+    rows = re.findall(r"\] D settings: rows of System: (.*)", log)
+    sys_rows = rows[-1].split(" | ") if rows else []
+    if "Stress test" in sys_rows:
+        to_bench = "down wait:200 " * sys_rows.index("Stress test") + "a wait:2000"
+        log, state = run(G2, bench_steps[:2] + [to_bench, QUICK_CLOSE, "b wait:1500", QUICK_CLOSE, CLOSE,
+                                                 ("ctl", "back"), ("ctl", "back"), ("sleep", 1.0),
+                                                 "right wait:300 a wait:1500", MINIMISE, ("sleep", 1.5)],
+                         bare_app=BENCH)
+        expect("stress test: the quick menu's question asked twice", count(log, "D dialog: Close") == 2,
+               "%d dialogs" % count(log, "D dialog: Close"))
+        expect("stress test: Cancel back to it", re.search(r"\] I view: \S+ back", log) is not None,
+               "not back")
+        expect("stress test: closed once", count(log, "closing the game (minimised)") == 1,
+               "%d closes" % count(log, "closing the game"))
+        expect("stress test: nothing asked over the next game", count(log, "D dialog:") == 2,
+               "%d dialogs in all" % count(log, "D dialog:"))
+    else:
+        expect("stress test: its row in System", False, "rows %s" % sys_rows)
+else:
+    print("stress test: this build has none (CONFIG_GAME_BENCH): not run")
 
 shutil.rmtree(WORK, ignore_errors=True)
 print("%d runs" % cases)

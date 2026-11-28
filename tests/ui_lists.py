@@ -48,6 +48,9 @@ def setup():
     for i in range(30):
         with open(os.path.join(home, "file%02d.txt" % i), "w") as f:
             f.write("x\n")
+    # a name longer than a panel's row (cut with dots there)
+    with open(os.path.join(home, "a file with a name far too long for one row of a panel.txt"), "w") as f:
+        f.write("x\n")
     os.makedirs(os.path.join(home, "sub"))
     with open(os.path.join(home, "sub", "pic.png"), "wb") as f:
         f.write(b"\x89PNG")
@@ -55,7 +58,9 @@ def setup():
         d = os.path.join(WORK, "games", "g%02d" % i)
         os.makedirs(d)
         with open(os.path.join(d, "game.ini"), "w") as f:
-            f.write("name = Game %02d\nexe = %s\n" % (i, FAKE))
+            # the third a title too long for a header, a tile, a dialog
+            f.write("name = %s\nexe = %s\n" % ("Game %02d" % i if i < 2 else
+                                                "Game 02: The Very Long Title of a Game, Its Subtitle", FAKE))
 
 
 def keys(word, n):
@@ -121,13 +126,14 @@ def script_ms(words):
     return ms
 
 
-def scene(platform, name, screen, steps, bar, env=None):
+def scene(platform, name, screen, steps, bar, env=None, cats_all=False):
     """bar: the list is longer than its window here (the bar must show);
-    env: more variables (the simulator's networks and devices)"""
+    env: more variables (the simulator's networks and devices); cats_all:
+    every category of the settings was opened (the scene cannot shrink)"""
     if os.environ.get("UI_LISTS_ONLY") and os.environ["UI_LISTS_ONLY"] not in name:
         return
     for lang in LANGS:
-        one(platform, lang, name, screen, steps, bar, env)
+        one(platform, lang, name, screen, steps, bar, env, cats_all)
 
 
 def rank(button):
@@ -145,9 +151,17 @@ def rank(button):
     return 2
 
 
-def one(platform, lang, name, screen, steps, bar, env=None):
+CATEGORIES = 8	# ui_settings.py's TABLE: Wi-Fi ... System
+
+
+def one(platform, lang, name, screen, steps, bar, env=None, cats_all=False):
     platform_lang = "%s %s" % (platform, lang)
     log = run(platform, lang, steps, env)
+    if cats_all:
+        seen = set(re.findall(r"\] D settings: rows of ([^:]+):", log))
+        if len(seen) < CATEGORIES:
+            failures.append("%s %s: %d categories measured of %d: %s" % (platform_lang, name, len(seen),
+                                                                         CATEGORIES, sorted(seen)))
     for line in set(re.findall(r"\] D footer: (.*)", log)):
         ranks = [rank(h.split(" ")[0]) for h in line.split(" | ") if h]
         if ranks != sorted(ranks):
@@ -169,10 +183,19 @@ def one(platform, lang, name, screen, steps, bar, env=None):
 setup()
 for pf in PLATFORMS:
     big = pf != "pc-mem"
+    # every category: into its rows, down and up, B back to the
+    # categories (Left on a slider would change it: B-1's review), the next
     cats = []
     for i in range(8):
-        cats += ["right wait:200", keys("down", 14), keys("up", 14), "left wait:200", "down wait:200"]
-    scene(pf, "settings", "settings", [("ctl", "open settings")] + cats, True)
+        cats += ["right wait:200", keys("down", 14), keys("up", 14), "b wait:200", "down wait:200"]
+    scene(pf, "settings", "settings", [("ctl", "open settings")] + cats, True, cats_all=True)
+    # long values (B-1's review: a value cut to its first line): the
+    # device's model, the adapter's, a network's name, a device's; the
+    # System's last item with information after it on 480x320
+    LONG = {"BARE_APP_SIM_MODEL": "ODROID-GO Advance Black Edition",
+            "BARE_APP_SIM_BT_MODEL": "Realtek Semiconductor Corp. 802.11ax WLAN Adapter",
+            "BARE_APP_SIM_WIFI_LONG": "1", "BARE_APP_SIM_BT_LONG": "1"}
+    scene(pf, "settings, long values", "settings", [("ctl", "open settings")] + cats, True, LONG, cats_all=True)
     scene(pf, "quick menu", "settings", [("ctl", "open settings"), "f6:100 wait:400", keys("down", 10),
                                          keys("up", 10)], not big)
     scene(pf, "quick menu over a game", "game", [("ctl", "launch Game 01"), ("sleep", 1.0), "f6:100 wait:400",
