@@ -4535,6 +4535,21 @@ static void test_game_labels(void)
 	CHECK(game_control_by_name("rstick") == GAME_STICK_RIGHT && game_control_by_name("L1") == GP_L1 &&
 	      game_control_by_name("vol+") < 0);
 
+	/* a recipe with [labels] only: shown in Russian too (B-2's review 16) */
+	f = fopen(path, "w");
+	CHECK(f != NULL);
+	if (f) {
+		fputs("name = Knights\nexe = game.exe\n[keys]\nstick = arrows\n[labels]\na = attack\n", f);
+		fclose(f);
+	}
+	CHECK(game_entries(&game_wine, true) == 1);
+#ifdef CONFIG_LANG_RU
+	i18n_set("ru");
+	CHECK(!strcmp(game_control_label(g, GP_A, NULL), "attack"));		/* [labels]: no [labels.ru] */
+	CHECK(!strcmp(game_control_label(g, GAME_STICK_LEFT, NULL), "стрелки"));	/* [keys] as before */
+	i18n_set("en");
+#endif
+
 	unlink(path);
 	snprintf(path, sizeof(path), "%s/knights", root);
 	rmdir(path);

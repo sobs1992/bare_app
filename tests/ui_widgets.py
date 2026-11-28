@@ -25,7 +25,7 @@ The components of the plan's stage B-2 (docs/ARCHITECTURE.md "Сетка
      "decode:"; before, LVGL's 4 MB cache held 17 of 30 and decoded them
      again on every pass).
 
-usage: ui_widgets.py BARE_APP FAKE_GAME WORKDIR [part...]   (part: notes messages kb pad covers)
+usage: ui_widgets.py BARE_APP FAKE_GAME WORKDIR [part...]   (part: notes messages kb pad recipes covers)
 UI_WIDGETS_KEEP=1 keeps WORKDIR and the logs.
 """
 import os
@@ -39,7 +39,7 @@ import time
 import uicheck
 
 BARE_APP, FAKE, WORK = sys.argv[1:4]
-PARTS = sys.argv[4:] or ["notes", "messages", "kb", "pad", "covers"]
+PARTS = sys.argv[4:] or ["notes", "messages", "kb", "pad", "covers"]	# recipes: ctest ui_recipes
 PLATFORMS = ["pc-mem", "pc-wide"]
 LANGS = ["ru", "en"]
 failures = []
@@ -57,7 +57,8 @@ def script_ms(words):
     return ms
 
 
-def run(platform, lang, steps, games=None, home_files=None, env_extra=None, tag="run", allow=(), wine=None):
+def run(platform, lang, steps, games=None, home_files=None, env_extra=None, tag="run", allow=(), wine=None,
+        wine_ini=None, native_ini=None):
     """games: {dir: ini text, or (ini text, cover PNG bytes)}; home_files:
     {name: bytes}; returns the log and HOME's files and directories"""
     work = os.path.join(WORK, tag)
@@ -79,7 +80,15 @@ def run(platform, lang, steps, games=None, home_files=None, env_extra=None, tag=
         if cover:
             with open(os.path.join(gdir, d, "cover.png"), "wb") as f:
                 f.write(cover)
+    for d, ini in (native_ini or {}).items():	# a recipe's game.ini as it is
+        os.makedirs(os.path.join(gdir, d), exist_ok=True)
+        with open(os.path.join(gdir, d, "game.ini"), "w") as f:
+            f.write(ini)
     wdir = os.path.join(work, "wine")
+    for d, ini in (wine_ini or {}).items():	# a recipe's wine.ini as it is
+        os.makedirs(os.path.join(wdir, d), exist_ok=True)
+        with open(os.path.join(wdir, d, "wine.ini"), "w") as f:
+            f.write(ini)
     for d, (ini, cover, cover_at) in (wine or {}).items():
         os.makedirs(os.path.join(wdir, d, os.path.dirname(cover_at)), exist_ok=True)
         with open(os.path.join(wdir, d, "wine.ini"), "w") as f:
@@ -93,7 +102,7 @@ def run(platform, lang, steps, games=None, home_files=None, env_extra=None, tag=
         "BARE_APP_CTL": os.path.join(work, "ctl"),
         "BARE_APP_NATIVE_DIRS": gdir,
         "BARE_APP_NATIVE_DATA": os.path.join(work, "data"),
-        "BARE_APP_WINE_GAMES": wdir if wine else os.path.join(work, "none"),
+        "BARE_APP_WINE_GAMES": wdir if wine or wine_ini else os.path.join(work, "none"),
         "BARE_APP_LANG": lang,
     })
     env.update(uicheck.ENV)
@@ -555,6 +564,42 @@ def pad():
             log, _ = run(pf, lang, ["lx=0 ly=0", ("sleep", 2.5), "y wait:900 a wait:900"],
                          games={"pad": PAD_GAME}, tag="pad1-%s-%s" % (pf, lang))
             expect(name + ": one stick: its shape", "padmap: one stick" in log, "not the one-stick shape")
+
+
+# ---- 3b. the controls of every game of the repository ---------------------------
+#
+# Each recipe of the SDK's games (wine.ini, game.ini) and the port's Pirates!
+# as a game of its own, and the built-in ones: its controls opened, every row
+# walked down, on both grids and in both languages; the check (uicheck) fails
+# on a row's name cut, a drawn label out of its place or broken in a word
+# (B-2's review 4: the list's names are never cut, a label is in two lines
+# before its dots)
+
+SDK_GAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "games")
+
+
+def recipes():
+    import glob
+    wine, native = {}, {}
+    for ini in sorted(glob.glob(os.path.join(SDK_GAMES, "*", "overlay", "*.ini")) +
+                      [os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ports", "wine", "wine.ini")]):
+        folder = os.path.basename(os.path.dirname(os.path.dirname(ini))) if "/overlay/" in ini else "pirates"
+        text = open(ini, encoding="utf-8", errors="replace").read()
+        (wine if ini.endswith("wine.ini") else native)[folder] = text
+    if not wine:
+        expect("recipes: the SDK's games found", False, SDK_GAMES)
+        return
+    folders = sorted(wine) + sorted(native) + ["doom", "homm3", "halflife"]
+    for pf in PLATFORMS:
+        for lang in LANGS:
+            steps = [("sleep", 2.0)]
+            for f in folders:
+                steps += [("ctl", "options %s" % f, 1.0), "a wait:900", "down wait:50 " * 32,
+                          ("ctl", "back", 0.4), ("ctl", "back", 0.6)]
+            log, _ = run(pf, lang, steps, tag="recipes-%s-%s" % (pf, lang), wine_ini=wine, native_ini=native)
+            opened = len(re.findall(r"\] D padmap: (?:two sticks|one stick)", log))
+            expect("recipes %s %s: the controls of every game opened" % (pf, lang), opened >= len(folders) - 3,
+                   "%d of %d" % (opened, len(folders)))
 
 
 # ---- 4. the library's covers ------------------------------------------------------

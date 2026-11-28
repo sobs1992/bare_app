@@ -366,7 +366,7 @@ for f in fonts/*.c; do cmp \"$f\" \"$1/$(basename $f)\" || exit 1; done && echo 
 		target_link_libraries(text_enc PRIVATE bare_app_core m)
 		add_test(NAME text_enc
 			COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/text_enc.py
-				$<TARGET_FILE:text_enc> ${CMAKE_CURRENT_BINARY_DIR}/text_enc)
+				$<TARGET_FILE:text_enc> ${CMAKE_CURRENT_BINARY_DIR}/text_enc.work)
 	endif()
 	if(MP2_HEADERS)	# the Layer II encoder is there to test (the machine's libavcodec)
 		target_compile_definitions(test_core PRIVATE HAVE_MP2_TEST=1)
@@ -478,6 +478,12 @@ for f in fonts/*.c; do cmp \"$f\" \"$1/$(basename $f)\" || exit 1; done && echo 
 					$<TARGET_FILE:bare_app> $<TARGET_FILE:fake_game>
 					${CMAKE_CURRENT_BINARY_DIR}/ui_widgets)
 			set_tests_properties(ui_widgets PROPERTIES TIMEOUT 1500)
+			# the controls of every game of the SDK's repository (B-2's review 4)
+			add_test(NAME ui_recipes
+				COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/ui_widgets.py
+					$<TARGET_FILE:bare_app> $<TARGET_FILE:fake_game>
+					${CMAKE_CURRENT_BINARY_DIR}/ui_recipes recipes)
+			set_tests_properties(ui_recipes PROPERTIES TIMEOUT 1800)
 			# a row's entity (B-2's review 1): what is done is done to what it showed
 			add_test(NAME ui_rows
 				COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/ui_rows.py

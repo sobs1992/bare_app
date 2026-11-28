@@ -270,17 +270,26 @@ static void native_info(int i, struct game_info *gi)
 	gi->cover = g->cover[0] ? g->cover : NULL;
 }
 
-/* [labels] of game.ini, [labels.ru] in Russian; a control [labels.ru]
- * does not name: its [labels] (a recipe with [labels] only shows them in
- * Russian too, B-2's review 16) */
+/* Whether a game's labels have a Russian section at all */
+static bool has_ru(const char (*ru)[64])
+{
+	for (int c = 0; c < GAME_CONTROLS; c++)
+		if (ru[c][0])
+			return true;
+	return false;
+}
+
+/* [labels] of game.ini, [labels.ru] in Russian; a recipe without
+ * [labels.ru] shows its [labels] in Russian too (B-2's review 16) */
 static const char *native_label(int i, int c, const struct platform *pf)
 {
-	int ru = !strncmp(i18n_lang(), "ru", 2);
+	int ru;
 
 	(void)pf;
 	if (i < 0 || i >= count || c < 0 || c >= GAME_CONTROLS)
 		return NULL;
-	return found[i].labels[ru][c][0] ? found[i].labels[ru][c] : found[i].labels[0][c];
+	ru = !strncmp(i18n_lang(), "ru", 2) && has_ru(found[i].labels[1]);
+	return found[i].labels[ru][c];
 }
 
 /* path of the game: as it is if absolute, else in the ini's directory */

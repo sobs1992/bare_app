@@ -274,7 +274,7 @@ static void wine_info(int i, struct game_info *gi)
 
 /*
  * What a control does, for the controls screen: [labels] (or [labels.ru]
- * in Russian, else [labels] there too) of wine.ini, else what [keys] makes of it ("Enter+Q", "left
+ * in Russian; a recipe without [labels.ru]: [labels] there too) of wine.ini, else what [keys] makes of it ("Enter+Q", "left
  * click", "mouse"), with the defaults bare_app_wine uses for what [keys]
  * leaves out (wine_defaults.h). NULL: nothing by default.
  */
@@ -395,10 +395,16 @@ static const char *wine_label(int i, int c, const struct platform *pf)
 	if (i < 0 || i >= count || c < 0 || c >= GAME_CONTROLS)
 		return NULL;
 	g = &found[i];
+	if (ru) {	/* no [labels.ru] at all: [labels] in Russian too (B-2's review 16) */
+		int k;
+
+		for (k = 0; k < GAME_CONTROLS && !g->labels[1][k][0]; k++)
+			;
+		if (k == GAME_CONTROLS)
+			ru = 0;
+	}
 	if (g->labels[ru][c][0])
 		return g->labels[ru][c];
-	if (g->labels[0][c][0])	/* not in [labels.ru]: [labels] (B-2's review 16) */
-		return g->labels[0][c];
 	if (c >= GAME_STICK_LEFT)
 		stick_text(g, c, shown[c], sizeof(shown[c]));
 	else if (c <= GP_RIGHT && !strcasecmp(g->dpad, "mouse"))
