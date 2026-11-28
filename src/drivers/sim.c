@@ -62,7 +62,15 @@ const struct hal_mixer_ops mixer_sim = {
 
 /* ---- Wi-Fi: made-up networks, answers after a short delay -------------- */
 
+/*
+ * The networks: seven of all kinds; BARE_APP_SIM_WIFI_NETS=N (0..30) N
+ * made up instead (the first one saved and joined), with
+ * BARE_APP_SIM_WIFI_LONG=1 names too long for a row; with
+ * BARE_APP_SIM_WIFI_CHURN=1 every scan changes the list while it is shown
+ * (the signals move, a network goes and the one gone before comes back).
+ */
 #define SIM_NETS 7	/* more than a screen holds */
+#define SIM_NETS_MAX 30
 #define SCAN_MS 600
 #define CONNECT_MS 1200
 
@@ -80,7 +88,12 @@ struct wsim {
 	int tfd;
 	bool on;
 	struct hal_wifi_status st;
-	bool saved[SIM_NETS];
+	struct hal_wifi_net nets[SIM_NETS_MAX];
+	int count;
+	bool saved[SIM_NETS_MAX];
+	bool churn;
+	int gone;		/* churn: the network out of range now, -1 none */
+	unsigned scans;
 	enum { IDLE, SCANNING, JOINING } pending;
 	bool key_right;
 	uint32_t events;
@@ -93,12 +106,12 @@ static void arm(struct wsim *s, int ms)
 	timerfd_settime(s->tfd, 0, &t, NULL);
 }
 
-static int find(const char *ssid)
+static int find(const struct wsim *s, const char *ssid)
 {
 	int i;
 
-	for (i = 0; i < SIM_NETS; i++)
-		if (!strcmp(sim_nets[i].ssid, ssid))
+	for (i = 0; i < s->count; i++)
+		if (!strcmp(s->nets[i].ssid, ssid))
 			return i;
 	return -1;
 }
@@ -106,6 +119,9 @@ static int find(const char *ssid)
 static void *wsim_open(const void *params)
 {
 	struct wsim *s;
+	const char *n = getenv("BARE_APP_SIM_WIFI_NETS");
+	bool lng = getenv("BARE_APP_SIM_WIFI_LONG") && *getenv("BARE_APP_SIM_WIFI_LONG") == '1';
+	int i;
 
 	(void)params;
 	if (getenv("BARE_APP_SIM_NO_WIFI"))
@@ -119,9 +135,44 @@ static void *wsim_open(const void *params)
 		return NULL;
 	}
 	s->on = true;
-	s->saved[0] = true;
-	s->st = (struct hal_wifi_status){ HAL_WIFI_CONNECTED, "Home", "192.168.1.23" };
+	s->gone = -1;
+	s->churn = getenv("BARE_APP_SIM_WIFI_CHURN") && *getenv("BARE_APP_SIM_WIFI_CHURN") == '1';
+	if (n) {
+		s->count = CLAMP(atoi(n), 0, SIM_NETS_MAX);
+		for (i = 0; i < s->count; i++) {
+			struct hal_wifi_net *w = &s->nets[i];
+
+			snprintf(w->ssid, sizeof(w->ssid), lng ? "A rather long network name %02d" :
+				 "Network %02d", i + 1);
+			w->signal = 95 - i * 90 / SIM_NETS_MAX;
+			w->secured = i % 4 != 2;
+		}
+	} else {
+		s->count = SIM_NETS;
+		memcpy(s->nets, sim_nets, sizeof(sim_nets));
+	}
+	if (s->count) {
+		s->saved[0] = true;
+		s->st = (struct hal_wifi_status){ HAL_WIFI_CONNECTED, "", "192.168.1.23" };
+		snprintf(s->st.ssid, sizeof(s->st.ssid), "%s", s->nets[0].ssid);
+	} else {
+		s->st = (struct hal_wifi_status){ HAL_WIFI_DISCONNECTED, "", "" };
+	}
 	return s;
+}
+
+static int wsim_scan(void *h);
+
+/* churn: the signals move, one network goes out of range, the one gone comes back */
+static void churn(struct wsim *s)
+{
+	int i;
+
+	s->scans++;
+	for (i = 0; i < s->count; i++)
+		s->nets[i].signal = CLAMP(s->nets[i].signal + ((int)((s->scans + (unsigned)i) % 5) - 2) * 7, 3, 99);
+	if (s->count > 2)
+		s->gone = s->gone < 0 ? 1 + (int)(s->scans % (unsigned)(s->count - 1)) : -1;
 }
 
 static int wsim_fd(void *h)
@@ -139,10 +190,23 @@ static uint32_t wsim_process(void *h)
 		return 0;
 	if (s->pending == SCANNING) {
 		s->events |= HAL_WIFI_EV_SCAN;
+		if (s->churn) {
+			/* and again, as a supplicant scanning by itself */
+			churn(s);
+			s->pending = IDLE;
+			wsim_scan(s);
+			ev = s->events;
+			s->events = 0;
+			return ev;
+		}
 	} else if (s->pending == JOINING && s->key_right) {
+		int i = find(s, s->st.ssid);
+
+		if (i < 0)
+			i = 0;
 		s->st.link = HAL_WIFI_CONNECTED;
-		snprintf(s->st.ip, sizeof(s->st.ip), "192.168.1.%d", 20 + find(s->st.ssid));
-		s->saved[find(s->st.ssid)] = true;
+		snprintf(s->st.ip, sizeof(s->st.ip), "192.168.1.%d", 20 + i % SIM_NETS_MAX);
+		s->saved[i] = true;
 		s->events |= HAL_WIFI_EV_STATUS;
 	} else if (s->pending == JOINING) {
 		s->st = (struct hal_wifi_status){ HAL_WIFI_DISCONNECTED, "", "" };
@@ -178,13 +242,15 @@ static int wsim_scan(void *h)
 static int wsim_networks(void *h, struct hal_wifi_net *nets, int max)
 {
 	struct wsim *s = h;
-	int i, n = MIN(max, SIM_NETS);
+	int i, n = 0;
 
 	if (!s->on)
 		return 0;
-	for (i = 0; i < n; i++) {
-		nets[i] = sim_nets[i];
-		nets[i].saved = s->saved[i];
+	for (i = 0; i < s->count && n < max; i++) {
+		if (i == s->gone)
+			continue;
+		nets[n] = s->nets[i];
+		nets[n++].saved = s->saved[i];
 	}
 	return n;
 }
@@ -192,11 +258,11 @@ static int wsim_networks(void *h, struct hal_wifi_net *nets, int max)
 static int wsim_connect(void *h, const char *ssid, const char *key)
 {
 	struct wsim *s = h;
-	int i = find(ssid);
+	int i = find(s, ssid);
 
 	if (i < 0 || !s->on || (key && strlen(key) < 8))
 		return -1;
-	s->key_right = !sim_nets[i].secured || (key ? !strncmp(key, "pass", 4) : s->saved[i]);
+	s->key_right = !s->nets[i].secured || (key ? !strncmp(key, "pass", 4) : s->saved[i]);
 	s->st = (struct hal_wifi_status){ HAL_WIFI_CONNECTING, "", "" };
 	snprintf(s->st.ssid, sizeof(s->st.ssid), "%s", ssid);
 	s->pending = JOINING;
@@ -207,7 +273,7 @@ static int wsim_connect(void *h, const char *ssid, const char *key)
 static int wsim_forget(void *h, const char *ssid)
 {
 	struct wsim *s = h;
-	int i = find(ssid);
+	int i = find(s, ssid);
 
 	if (i < 0)
 		return -1;
@@ -227,9 +293,9 @@ static int wsim_set_enabled(void *h, bool on)
 	s->on = on;
 	s->st = (struct hal_wifi_status){ HAL_WIFI_DISCONNECTED, "", "" };
 	s->pending = IDLE;
-	for (i = 0; on && i < SIM_NETS; i++)
+	for (i = 0; on && i < s->count; i++)
 		if (s->saved[i])	/* like a supplicant: back to a saved network */
-			return wsim_connect(s, sim_nets[i].ssid, NULL);
+			return wsim_connect(s, s->nets[i].ssid, NULL);
 	return 0;
 }
 
@@ -284,6 +350,7 @@ static const struct {
 
 struct bsim {
 	int tfd;
+	int count;		/* of bsim_devs[] there */
 	bool adapter, powered, discovering, found;
 	struct hal_bt_dev devs[BT_SIM_DEVS];
 	int busy;		/* index being paired or connected, -1 none */
@@ -307,7 +374,7 @@ static int bsim_find(struct bsim *s, const char *addr)
 {
 	int i;
 
-	for (i = 0; i < BT_SIM_DEVS; i++)
+	for (i = 0; i < s->count; i++)
 		if (!strcmp(s->devs[i].addr, addr))
 			return i;
 	return -1;
@@ -332,11 +399,18 @@ static void *bsim_open(const void *params)
 	s->adapter = !getenv("BARE_APP_SIM_BT_NO_ADAPTER");
 	s->powered = true;
 	s->busy = -1;
+	/* BARE_APP_SIM_BT_DEVS=N: the first N only; BARE_APP_SIM_BT_LONG=1:
+	 * names too long for a row */
+	s->count = getenv("BARE_APP_SIM_BT_DEVS") ? CLAMP(atoi(getenv("BARE_APP_SIM_BT_DEVS")), 0, BT_SIM_DEVS)
+						  : BT_SIM_DEVS;
 	for (i = 0; i < BT_SIM_DEVS; i++) {
 		struct hal_bt_dev *d = &s->devs[i];
 
 		snprintf(d->addr, sizeof(d->addr), "%s", bsim_devs[i].addr);
-		snprintf(d->name, sizeof(d->name), "%s", bsim_devs[i].name);
+		if (getenv("BARE_APP_SIM_BT_LONG") && *getenv("BARE_APP_SIM_BT_LONG") == '1')
+			snprintf(d->name, sizeof(d->name), "%s with a long name", bsim_devs[i].name);
+		else
+			snprintf(d->name, sizeof(d->name), "%s", bsim_devs[i].name);
 		d->kind = bsim_devs[i].kind;
 		d->audio = bsim_devs[i].audio;
 		d->paired = bsim_devs[i].paired;
@@ -468,7 +542,7 @@ static int bsim_devices(void *h, struct hal_bt_dev *out, int max)
 		return 0;
 	/* paired (connected first), then heard: as BlueZ's driver lists */
 	for (pass = 0; pass < 3; pass++)
-		for (i = 0; i < BT_SIM_DEVS && n < max; i++) {
+		for (i = 0; i < s->count && n < max; i++) {
 			const struct hal_bt_dev *d = &s->devs[i];
 			bool heard = s->powered && s->found && (s->discovering || d->busy != HAL_BT_IDLE);
 
