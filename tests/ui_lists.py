@@ -82,6 +82,18 @@ def setup():
                                                 "Game 02: The Very Long Title of a Game, Its Subtitle", FAKE))
 
 
+def games40():
+    """40 games, every fourth with a name longer than a row, each a file"""
+    for i in range(40):
+        d = os.path.join(WORK, "games40", "g%02d" % i)
+        os.makedirs(d)
+        with open(os.path.join(d, "game.ini"), "w") as f:
+            f.write("name = %s\nexe = %s\n" % ("Очень длинное название игры номер %d, которое не помещается в "
+                                               "строку" % i if i % 4 == 0 else "Game %02d" % i, FAKE))
+        with open(os.path.join(d, "data.bin"), "wb") as f:
+            f.write(b"\0" * (4096 * (i + 1)))
+
+
 def keys(word, n):
     return " ".join("%s wait:120" % word for _ in range(n))
 
@@ -170,7 +182,7 @@ def rank(button):
     return 2
 
 
-CATEGORIES = 7	# ui_settings.py's TABLE: Wi-Fi ... System (no Games: round 2's R10)
+CATEGORIES = 8	# ui_settings.py's TABLE: Wi-Fi ... System (Games: the list of games, round 2's run 2)
 
 
 def one(platform, lang, name, screen, steps, bar, env=None, cats_all=False):
@@ -200,6 +212,7 @@ def one(platform, lang, name, screen, steps, bar, env=None, cats_all=False):
 
 
 setup()
+games40()
 for pf in PLATFORMS:
     big = pf != "pc-mem"
     # every category: into its rows, down and up, B back to the
@@ -265,6 +278,17 @@ for pf in PLATFORMS:
                                                        keys("up", 12), "b wait:300"], True)
     scene(pf, "tasks", "tasks", [("ctl", "open tasks"), ("sleep", 1.5), keys("down", 40), "x wait:600",
                                  keys("down", 20), keys("up", 20)], True)
+    # the settings' list of games (round 2's run 2): 40 games with long names, the
+    # space rows, sizes coming one by one, down to the end and back; a game's data
+    GAMES40 = {"BARE_APP_NATIVE_DIRS": os.path.join(WORK, "games40"), "BARE_APP_CARD_DIR": WORK,
+               "BARE_APP_DATA_DIR": WORK, "BARE_APP_CARD_STAMPS": os.path.join(WORK, "none"),
+               "BARE_APP_GAMES_COUNT_GAP_MS": "50"}
+    scene(pf, "settings, the list of games", "settings",
+          [("ctl", "open settings"), keys("down", 5), "right wait:300", keys("down", 44), ("sleep", 2.0),
+           keys("up", 44)], True, GAMES40)
+    scene(pf, "a game's data", "options",
+          [("ctl", "open settings"), keys("down", 5), "right wait:300", keys("down", 3), "a wait:900",
+           keys("down", 6), keys("up", 6)], False, GAMES40)
     scene(pf, "options", "options", [("ctl", "options Game 01"), ("sleep", 0.5), keys("down", 10),
                                      keys("up", 10)], False)
     # the controls: the options' first row (Y on the first tile: home is
