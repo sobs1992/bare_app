@@ -72,6 +72,10 @@ struct list {
 	int32_t pad;			/* added under the rows: the last start reachable */
 	int32_t bar_at;			/* >0: the bar's middle this far right of the list (ui_list_bar_at()) */
 	lv_area_t track;		/* M_VIRTUAL: relative to obj's coords */
+	/* the check (BARE_APP_UI_CHECK): the window's start, the row in focus
+	 * and the rows' count when it last measured, seen_n 0 never */
+	int seen_k, seen_n;
+	lv_obj_t *seen_focus;
 };
 
 static struct list lists[LISTS_MAX];
@@ -338,10 +342,10 @@ static int fullest(const struct win *w, int k, int f, int kmax)
  * Where the window starts (a row's index) with row f to show (-1: none),
  * the window at row k before. The first row to focus with as much as there
  * is above it, the last one with as much as there is under it (the
- * information at a list's ends is seen with them); any other: of the starts
- * that show it whole, the fullest (fullest(): as it was when that is as
- * full as any, else moving as little as it can among the fullest); never
- * past kmax. A row taller than the window: its top.
+ * information at a list's ends is seen with them); any other: where the
+ * window is if it shows it whole there, else of the starts that show it
+ * whole the fullest (fullest(): moving as little as it can among the
+ * fullest); never past kmax. A row taller than the window: its top.
  */
 static int choose(const struct win *w, int k, int f)
 {
@@ -366,11 +370,13 @@ static int choose(const struct win *w, int k, int f)
 	}
 	if (f == first && whole_at(w, f, 0))
 		return 0;
+	/* seen whole where it is: the window stays (round 2's review of run 1:
+	 * the fullest start taken first moved it for a row already in it) */
+	if (whole_at(w, f, k))
+		return k;
 	best = fullest(w, k, f, kmax);
 	if (best >= 0)
 		return best;
-	if (whole_at(w, f, k))
-		return k;
 	if (w->rows[f].t < start_of(w, k) - w->pt) {
 		/* above the window: up to the first start that shows it */
 		while (k > 0 && !whole_at(w, f, k))
@@ -891,11 +897,34 @@ static void check_list(struct list *l)
 			problems++;
 		}
 	}
-	/* a window that could show more with the focus in it (R9): another
-	 * start showing the focused row leaves less room under its rows (not
-	 * the first or the last row to focus: they bring their ends) */
+	/* the window moved for the focus: a row already seen whole moves
+	 * nothing; one that was not is brought in as full as can be (R9:
+	 * another start showing the focused row leaves less room under its
+	 * rows; not the first or the last row to focus: they bring their ends) */
 	if (f >= 0 && n) {
 		int k = start_now(&w, lv_obj_get_scroll_y(l->obj)), firstf = -1, lastf = -1, best;
+		bool same = l->seen_n == n && l->seen_focus != rows[f].obj;	/* the same rows, the focus moved */
+		bool moved = same && k != l->seen_k;
+
+		if (moved && whole_at(&w, f, l->seen_k) && f != row_with(rows, n, l->seen_focus) &&
+		    row_with(rows, n, l->seen_focus) >= 0 && !(f == 0 && l->seen_k != 0)) {
+			int firsti = -1, lasti = -1;
+
+			for (int i = 0; i < n; i++)
+				if (rows[i].focusable) {
+					if (firsti < 0)
+						firsti = i;
+					lasti = i;
+				}
+			if (f != firsti && f != lasti) {
+				LOGW(TAG, "screen %d: list \"%s\": the window moved (%d -> %d) though \"%s\" was seen whole",
+				     screens_shown(), name_of(rows[0].obj), l->seen_k, k, name_of(rows[f].obj));
+				problems++;
+			}
+		}
+		l->seen_k = k;
+		l->seen_n = n;
+		l->seen_focus = rows[f].obj;
 
 		for (int i = 0; i < n; i++)
 			if (rows[i].focusable) {
@@ -903,7 +932,7 @@ static void check_list(struct list *l)
 					firstf = i;
 				lastf = i;
 			}
-		best = f != firstf && f != lastf && whole_at(&w, f, k) ? fullest(&w, k, f, kmax_of(&w)) : -1;
+		best = moved && f != firstf && f != lastf && whole_at(&w, f, k) ? fullest(&w, k, f, kmax_of(&w)) : -1;
 		if (best >= 0 && room_under(&w, best) < room_under(&w, k)) {
 			LOGW(TAG, "screen %d: list \"%s\": the window could show more with \"%s\" (%d px empty under "
 			     "its rows, %d from another start)", screens_shown(), name_of(rows[0].obj), name_of(rows[f].obj),
