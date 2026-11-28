@@ -478,6 +478,12 @@ for f in fonts/*.c; do cmp \"$f\" \"$1/$(basename $f)\" || exit 1; done && echo 
 					$<TARGET_FILE:bare_app> $<TARGET_FILE:fake_game>
 					${CMAKE_CURRENT_BINARY_DIR}/ui_widgets)
 			set_tests_properties(ui_widgets PROPERTIES TIMEOUT 1500)
+			# a row's entity (B-2's review 1): what is done is done to what it showed
+			add_test(NAME ui_rows
+				COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/ui_rows.py
+					$<TARGET_FILE:bare_app> $<TARGET_FILE:fake_game>
+					${CMAKE_CURRENT_BINARY_DIR}/ui_rows)
+			set_tests_properties(ui_rows PROPERTIES TIMEOUT 900)
 			# whole rows and the bar of every list, at both sizes
 			add_test(NAME ui_lists
 				COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/ui_lists.py
