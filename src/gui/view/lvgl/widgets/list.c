@@ -499,9 +499,11 @@ static void fit_rows(struct list *l, lv_obj_t *show)
 	if (f >= 0) {
 		int p = row_is(rows, w.n, l->fit_focus);	/* compared, never read */
 		/* a step: the focus to the next row to focus or the one before,
-		 * the way the arrow pressed goes; else a jump (choose()) */
-		bool step = p == f || (p >= 0 && key_dir && l->fit_seq != key_seq && one_step(&w, p, f) &&
-				       (f > p ? 1 : -1) == key_dir);
+		 * the way the arrow pressed goes (a screen picking its own row,
+		 * the input test's tune, takes the gamepad itself: its next row
+		 * or the one before); else a jump (choose()) */
+		bool step = p == f || (p >= 0 && one_step(&w, p, f) &&
+				       (l->own || (key_dir && l->fit_seq != key_seq && (f > p ? 1 : -1) == key_dir)));
 
 		if (p != f) {
 			l->fit_seq = key_seq;
@@ -1234,7 +1236,8 @@ static void check_list(struct list *l)
 		/* a step: to the next row to focus or the one before, the way the
 		 * arrow pressed goes (round 4: the first and the last too; round
 		 * the ends is not a step) */
-		bool step = same && p >= 0 && p != f && one_step(&w, p, f) && arrow_now == (f > p ? 1 : -1);
+		bool step = same && p >= 0 && p != f && one_step(&w, p, f) &&
+			    (l->own || arrow_now == (f > p ? 1 : -1));
 
 		ends_of(&w, &firstf, &lastf);
 		if (step) {
