@@ -22,38 +22,42 @@
  * frame, the controls lighter than the body, only those the device has
  * (input_buttons_present(), the sticks; a pad has all of its own).
  *
- * With labels (ui_padmap_create(..., true): a big screen) the device takes
- * the middle of the object, as large as its labels let it be (the largest
- * of device_parts[] of its width that cuts none, as tall as the object
- * lets), and each control says what it does in the game in a
- * column beside it, in the hint line's (small) font: the controls of the
- * left half in the column from the object's left edge to the device, the
- * others in the column from the device to the object's right edge. In a
- * column the labels go in the order of their controls from the top down
- * (one row of the D-pad from the outside in), each as near its control's
- * height as the ones above it let, never on each other and never out of
- * the object; between two labels a gap (label_gap()) larger than between
- * the lines of one, so a label of two lines reads as one (B-2's recheck).
- * A thin straight leader from the label to the control: as the order of
- * the labels is the order of the controls along the column, no two leaders
- * cross; a leader that would run across another control drawn (F3's past
- * F2) bends over it, or under it (leader_route()); the decorations (the
- * D-pad's hub, a grille) are no obstacle.
- * A label longer than its column
- * takes two lines while the column has room to spare, the longest first,
- * then three for one that two do not hold; only then is it cut with dots
- * (the whole of it is on the screen's hint line when its row has the
- * focus). More labels than lines, or labels cut that its room would let
- * be whole: what bare_app keeps (grey: the minimise button, the quick
- * menu, the volume) goes first; then the column's labels take the compact
- * font; never out of the object.
+ * With labels (ui_padmap_create(..., true): a big screen) each control
+ * says what it does in the game, in the hint line's (small) font or the
+ * compact one: the shoulders in a band over the device, the buttons under
+ * it in a band under it, the others in a column at its left or right side
+ * (the description's label=, else the nearest side). The controls of a
+ * group (the description's "group = NAME: ID... side=left": the D-pad, X Y
+ * A B; round 2's console, run 3) are one block of rows at that side, a row
+ * a control with an action (its mark: an arrow its way, its letter; then
+ * its action), in the description's order, and one leader from the block
+ * to the group's control nearest to the column: no leader of a row runs
+ * past the group's other controls. In a column the labels and blocks go in
+ * the order of their controls from the top down, each as near its
+ * control's height as the ones above it let, never on each other, all the
+ * height of the object (a leader from over or under the device goes beside
+ * it to the body's height first); between two labels a gap (label_gap())
+ * larger than between the lines of one. A band's labels in the order of
+ * their controls, over (under) the device or wide over half the columns
+ * (then the band beyond the columns' labels); a band's label away from its
+ * control leads along the band's edge, then straight to it. A label takes
+ * up to three lines (broken between words), then is cut with dots (the
+ * whole of it is on the screen's hint line when its row has the focus).
+ * Of the arrangements (arrange(): the device's size, the compact font or
+ * the hint line's, the bands over the device only or wide, the device in
+ * the middle or moved aside) the largest that cuts no label; else the one
+ * that cuts least (by the letters hidden); one with a leader across a
+ * control or another leader, or a label on another, only if all have one
+ * (the check then says so). What bare_app keeps (grey: the minimise
+ * button, the quick menu, the volume) goes first when labels are cut.
  *
  * Without labels (a small screen) the drawing alone; the screen's hint line
  * says the action.
  *
  * The control of the row in focus is filled in the accent colour all over
- * (a stick: its whole circle), its label in the accent colour with a
- * thicker leader.
+ * (a stick: its whole circle), its label (a block's row: its mark and
+ * text) in the accent colour with a thicker leader (a block's: the
+ * block's leader).
  *
  * BARE_APP_UI_CHECK=1: the labels drawn are measured as the labels of
  * LVGL are (widgets/list.c, ui_list_texts()): each within its column and
@@ -75,6 +79,8 @@
 #define LABEL_MAX 96
 #define SPOTS_MAX 48
 #define PARTS_MAX 4
+#define GROUPS_MAX 4
+#define GROUP_IDS 8
 /* The device's part of the object's width with labels: the largest of these
  * that cuts no label (else the one that cuts fewest) */
 static const float device_parts[] = { 0.86f, 0.80f, 0.74f, 0.68f, 0.62f, 0.56f, 0.50f, 0.44f };
@@ -107,12 +113,24 @@ struct spot {
 	float x, y, w, h;	/* millimetres: its middle, its size */
 	char text[8];		/* on the control */
 	int8_t edge;		/* the side of the body its label goes to (enum edge), -1 the nearest */
+	int8_t grp;		/* the group it is in (look.groups[]), -1 none */
 };
 
 /* The sides of the device a label goes to: a column at the left and at the
  * right, a band over and under it */
 enum edge { E_LEFT, E_RIGHT, E_TOP, E_BOTTOM, EDGES };
 static const char *const edge_names[EDGES] = { "left", "right", "top", "bottom" };
+
+/* Controls labelled together (the description's "group = NAME: ID...
+side=left"): one block of rows at that side, one row a control (in the
+order the description names them, a control without a label no row), one
+leader from the block to the group */
+struct group {
+	char name[12];
+	int8_t ids[GROUP_IDS];	/* the description's ids, the rows' order */
+	int n;
+	enum edge side;		/* E_LEFT or E_RIGHT */
+};
 
 /* A device as its description says (look_read()) */
 struct look {
@@ -127,6 +145,8 @@ struct look {
 	lv_color_t body, key;
 	struct spot spots[SPOTS_MAX];
 	int n;
+	struct group groups[GROUPS_MAX];
+	int n_groups;
 	float x1, y1, x2, y2;	/* all of it drawn (the shoulders out of the body) */
 };
 
@@ -144,6 +164,11 @@ struct callout {
 	int lines;		/* 1 to 3 */
 	int bends;		/* the leader goes by k[0..bends) round a control */
 	lv_point_t k[2];
+	int8_t grp;		/* a row of this group's block (look.groups[]), -1 a label of its own */
+	int8_t row;		/* ...its place in the group's order */
+	bool lead;		/* it has a leader: a label of its own, a block's first row */
+	int32_t bh;		/* a block's first row: the block's height (its leader from its middle) */
+	int32_t mw;		/* a row: the width of its mark (the arrow, the letter) before its text */
 	const lv_font_t *font;
 	char text[LABEL_MAX + 8];	/* shown: whole, or cut with dots */
 };
@@ -229,6 +254,7 @@ static void spot_add(struct look *lk, int id, enum shape shape, float x, float y
 	sp->h = h;
 	snprintf(sp->text, sizeof(sp->text), "%s", text ? text : "");
 	sp->edge = -1;
+	sp->grp = -1;
 }
 
 /* A D-pad of size s and arms a wide at (x, y): its four arms, its hub */
@@ -316,6 +342,41 @@ static const char *control_line(struct look *lk, char *line)
 	return NULL;
 }
 
+/* "group = NAME: ID... side=left" of [device] */
+static const char *group_line(struct look *lk, char *v)
+{
+	char *colon = strchr(v, ':'), *save = NULL, *name = v;
+	struct group *g;
+	int side = -1;
+
+	if (!colon)
+		return "group: NAME: ID... side=left or right";
+	if (lk->n_groups >= GROUPS_MAX)
+		return "more groups than there may be";
+	g = &lk->groups[lk->n_groups];
+	memset(g, 0, sizeof(*g));
+	*colon = '\0';
+	for (char *e = colon - 1; e >= name && (*e == ' ' || *e == '\t'); e--)
+		*e = '\0';
+	snprintf(g->name, sizeof(g->name), "%s", name);
+	for (char *t = strtok_r(colon + 1, " \t", &save); t; t = strtok_r(NULL, " \t", &save)) {
+		int id;
+
+		if (!strncmp(t, "side=", 5)) {
+			side = !strcmp(t + 5, "left") ? E_LEFT : !strcmp(t + 5, "right") ? E_RIGHT : -2;
+			continue;
+		}
+		if ((id = id_by_name(t)) < 0 || id >= GP_COUNT || g->n >= GROUP_IDS)
+			return "group: a button's id";
+		g->ids[g->n++] = (int8_t)id;
+	}
+	if (!g->name[0] || g->n < 2 || side < 0)
+		return "group: NAME: two ids at least, side=left or right";
+	g->side = (enum edge)side;
+	lk->n_groups++;
+	return NULL;
+}
+
 /* The description of name into lk: false (said once, as a check's problem)
  * if there is none or it does not read */
 static bool look_read(const char *name, struct look *lk)
@@ -381,12 +442,29 @@ static bool look_read(const char *name, struct look *lk)
 			why = (lk->screen = numbers(v, lk->panel, 5)) ? NULL : "screen: x y width height radius";
 		else if (!strcmp(c, "color"))
 			why = hex_colors(v, &lk->body, &lk->key) ? NULL : "color: two RRGGBB";
+		else if (!strcmp(c, "group"))
+			why = group_line(lk, v);
 		else if (strcmp(c, "driver") && strcmp(c, "sticks") && strcmp(c, "absent") && strcmp(c, "hidden") &&
 			 strcmp(c, "guess"))
 			why = "an unknown key";	/* those for tests/devices.py only */
 	}
 	if (!why && (lk->w <= 0 || !lk->n))
 		why = "no body or no controls";
+	/* each control of a group: the group's, one group a control */
+	for (int g = 0; g < lk->n_groups && !why; g++)
+		for (int k = 0; k < lk->groups[g].n && !why; k++) {
+			bool found = false;
+
+			for (int i = 0; i < lk->n; i++)
+				if (lk->spots[i].id == lk->groups[g].ids[k]) {
+					if (lk->spots[i].grp >= 0)
+						why = "group: a control in two groups";
+					lk->spots[i].grp = (int8_t)g;
+					found = true;
+				}
+			if (!found)
+				why = "group: an id no control of [controls]";
+		}
 	if (why) {
 		LOGW("ui-check", "padmap: the description of \"%s\", line %d: %s", name, no, why);
 		return false;
@@ -632,7 +710,8 @@ static bool side_fit(struct side *s, const struct padmap *pm, const lv_font_t *f
 				const char *t = pm->label[s->c[i].ctl];
 				int32_t need = width_of(t, font);
 
-				if (s->c[i].lines == lines - 1 && !fits(t, font, w, lines - 1) && need > most) {
+				if (s->c[i].lines == lines - 1 && !fits(t, font, w - s->c[i].mw, lines - 1) &&
+				    need > most) {
 					most = need;
 					best = i;
 				}
@@ -643,7 +722,7 @@ static bool side_fit(struct side *s, const struct padmap *pm, const lv_font_t *f
 			used += lh;
 		}
 	for (int i = 0; i < s->n; i++)
-		fit(s->c[i].text, sizeof(s->c[i].text), pm->label[s->c[i].ctl], font, w, s->c[i].lines);
+		fit(s->c[i].text, sizeof(s->c[i].text), pm->label[s->c[i].ctl], font, w - s->c[i].mw, s->c[i].lines);
 	return true;
 }
 
@@ -663,7 +742,7 @@ static void leader_start(const struct side *s, const struct callout *c, int32_t 
 		return;
 	}
 	*x0 = s->right ? s->x1 - ui_px(3) : s->x2 + ui_px(3);
-	*y0 = y + label_h(c) / 2;
+	*y0 = y + (c->bh ? c->bh : label_h(c)) / 2;	/* a block's: its middle */
 }
 
 /* The segment (x0, y0)-(x1, y1) misses the spot drawn as a: by more than
@@ -700,16 +779,23 @@ static bool misses(const struct spot *sp, lv_area_t a, int32_t pad, float x0, fl
 /* How near a leader may pass another control: not touching it */
 #define LEADER_PAD 1
 
-/* The segment runs across no control drawn but ctl; the first one it
- * crosses in *across (its index in the layout) if not */
-static bool segment_clear(const struct padmap *pm, const struct frame *f, int ctl, int32_t x0, int32_t y0,
-			  int32_t x1, int32_t y1, int *across)
+/* sp is the label's own: its control, or one of its group (a block's
+ * leader goes to the group) */
+static bool own(const struct spot *sp, int ctl, int grp)
+{
+	return (ctl >= 0 && sp->ctl == ctl) || (grp >= 0 && sp->grp == grp);
+}
+
+/* The segment runs across no control drawn but ctl (and those of group
+ * grp); the first one it crosses in *across (its index in the layout) if not */
+static bool segment_clear(const struct padmap *pm, const struct frame *f, int ctl, int grp, int32_t x0,
+			  int32_t y0, int32_t x1, int32_t y1, int *across)
 {
 	for (int i = 0; i < pm->lay.n; i++) {
 		const struct spot *sp = &pm->lay.spots[i];
 
 		/* the decorations are no obstacle (the D-pad's hub, a grille) */
-		if ((ctl >= 0 && sp->ctl == ctl) || is_decor(sp) || !drawn(pm, sp) ||
+		if (own(sp, ctl, grp) || is_decor(sp) || !drawn(pm, sp) ||
 		    misses(sp, spot_area(f, sp), LEADER_PAD, (float)x0, (float)y0, (float)x1, (float)y1))
 			continue;
 		if (across)
@@ -728,12 +814,14 @@ static bool leader_clear(const struct padmap *pm, const struct frame *f, const s
 	lv_point_t pt[4];
 	int n = 0;
 
+	if (!c->lead)
+		return true;	/* a block's row: the block's leader is its first row's */
 	leader_start(s, c, c->y, &pt[0].x, &pt[0].y);
 	for (n = 1; n <= c->bends; n++)
 		pt[n] = c->k[n - 1];
 	pt[n] = (lv_point_t){ c->tx, c->ty };
 	for (int i = 0; i < n; i++)
-		if (!segment_clear(pm, f, c->ctl, pt[i].x, pt[i].y, pt[i + 1].x, pt[i + 1].y, across))
+		if (!segment_clear(pm, f, c->ctl, c->grp, pt[i].x, pt[i].y, pt[i + 1].x, pt[i + 1].y, across))
 			return false;
 	return true;
 }
@@ -784,7 +872,7 @@ static int leader_ends(const struct side *s, const struct callout *c, lv_point_t
 /* The controls drawn together with spot at (touching it, or one that does:
  * the D-pad, the face buttons, F1..F6, a shoulder's two) but ctl, as one
  * rectangle: what a bent leader goes round */
-static lv_area_t cluster_area(const struct padmap *pm, const struct frame *f, int at, int ctl)
+static lv_area_t cluster_area(const struct padmap *pm, const struct frame *f, int at, int ctl, int grp)
 {
 	lv_area_t a = spot_area(f, &pm->lay.spots[at]);
 	int32_t near = ui_px(3) + 1;
@@ -796,7 +884,7 @@ static lv_area_t cluster_area(const struct padmap *pm, const struct frame *f, in
 			const struct spot *sp = &pm->lay.spots[i];
 			lv_area_t b = spot_area(f, sp);
 
-			if ((ctl >= 0 && sp->ctl == ctl) || is_decor(sp) || !drawn(pm, sp) || (b.x1 >= a.x1 && b.x2 <= a.x2 && b.y1 >= a.y1 &&
+			if (own(sp, ctl, grp) || is_decor(sp) || !drawn(pm, sp) || (b.x1 >= a.x1 && b.x2 <= a.x2 && b.y1 >= a.y1 &&
 								    b.y2 <= a.y2))
 				continue;
 			if (b.x1 > a.x2 + near || b.x2 < a.x1 - near || b.y1 > a.y2 + near || b.y2 < a.y1 - near)
@@ -837,11 +925,48 @@ static void leader_route(const struct padmap *pm, const struct frame *f, const s
 
 	c->bends = 0;
 	leader_start(s, c, c->y, &x0, &y0);
+	if (s->where == E_LEFT || s->where == E_RIGHT) {
+		/* a column's label over (under) the device: its leader down (up)
+		 * beside the device to the body's height first, then in (under
+		 * the bands' leaders, which stay over the device) */
+		int32_t body1 = (int32_t)f->y0 + ui_px(3), body2 = (int32_t)(f->y0 + pm->lay.y2 * f->s) - ui_px(3);
+
+		if (y0 < body1 || y0 > body2) {
+			c->bends = 1;
+			c->k[0] = (lv_point_t){ x0, LV_CLAMP(body1, y0, body2) };
+			for (int i = 0; i < n; i++) {
+				c->tx = end[i].x;
+				c->ty = end[i].y;
+				if (leader_clear(pm, f, s, c, NULL) && apart(s, c))
+					return;
+			}
+			c->bends = 0;
+		}
+	}
 	for (int i = 0; i < n; i++) {
+		int32_t d1 = (int32_t)(f->x0 + pm->lay.x1 * f->s), d2 = (int32_t)(f->x0 + pm->lay.x2 * f->s);
+
+		if ((s->where == E_TOP || s->where == E_BOTTOM) && (x0 < d1 || x0 > d2))
+			break;	/* a band's label beyond the device: by the band (below) */
 		c->tx = end[i].x;
 		c->ty = end[i].y;
-		if (segment_clear(pm, f, c->ctl, x0, y0, c->tx, c->ty, NULL) && apart(s, c))
+		if (segment_clear(pm, f, c->ctl, c->grp, x0, y0, c->tx, c->ty, NULL) && apart(s, c))
 			return;
+	}
+	if (s->where == E_TOP || s->where == E_BOTTOM) {
+		/* a band's label away from its control (or beyond the device,
+		 * over the columns: its leader would cross theirs): along the
+		 * band's edge to under (over) the control, then straight to it */
+		int32_t y = s->where == E_TOP ? y0 + ui_px(3) : y0 - ui_px(3);
+
+		c->bends = 2;
+		c->k[0] = (lv_point_t){ x0, y };
+		c->k[1] = (lv_point_t){ end[0].x, y };
+		c->tx = end[0].x;
+		c->ty = end[0].y;
+		if (leader_clear(pm, f, s, c, NULL) && apart(s, c))
+			return;
+		c->bends = 0;
 	}
 	/* a control behind its group (lay_out()'s key): to the way over or
 	 * under the group (the middle of the room there), along it past the
@@ -850,8 +975,8 @@ static void leader_route(const struct padmap *pm, const struct frame *f, const s
 		int32_t ends_x[2] = { s->right ? c->area.x1 : c->area.x2, (c->area.x1 + c->area.x2) / 2 };
 		int32_t ends_y[2] = { (c->area.y1 + c->area.y2) / 2, c->key < c->ay ? c->area.y1 : c->area.y2 };
 
-		if (!segment_clear(pm, f, c->ctl, x0, y0, end[0].x, end[0].y, &at)) {
-			lv_area_t a = cluster_area(pm, f, at, c->ctl);
+		if (!segment_clear(pm, f, c->ctl, c->grp, x0, y0, end[0].x, end[0].y, &at)) {
+			lv_area_t a = cluster_area(pm, f, at, c->ctl, c->grp);
 			int32_t near = s->right ? a.x2 + pad : a.x1 - pad, far = s->right ? a.x1 - pad : a.x2 + pad;
 
 			for (int i = 0; i < 2; i++) {
@@ -874,12 +999,12 @@ static void leader_route(const struct padmap *pm, const struct frame *f, const s
 		c->bends = 0;
 		c->tx = end[i].x;
 		c->ty = end[i].y;
-		if (segment_clear(pm, f, c->ctl, x0, y0, c->tx, c->ty, &at)) {
+		if (segment_clear(pm, f, c->ctl, c->grp, x0, y0, c->tx, c->ty, &at)) {
 			if (apart(s, c))
 				return;
 			continue;	/* clear of the controls, across a leader: another end */
 		}
-		a = cluster_area(pm, f, at, c->ctl);
+		a = cluster_area(pm, f, at, c->ctl, c->grp);
 		for (int w = 0; w < 4; w++) {
 			int way = under ? w ^ 1 : w;	/* 0 over, 1 under; 2, 3 the same by the corners */
 			int32_t y = way & 1 ? a.y2 + pad : a.y1 - pad;
@@ -909,11 +1034,24 @@ static void side_place(const struct padmap *pm, const struct frame *f, struct si
 		       int32_t bottom)
 {
 	for (int i = 0; i < s->n; i++) {
-		/* a control behind its group: its label at the way under the group */
-		s->c[i].y = LV_MAX(s->c[i].key - label_h(&s->c[i]) / 2, top);
+		struct callout *c = &s->c[i];
+		int32_t h = label_h(c);
+
+		/* a block's rows one under another (sorted so: lay_out()), the
+		 * leader from its first row */
+		c->lead = c->grp < 0 || !i || s->c[i - 1].grp != c->grp;
+		c->bh = 0;
+		if (!c->lead) {
+			c->y = s->c[i - 1].y + label_h(&s->c[i - 1]) + label_gap(s->c[i - 1].font);
+			continue;
+		}
+		for (int j = i + 1; c->grp >= 0 && j < s->n && s->c[j].grp == c->grp; j++)
+			h += label_gap(s->c[j - 1].font) + label_h(&s->c[j]);
+		/* a control behind its group: its label at the way under the group;
+		 * a block in the middle of its group's height */
+		c->y = LV_MAX(c->key - h / 2, top);
 		if (i)
-			s->c[i].y = LV_MAX(s->c[i].y,
-					   s->c[i - 1].y + label_h(&s->c[i - 1]) + label_gap(s->c[i - 1].font));
+			c->y = LV_MAX(c->y, s->c[i - 1].y + label_h(&s->c[i - 1]) + label_gap(s->c[i - 1].font));
 	}
 	for (int i = s->n - 1; i >= 0; i--) {
 		int32_t h = label_h(&s->c[i]);
@@ -922,8 +1060,19 @@ static void side_place(const struct padmap *pm, const struct frame *f, struct si
 		if (s->c[i].y > max)
 			s->c[i].y = max;
 	}
+	for (int i = 0; i < s->n; i++) {
+		struct callout *c = &s->c[i];
+		int j = i;
+
+		if (c->grp < 0 || !c->lead)
+			continue;
+		while (j + 1 < s->n && s->c[j + 1].grp == c->grp)
+			j++;
+		c->bh = s->c[j].y + label_h(&s->c[j]) - c->y;
+	}
 	for (int i = 0; i < s->n; i++)
-		leader_route(pm, f, s, &s->c[i]);
+		if (s->c[i].lead)
+			leader_route(pm, f, s, &s->c[i]);
 }
 
 static void side_drop(struct side *s, bool (*gone)(const struct padmap *pm, int ctl), const struct padmap *pm)
@@ -968,7 +1117,7 @@ static enum edge edge_of(const struct look *lk, const struct spot *sp)
 	return (enum edge)best;
 }
 
-#define BAND_LINES 2
+#define BAND_LINES LINES_MAX
 /* The hint line's font for the labels unless the compact one lets the
  * device be this many times larger */
 #define SMALL_FONT_GAIN 0.97f
@@ -1083,6 +1232,75 @@ static void band_place(const struct padmap *pm, const struct frame *f, struct si
 		leader_route(pm, f, s, &s->c[i]);
 }
 
+/* The middle of group grp's height (its controls drawn), and the one of
+ * them nearest to its side's column (the block's leader ends at it): its
+ * area, round or not */
+static void group_end(const struct padmap *pm, const struct frame *f, int grp, lv_area_t *end, bool *round,
+		      int32_t *mid)
+{
+	bool right = pm->lay.groups[grp].side == E_RIGHT, any = false;
+	int32_t y1 = 0, y2 = 0;
+
+	for (int i = 0; i < pm->lay.n; i++) {
+		const struct spot *sp = &pm->lay.spots[i];
+		lv_area_t a = spot_area(f, sp);
+
+		if (sp->grp != grp || !drawn(pm, sp))
+			continue;
+		y1 = any ? LV_MIN(y1, a.y1) : a.y1;
+		y2 = any ? LV_MAX(y2, a.y2) : a.y2;
+		if (!any || (right ? a.x2 > end->x2 : a.x1 < end->x1)) {
+			*end = a;
+			*round = is_round(sp);
+		}
+		any = true;
+	}
+	*mid = (y1 + y2) / 2;
+}
+
+/* A row's mark (its arrow, its letter) and the room after it */
+static int32_t mark_w(const lv_font_t *font)
+{
+	return lv_font_get_line_height(font) * 3 / 4 + ui_px(4);
+}
+
+/* What lay_out() counts for a label not said, for one cut: one and a third
+ * of the letters it hides (one cut a letter is better than one cut to
+ * its first word) */
+#define UNSAID 40
+
+static int cut_cost(const char *shown, const char *label)
+{
+	int all = 0, seen = 0;
+
+	if (!is_cut(shown, label))
+		return 0;
+	for (const char *p = label; *p; p++)
+		all += ((unsigned char)*p & 0xc0) != 0x80;
+	for (const char *p = shown; *p; p++)
+		seen += ((unsigned char)*p & 0xc0) != 0x80 && *p != '\n';
+	return 1 + LV_MAX(all - (seen - 1), 0) / 3;	/* the dots not a letter of it */
+}
+
+/* What lay_out() counts for a leader across a control or another leader, a
+ * label on another: worse than any number of labels cut (those the check
+ * says; a label cut with dots is whole on the hint line) */
+#define BROKEN 1000
+
+/* Where a band's labels may be: over (under) the device, not beyond it (a
+ * leader of a label beyond it may run down across the columns' leaders; a
+ * column's leader from over the device goes down beside it first:
+ * side_place()), or, wide, over half the columns too */
+static void band_span(const struct padmap *pm, const struct frame *f, bool wide, int32_t *x1, int32_t *x2)
+{
+	int32_t d1 = (int32_t)(f->x0 + pm->lay.x1 * f->s), d2 = (int32_t)(f->x0 + pm->lay.x2 * f->s);
+
+	/* wide: over half the columns too (arrange() tries both; the checks
+	 * below count a leader across another) */
+	*x1 = LV_MAX(wide ? d1 - (d1 - f->area.x1) / 2 : d1, f->area.x1);
+	*x2 = LV_MIN(wide ? d2 + (f->area.x2 - d2) / 2 : d2, f->area.x2);
+}
+
 /* The labels of the device drawn as f, in font: the bands over and under
  * it (top, bottom: their lines), the columns at its sides; how many labels
  * are cut or not said */
@@ -1100,26 +1318,24 @@ static int lay_out(const struct padmap *pm, const struct frame *f, const lv_font
 	sides[E_RIGHT].x1 = dev_x2 + gap;
 	sides[E_RIGHT].x2 = f->area.x2;
 	sides[E_RIGHT].right = true;
-	/* the bands right over and under the device (the room left over the
-	 * device as wide as it may be: round 2's c290), across the object; the
-	 * columns between them (no label on another: counted below) */
-	{
-		int32_t dev_y1 = (int32_t)(f->y0 + pm->lay.y1 * f->s), dev_y2 = (int32_t)(f->y0 + pm->lay.y2 * f->s);
+	/* the bands across the object (round 2's c290: the room over and under
+	 * the device used); the columns between them: all the height the
+	 * bands leave (their labels as near their controls as they can be),
+	 * then each band right over (under) the device, or over (under) the
+	 * column's labels that are higher (lower): no label on another, no
+	 * column's leader down across a band's (counted below) */
+	bool wide = ways >= 3;
 
-		/* across the object (the columns are between the bands) */
-		sides[E_TOP].x1 = sides[E_BOTTOM].x1 = f->area.x1;
-		sides[E_TOP].x2 = sides[E_BOTTOM].x2 = f->area.x2;
-		sides[E_TOP].y2 = LV_MAX(dev_y1 - ui_px(6), top + top_lines * lh);
-		sides[E_TOP].y1 = sides[E_TOP].y2 - top_lines * lh;
-		sides[E_BOTTOM].y1 = LV_MIN(dev_y2 + ui_px(6), bottom - bottom_lines * lh);
-		sides[E_BOTTOM].y2 = sides[E_BOTTOM].y1 + bottom_lines * lh;
-		/* the columns between the bands (with labels): a label of theirs
-		 * higher would lead down across a band's leader */
-		if (top_lines)
-			top = LV_MAX(top, sides[E_TOP].y2);
-		if (bottom_lines)
-			bottom = LV_MIN(bottom, sides[E_BOTTOM].y1);
-	}
+	band_span(pm, f, wide, &sides[E_TOP].x1, &sides[E_TOP].x2);
+	band_span(pm, f, wide, &sides[E_BOTTOM].x1, &sides[E_BOTTOM].x2);
+	ways %= 3;
+	/* bands over the device only: the columns beside them all the height
+	 * (their leaders from over or under the device go beside it first:
+	 * leader_route()) */
+	if (top_lines && wide)
+		top += top_lines * lh + gap;
+	if (bottom_lines && wide)
+		bottom -= bottom_lines * lh + gap;
 	for (int k = 0; k < EDGES; k++)
 		sides[k].where = (enum edge)k;
 	for (int i = 0; i < pm->lay.n; i++) {
@@ -1130,10 +1346,32 @@ static int lay_out(const struct padmap *pm, const struct frame *f, const lv_font
 
 		if (sp->ctl < 0 || !drawn(pm, sp) || !pm->label[sp->ctl][0])
 			continue;
+		if (sp->grp >= 0) {
+			/* a row of its group's block: the block at the group's side, in
+			 * the middle of its height, its leader to the group's control
+			 * nearest to the column */
+			const struct group *g = &pm->lay.groups[sp->grp];
+
+			e = g->side;
+			c = &sides[e].c[sides[e].n++];
+			c->ctl = sp->ctl;
+			c->grp = sp->grp;
+			c->lead = true;
+			for (int k = 0; k < g->n; k++)
+				if (g->ids[k] == sp->id)
+					c->row = (int8_t)k;
+			group_end(pm, f, sp->grp, &c->area, &c->round, &c->ay);
+			c->ax = e == E_RIGHT ? c->area.x2 : c->area.x1;
+			c->key = c->ay;
+			c->mw = mark_w(font);
+			continue;
+		}
 		a = spot_area(f, sp);
 		e = edge_of(&pm->lay, sp);
 		c = &sides[e].c[sides[e].n++];
 		c->ctl = sp->ctl;
+		c->grp = -1;
+		c->lead = true;
 		/* the order along its side: the edge towards its column, the
 		 * middle for a band */
 		c->ax = e == E_RIGHT ? a.x2 : e == E_LEFT ? a.x1 : (a.x1 + a.x2) / 2;
@@ -1147,8 +1385,8 @@ static int lay_out(const struct padmap *pm, const struct frame *f, const lv_font
 			int32_t to = e == E_LEFT ? f->area.x1 : f->area.x2;
 			int at;
 
-			if (!segment_clear(pm, f, c->ctl, c->ax, c->ay, to, c->ay, &at)) {
-				lv_area_t g = cluster_area(pm, f, at, c->ctl);
+			if (!segment_clear(pm, f, c->ctl, -1, c->ax, c->ay, to, c->ay, &at)) {
+				lv_area_t g = cluster_area(pm, f, at, c->ctl, -1);
 				int32_t above = g.y1 - (int32_t)f->y0, below = (int32_t)(f->y0 + pm->lay.h * f->s) - g.y2;
 
 				/* the way over or under that group: where there is more room
@@ -1178,25 +1416,6 @@ static int lay_out(const struct padmap *pm, const struct frame *f, const lv_font
 			}
 		}
 	}
-	for (int e = E_TOP; e <= E_BOTTOM; e++) {
-		struct side *sd = &sides[e];
-
-		/* from the left (insertion sort: a few) */
-		for (int i = 1; i < sd->n; i++)
-			for (int j = i; j > 0 && sd->c[j].ax < sd->c[j - 1].ax; j--) {
-				struct callout t = sd->c[j - 1];
-
-				sd->c[j - 1] = sd->c[j];
-				sd->c[j] = t;
-			}
-		if (band_fit(sd, pm, font, sd->x2 - sd->x1 + 1) > (e == E_TOP ? top_lines : bottom_lines)) {
-			cuts += sd->n;	/* the band is not as high: another arrangement */
-			continue;
-		}
-		for (int i = 0; i < sd->n; i++)
-			cuts += is_cut(sd->c[i].text, pm->label[sd->c[i].ctl]);
-		band_place(pm, f, sd);
-	}
 	for (int s = E_LEFT; s <= E_RIGHT; s++) {
 		struct side *sd = &sides[s];
 
@@ -1205,7 +1424,10 @@ static int lay_out(const struct padmap *pm, const struct frame *f, const lv_font
 		for (int i = 1; i < sd->n; i++)
 			for (int j = i; j > 0; j--) {
 				struct callout *a = &sd->c[j - 1], *b = &sd->c[j];
-				bool after = b->key < a->key || (b->key == a->key && (s ? b->ax > a->ax : b->ax < a->ax));
+				/* a block's rows together, in its group's order */
+				bool after = a->grp >= 0 && a->grp == b->grp ? b->row < a->row :
+					     b->key < a->key || (b->key == a->key && (s ? b->ax > a->ax : b->ax < a->ax)) ||
+					     (b->key == a->key && b->ax == a->ax && b->grp >= 0 && a->grp < 0);
 				struct callout t;
 
 				if (!after)
@@ -1215,7 +1437,7 @@ static int lay_out(const struct padmap *pm, const struct frame *f, const lv_font
 				*b = t;
 			}
 		if (sd->x2 - sd->x1 < ui_cell()) {
-			cuts += sd->n;	/* no room for a column */
+			cuts += sd->n * UNSAID;	/* no room for a column */
 			sd->n = 0;
 			continue;
 		}
@@ -1231,15 +1453,50 @@ static int lay_out(const struct padmap *pm, const struct frame *f, const lv_font
 			side_drop(sd, is_kept, pm);	/* bare_app's own first */
 			if (!side_fit(sd, pm, font, bottom - top)) {
 				/* never out of the object: the lowest not said */
-				cuts += sd->n;
+				cuts += sd->n * UNSAID;
 				sd->n = (int)((bottom - top + label_gap(font)) / (lh + label_gap(font)));
-				cuts -= sd->n;
+				cuts -= sd->n * UNSAID;
 				side_fit(sd, pm, font, bottom - top);
 			}
 		}
 		for (int i = 0; i < sd->n; i++)
-			cuts += is_cut(sd->c[i].text, pm->label[sd->c[i].ctl]);
+			cuts += cut_cost(sd->c[i].text, pm->label[sd->c[i].ctl]);
 		side_place(pm, f, sd, top, bottom);
+	}
+	{
+		int32_t dev_y1 = (int32_t)(f->y0 + pm->lay.y1 * f->s), dev_y2 = (int32_t)(f->y0 + pm->lay.y2 * f->s);
+		int32_t y1 = dev_y1 - gap, y2 = dev_y2 + gap;
+
+		for (int s = E_LEFT; s <= E_RIGHT && wide; s++)
+			for (int i = 0; i < sides[s].n; i++) {
+				lv_area_t a = label_area(&sides[s], &sides[s].c[i]);
+
+				y1 = LV_MIN(y1, a.y1 - gap);
+				y2 = LV_MAX(y2, a.y2 + 1 + gap);
+			}
+		sides[E_TOP].y2 = LV_MAX(y1, f->area.y1 + top_lines * lh);
+		sides[E_TOP].y1 = sides[E_TOP].y2 - top_lines * lh;
+		sides[E_BOTTOM].y1 = LV_MIN(y2, f->area.y2 + 1 - bottom_lines * lh);
+		sides[E_BOTTOM].y2 = sides[E_BOTTOM].y1 + bottom_lines * lh;
+	}
+	for (int e = E_TOP; e <= E_BOTTOM; e++) {
+		struct side *sd = &sides[e];
+
+		/* from the left (insertion sort: a few) */
+		for (int i = 1; i < sd->n; i++)
+			for (int j = i; j > 0 && sd->c[j].ax < sd->c[j - 1].ax; j--) {
+				struct callout t = sd->c[j - 1];
+
+				sd->c[j - 1] = sd->c[j];
+				sd->c[j] = t;
+			}
+		if (band_fit(sd, pm, font, sd->x2 - sd->x1 + 1) > (e == E_TOP ? top_lines : bottom_lines)) {
+			cuts += sd->n * UNSAID;	/* the band is not as high: another arrangement */
+			continue;
+		}
+		for (int i = 0; i < sd->n; i++)
+			cuts += cut_cost(sd->c[i].text, pm->label[sd->c[i].ctl]);
+		band_place(pm, f, sd);
 	}
 	/* a leader across a control or another leader: as a cut (another
 	 * arrangement, if one has none) */
@@ -1247,10 +1504,10 @@ static int lay_out(const struct padmap *pm, const struct frame *f, const lv_font
 		for (int i = 0; i < sides[s].n; i++) {
 			const struct callout *c = &sides[s].c[i];
 
-			cuts += !leader_clear(pm, f, &sides[s], c, NULL);
+			cuts += !leader_clear(pm, f, &sides[s], c, NULL) * BROKEN;
 			for (int t = s; t < EDGES; t++)
 				for (int j = t == s ? i + 1 : 0; j < sides[t].n; j++)
-					cuts += leaders_cross(&sides[s], c, &sides[t], &sides[t].c[j]);
+					cuts += leaders_cross(&sides[s], c, &sides[t], &sides[t].c[j]) * BROKEN;
 		}
 	/* (the columns between the bands: see above) a column's label on a
 	 * band's: as a cut (another arrangement) */
@@ -1261,16 +1518,16 @@ static int lay_out(const struct padmap *pm, const struct frame *f, const lv_font
 					lv_area_t a = label_area(&sides[s], &sides[s].c[i]), b = label_area(&sides[e], &sides[e].c[j]);
 
 					if (a.x1 <= b.x2 && b.x1 <= a.x2 && a.y1 <= b.y2 && b.y1 <= a.y2)
-						cuts++;
+						cuts += BROKEN;
 				}
 	return cuts;
 }
 
 /* The lines a band needs over (under) the device drawn as f, in font */
-static int band_lines(const struct padmap *pm, const struct frame *f, const lv_font_t *font, enum edge e)
+static int band_lines(const struct padmap *pm, const struct frame *f, const lv_font_t *font, enum edge e, bool wide)
 {
 	struct side band;
-	int32_t dev_w = lv_area_get_width(&f->area);
+	int32_t x1, x2;
 
 	memset(&band, 0, sizeof(band));
 	band.where = e;
@@ -1280,7 +1537,8 @@ static int band_lines(const struct padmap *pm, const struct frame *f, const lv_f
 		if (sp->ctl >= 0 && drawn(pm, sp) && pm->label[sp->ctl][0] && edge_of(&pm->lay, sp) == e)
 			band.c[band.n++].ctl = sp->ctl;
 	}
-	return band_fit(&band, pm, font, dev_w);
+	band_span(pm, f, wide, &x1, &x2);
+	return band_fit(&band, pm, font, x2 - x1 + 1);
 }
 
 /* The device as large as its labels let it be, in the hint line's font,
@@ -1289,10 +1547,22 @@ static int band_lines(const struct padmap *pm, const struct frame *f, const lv_f
  * that cuts no label; else the one that cuts fewest. The bands over and
  * under it as high as their labels need at that size (round 2's c290:
  * the room over and under the device used). f, sides */
+/* The device at part p of the width between bands of t and b lines, moved
+ * by shift (0, 1 left, 2 right) a sixth of the columns' room: the columns
+ * as wide as their labels need (a short left one, a long right one) */
+static struct frame frame_at(lv_obj_t *obj, const struct padmap *pm, int p, int t, int b, int32_t lh, int shift)
+{
+	struct frame f = frame_of(obj, pm, device_parts[p], t * lh + (t ? ui_px(6) : 0), b * lh + (b ? ui_px(6) : 0));
+	float d = (lv_area_get_width(&f.area) - (pm->lay.x2 - pm->lay.x1) * f.s) / 6;
+
+	f.x0 += shift == 1 ? -d : shift == 2 ? d : 0;
+	return f;
+}
+
 static void arrange(lv_obj_t *obj, const struct padmap *pm, struct frame *f, struct side sides[EDGES])
 {
 	const lv_font_t *fonts[2] = { UI_FONT_SMALL, ui_font(UI_TEXT_COMPACT) };
-	int best_k = 0, best_p = PARTS - 1, fewest = 1 << 30, best_t = 0, best_b = 0, best_w = 0, ways = 0;
+	int best_k = 0, best_p = PARTS - 1, fewest = 1 << 30, best_t = 0, best_b = 0, best_w = 0, best_m = 0, ways = 0;
 	float best_s = 0;
 
 	if (!pm->labels) {
@@ -1304,24 +1574,35 @@ static void arrange(lv_obj_t *obj, const struct padmap *pm, struct frame *f, str
 	for (int k = 1; k >= 0; k--)
 		for (int p = 0; p < PARTS; p++) {
 			int32_t lh = lv_font_get_line_height(fonts[k]);
-			int t, b, cuts;
+			int t = 0, b = 0, m = 0, cuts = INT32_MAX;
 
 			/* the bands as the device at this part's width needs them, then
-			 * the device between them (no wider: as many lines hold) */
-			*f = frame_of(obj, pm, device_parts[p], 0, 0);
-			t = band_lines(pm, f, fonts[k], E_TOP);
-			b = band_lines(pm, f, fonts[k], E_BOTTOM);
-			*f = frame_of(obj, pm, device_parts[p], t * lh + (t ? ui_px(6) : 0), b * lh + (b ? ui_px(6) : 0));
-			cuts = INT32_MAX;
-			for (int w = 0; w < 3 && cuts; w++) {
-				int n = lay_out(pm, f, fonts[k], sides, t, b, w);
+			 * the device between them (no wider: as many lines hold); the
+			 * bands over the device only, then wide (band_span()); the
+			 * device in the middle, then moved (frame_at()) */
+			for (int wide = 0; wide < 2 && cuts; wide++)
+				for (int shift = 0; shift < 3 && cuts; shift++) {
+					int wt, wb;
 
-				if (n < cuts) {
-					cuts = n;
-					ways = w;
+					*f = frame_of(obj, pm, device_parts[p], 0, 0);
+					wt = band_lines(pm, f, fonts[k], E_TOP, wide);
+					wb = band_lines(pm, f, fonts[k], E_BOTTOM, wide);
+					*f = frame_at(obj, pm, p, wt, wb, lh, shift);
+					for (int w = 0; w < 3 && cuts; w++) {
+						int n = lay_out(pm, f, fonts[k], sides, wt, wb, w + 3 * wide);
+
+
+						if (n < cuts) {
+							cuts = n;
+							ways = w + 3 * wide;
+							t = wt;
+							b = wb;
+							m = shift;
+						}
+					}
 				}
-			}
-			if (cuts && ways != 2)
+			*f = frame_at(obj, pm, p, t, b, lh, m);
+			if (cuts)
 				lay_out(pm, f, fonts[k], sides, t, b, ways);	/* the best of them laid again */
 			if (!cuts && k == 0 && f->s >= best_s * SMALL_FONT_GAIN)
 				return;	/* the hint line's font, the device large enough */
@@ -1335,6 +1616,7 @@ static void arrange(lv_obj_t *obj, const struct padmap *pm, struct frame *f, str
 				best_t = t;
 				best_b = b;
 				best_w = ways;
+				best_m = m;
 				break;	/* the largest of this font */
 			}
 			if (cuts && fewest && cuts < fewest) {
@@ -1344,16 +1626,16 @@ static void arrange(lv_obj_t *obj, const struct padmap *pm, struct frame *f, str
 				best_t = t;
 				best_b = b;
 				best_w = ways;
+				best_m = m;
 			}
 		}
-	*f = frame_of(obj, pm, device_parts[best_p],
-		      best_t * lv_font_get_line_height(fonts[best_k]) + (best_t ? ui_px(6) : 0),
-		      best_b * lv_font_get_line_height(fonts[best_k]) + (best_b ? ui_px(6) : 0));
+	*f = frame_at(obj, pm, best_p, best_t, best_b, lv_font_get_line_height(fonts[best_k]), best_m);
 	lay_out(pm, f, fonts[best_k], sides, best_t, best_b, best_w);
 }
 
 static const char *ctl_name(int ctl);
 static lv_area_t label_area(const struct side *s, const struct callout *c);
+static lv_area_t text_area(const struct side *s, const struct callout *c);
 static bool text_place(const struct frame *f, const struct spot *sp, const lv_font_t *font, lv_area_t *room,
 		       int32_t *mx2, int32_t *my2);
 static int leader_points(const struct side *s, const struct callout *c, lv_point_t pt[4]);
@@ -1415,10 +1697,13 @@ static void layout(lv_obj_t *obj, struct padmap *pm, struct frame *f, struct sid
 				const struct callout *c = &pm->laid_sides[s].c[i];
 				lv_area_t r = label_area(&pm->laid_sides[s], c);
 
-				LOGD("padmap", "label %s: %s %d..%d, %d lines %d px apart%s", ctl_name(c->ctl),
+				lv_area_t t = text_area(&pm->laid_sides[s], c);
+
+				LOGD("padmap", "label %s: %s %d..%d, %d lines %d px apart%s%s%s; text %d,%d..%d,%d", ctl_name(c->ctl),
 				     edge_names[s], (int)r.y1, (int)r.y2, c->lines,
 				     (int)(lv_font_get_line_height(c->font) - label_tight(c->font)),
-				     is_cut(c->text, pm->label[c->ctl]) ? ", cut" : "");
+				     is_cut(c->text, pm->label[c->ctl]) ? ", cut" : "", c->grp >= 0 ? ", a row of " : "",
+				     c->grp >= 0 ? pm->lay.groups[c->grp].name : "", (int)t.x1, (int)t.y1, (int)t.x2, (int)t.y2);
 				{
 					lv_point_t pt[4];
 					int n = leader_points(&pm->laid_sides[s], c, pt);
@@ -1426,10 +1711,15 @@ static void layout(lv_obj_t *obj, struct padmap *pm, struct frame *f, struct sid
 					char line[96];
 					size_t len = 0;
 
+					if (!n)
+						continue;	/* a block's row: no leader of its own */
 					for (int k = 0; k < n && len < sizeof(line); k++)
 						len += (size_t)snprintf(line + len, sizeof(line) - len, "%s%d,%d", k ? " " : "",
 									(int)pt[k].x, (int)pt[k].y);
-					LOGD("padmap", "leader %s: %s", ctl_name(c->ctl), line);
+					if (c->grp >= 0)
+						LOGD("padmap", "leader of %s: %s", pm->lay.groups[c->grp].name, line);
+					else
+						LOGD("padmap", "leader %s: %s", ctl_name(c->ctl), line);
 				}
 			}
 	}
@@ -1596,25 +1886,114 @@ static lv_area_t label_area(const struct side *s, const struct callout *c)
 	return a;
 }
 
+/* Its text's room: a block's row without its mark (at the device's side) */
+static lv_area_t text_area(const struct side *s, const struct callout *c)
+{
+	lv_area_t a = label_area(s, c);
+
+	if (s->right)
+		a.x1 += c->mw;
+	else if (s->where == E_LEFT)
+		a.x2 -= c->mw;
+	return a;
+}
+
+/* The spot of a block's row */
+static const struct spot *row_spot(const struct padmap *pm, const struct callout *c)
+{
+	for (int i = 0; i < pm->lay.n; i++)
+		if (pm->lay.spots[i].grp == c->grp && pm->lay.spots[i].ctl == c->ctl && drawn(pm, &pm->lay.spots[i]))
+			return &pm->lay.spots[i];
+	return NULL;
+}
+
+/* A row's mark in the room beside its text, at its first line: an arm of
+ * the D-pad an arrow its way (from the group's middle), a lettered button
+ * a disc with its letter, another a disc */
+static void draw_mark(lv_layer_t *layer, const struct padmap *pm, const struct side *s, const struct callout *c,
+		      lv_color_t color)
+{
+	const struct spot *sp = row_spot(pm, c);
+	int32_t lh = lv_font_get_line_height(c->font), d = lh * 3 / 4;
+	int32_t cx = s->right ? s->x1 + (c->mw - ui_px(4)) / 2 : s->x2 - (c->mw - ui_px(4)) / 2;
+	int32_t cy = c->y + (c->lines - 1) * label_tight(c->font) / 2 + lh / 2;
+	lv_area_t a = { cx - d / 2, cy - d / 2, cx - d / 2 + d - 1, cy - d / 2 + d - 1 };
+
+	if (!sp)
+		return;
+	if (sp->shape == SH_ARM) {
+		float gx = 0, gy = 0, dx, dy, r = d / 2.0f;
+		int n = 0;
+		lv_draw_triangle_dsc_t t;
+
+		for (int i = 0; i < pm->lay.n; i++)
+			if (pm->lay.spots[i].grp == c->grp) {
+				gx += pm->lay.spots[i].x;
+				gy += pm->lay.spots[i].y;
+				n++;
+			}
+		dx = sp->x - gx / n;
+		dy = sp->y - gy / n;
+		if (fabsf(dx) > fabsf(dy))
+			dx = dx > 0 ? 1 : -1, dy = 0;
+		else
+			dy = dy > 0 ? 1 : -1, dx = 0;
+		lv_draw_triangle_dsc_init(&t);
+		/* the tip that way, the base across it */
+		t.p[0] = (lv_point_precise_t){ (lv_value_precise_t)(cx + dx * r), (lv_value_precise_t)(cy + dy * r) };
+		t.p[1] = (lv_point_precise_t){ (lv_value_precise_t)(cx - dx * r * 0.7f + dy * r),
+					      (lv_value_precise_t)(cy - dy * r * 0.7f + dx * r) };
+		t.p[2] = (lv_point_precise_t){ (lv_value_precise_t)(cx - dx * r * 0.7f - dy * r),
+					      (lv_value_precise_t)(cy - dy * r * 0.7f - dx * r) };
+		t.color = color;
+		t.opa = LV_OPA_COVER;
+		lv_draw_triangle(layer, &t);
+		return;
+	}
+	rect(layer, &a, color, LV_RADIUS_CIRCLE, color, 0);
+	if (sp->text[0]) {
+		const lv_font_t *font = &lv_font_montserrat_12;
+		int32_t th = lv_font_get_line_height(font);
+		lv_area_t t = { a.x1 - 4, cy - th / 2, a.x2 + 4, cy - th / 2 + th - 1 };
+
+		text_in(layer, &t, sp->text, font, COLOR_INK, LV_TEXT_ALIGN_CENTER, 0);
+	}
+}
+
+/* A control of group grp in focus (its block's leader lit) */
+static bool group_lit(const struct padmap *pm, int grp)
+{
+	for (int i = 0; i < pm->lay.n; i++)
+		if (pm->lay.spots[i].grp == grp && pm->lay.spots[i].ctl >= 0 && pm->lay.spots[i].ctl == pm->focus)
+			return true;
+	return false;
+}
+
 static void draw_labels(lv_layer_t *layer, const struct padmap *pm, const struct side sides[EDGES])
 {
 	for (int s = 0; s < EDGES; s++)
 		for (int i = 0; i < sides[s].n; i++) {
 			const struct callout *c = &sides[s].c[i];
-			bool lit = pm->focus == c->ctl;
-			lv_area_t a = label_area(&sides[s], c);
+			bool lit = pm->focus == c->ctl, lead_lit = c->grp >= 0 ? group_lit(pm, c->grp) : lit;
+			lv_area_t a = text_area(&sides[s], c);
 			/* the leader from the column's edge towards the device: the
 			 * texts are aligned to it */
 			int32_t ex, ey;
 
-			leader_start(&sides[s], c, c->y, &ex, &ey);
-			for (int k = 0; k < c->bends; k++) {
-				line(layer, ex, ey, c->k[k].x, c->k[k].y, lit ? UI_COLOR_ACCENT : COLOR_LEADER,
-				     lit ? LV_MAX(ui_px(2), 2) : 1);
-				ex = c->k[k].x;
-				ey = c->k[k].y;
+			if (c->grp >= 0)
+				draw_mark(layer, pm, &sides[s], c, lit ? UI_COLOR_ACCENT : pm->lay.key);
+			if (c->lead) {
+				lv_color_t lc = lead_lit ? UI_COLOR_ACCENT : COLOR_LEADER;
+				int32_t lw = lead_lit ? LV_MAX(ui_px(2), 2) : 1;
+
+				leader_start(&sides[s], c, c->y, &ex, &ey);
+				for (int k = 0; k < c->bends; k++) {
+					line(layer, ex, ey, c->k[k].x, c->k[k].y, lc, lw);
+					ex = c->k[k].x;
+					ey = c->k[k].y;
+				}
+				line(layer, ex, ey, c->tx, c->ty, lc, lw);
 			}
-			line(layer, ex, ey, c->tx, c->ty, lit ? UI_COLOR_ACCENT : COLOR_LEADER, lit ? LV_MAX(ui_px(2), 2) : 1);
 			/* the lines closer together, in the middle of the room */
 			a.y1 += (c->lines - 1) * label_tight(c->font) / 2;
 			text_in(layer, &a, c->text, c->font,
@@ -1675,6 +2054,8 @@ static int leader_points(const struct side *s, const struct callout *c, lv_point
 {
 	int n;
 
+	if (!c->lead)
+		return 0;	/* a block's row but its first */
 	leader_start(s, c, c->y, &pt[0].x, &pt[0].y);
 	for (n = 1; n <= c->bends; n++)
 		pt[n] = c->k[n - 1];
@@ -1686,18 +2067,9 @@ static int leader_points(const struct side *s, const struct callout *c, lv_point
  * within LEADER_REACH pixels, and where it is seen (a shoulder behind the
  * body: above the body's top edge) */
 #define LEADER_REACH 1.5f
-static bool leader_reaches(const struct padmap *pm, const struct frame *f, const struct callout *c)
+static bool reaches(const lv_area_t *a, bool round, float x, float y)
 {
-	const lv_area_t *a = &c->area;
-	float x = (float)c->tx, y = (float)c->ty;
-
-	for (int i = 0; i < pm->lay.n; i++) {
-		const struct spot *sp = &pm->lay.spots[i];
-
-		if (sp->ctl == c->ctl && sp->shape == SH_SHOULDER && y > f->y0 + LEADER_REACH)
-			return false;	/* under the body's edge: not seen */
-	}
-	if (c->round) {
+	if (round) {
 		float cx = (a->x1 + a->x2) / 2.0f, cy = (a->y1 + a->y2) / 2.0f, r = (a->x2 - a->x1 + 1) / 2.0f;
 		float d = sqrtf((x - cx) * (x - cx) + (y - cy) * (y - cy));
 
@@ -1708,6 +2080,26 @@ static bool leader_reaches(const struct padmap *pm, const struct frame *f, const
 	       y <= a->y2 + LEADER_REACH &&
 	       (x <= a->x1 + LEADER_REACH || x >= a->x2 - LEADER_REACH || y <= a->y1 + LEADER_REACH ||
 		y >= a->y2 - LEADER_REACH);
+}
+
+/* ...the control as drawn (its spot, not the layout's copy of it), or, a
+ * block's leader, one of its group's */
+static bool leader_reaches(const struct padmap *pm, const struct frame *f, const struct callout *c)
+{
+	float x = (float)c->tx, y = (float)c->ty;
+
+	for (int i = 0; i < pm->lay.n; i++) {
+		const struct spot *sp = &pm->lay.spots[i];
+		lv_area_t a = spot_area(f, sp);
+
+		if (is_decor(sp) || !drawn(pm, sp) || !own(sp, c->grp >= 0 ? -1 : c->ctl, c->grp))
+			continue;
+		if (sp->shape == SH_SHOULDER && y > f->y0 + LEADER_REACH)
+			continue;	/* under the body's edge: not seen */
+		if (reaches(&a, is_round(sp), x, y))
+			return true;
+	}
+	return false;
 }
 
 /* The segments p1p2 and p3p4 cross (touching at an end is not crossing) */
@@ -1749,10 +2141,12 @@ static void texts(lv_obj_t *obj, void (*each)(lv_obj_t *obj, const lv_area_t *ro
 	for (int s = 0; s < EDGES; s++)
 		for (int i = 0; i < sides[s].n; i++) {
 			const struct callout *c = &sides[s].c[i];
-			lv_area_t a = label_area(&sides[s], c);
+			lv_area_t a = text_area(&sides[s], c);
 			int across;
 
 			each(obj, &a, c->text, c->font, c->lines > 1);
+			if (!c->lead)
+				continue;	/* a block's row: its leader is the block's (its first row's) */
 			if (!leader_clear(pm, &f, &sides[s], c, &across))
 				LOGW("ui-check", "screen %d: a leader across a control drawn (%s's across %s): \"%s\"",
 				     screens_shown(), ctl_name(c->ctl), ctl_name(pm->lay.spots[across].id), c->text);
