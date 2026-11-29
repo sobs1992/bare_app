@@ -283,6 +283,39 @@ for pf in ("pc-mem", "pc-wide"):
     expect("R5 %s: the PIN's row in sight as the screen opens" % pf, sight[:1] == ["in sight"], str(sight))
     shutil.rmtree(wd, ignore_errors=True)
 
+# round 3's review: a slider moves its own setting and only it (the
+# brightness's Right sets the brightness, the volume's the volume), in the
+# quick menu and in the settings; the actions as control logs them
+ACT = re.compile(r"\] D control: action (set-brightness|set-volume) (-?\d+)")
+
+
+def sliders(steps):
+    sysd = os.path.join(os.path.dirname(WORK.rstrip("/")), os.path.basename(WORK.rstrip("/")) + "-sys")
+    shutil.rmtree(sysd, ignore_errors=True)
+    os.makedirs(os.path.join(sysd, "backlight"))
+    for k, v in {"brightness": "64", "max_brightness": "255", "bl_power": "0"}.items():
+        with open(os.path.join(sysd, "backlight", k), "w") as f:
+            f.write(v + "\n")
+    log, _ = run(steps, extra={"BARE_APP_SIM_BACKLIGHT": os.path.join(sysd, "backlight")})
+    shutil.rmtree(sysd, ignore_errors=True)
+    return [(a, int(v)) for a, v in ACT.findall(log)]
+
+
+acts = sliders(["f6:100 wait:500", "right wait:300 right wait:300",	# the brightness (the first row)
+                "down wait:300 right wait:300 left wait:300", "b wait:300"])	# the volume
+names = [a for a, _ in acts]
+expect("sliders: the quick menu's brightness sets the brightness only, the volume the volume",
+       names == ["set-brightness", "set-brightness", "set-volume", "set-volume"], "%s" % acts)
+if names == ["set-brightness", "set-brightness", "set-volume", "set-volume"]:
+    expect("sliders: the quick menu's steps of 5 %", acts[1][1] - acts[0][1] == 5 and acts[3][1] - acts[2][1] == -5,
+           "%s" % acts)
+acts = sliders([("ctl", "open settings"), "down wait:250 down wait:250 right wait:400",	# Screen: Brightness
+                "right wait:300", "b wait:300 down wait:250 right wait:400",		# Sound: Volume
+                "right wait:300 right wait:300"])
+names = [a for a, _ in acts]
+expect("sliders: the settings' brightness sets the brightness only, the volume the volume",
+       names == ["set-brightness", "set-volume", "set-volume"], "%s" % acts)
+
 shutil.rmtree(WORK, ignore_errors=True)
 if failures:
     print("\n".join("FAIL " + f for f in failures))
