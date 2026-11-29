@@ -58,9 +58,10 @@ def script_ms(words):
 
 
 def run(platform, lang, steps, games=None, home_files=None, env_extra=None, tag="run", allow=(), wine=None,
-        wine_ini=None, native_ini=None):
+        wine_ini=None, native_ini=None, shot=False):
     """games: {dir: ini text, or (ini text, cover PNG bytes)}; home_files:
-    {name: bytes}; returns the log and HOME's files and directories"""
+    {name: bytes}; shot: the screen at the exit in WORK/tag/shot.ppm;
+    returns the log and HOME's files and directories"""
     work = os.path.join(WORK, tag)
     shutil.rmtree(work, ignore_errors=True)
     home = os.path.join(work, "home")
@@ -108,6 +109,8 @@ def run(platform, lang, steps, games=None, home_files=None, env_extra=None, tag=
     env.update(uicheck.ENV)
     env.update(env_extra or {})
     env.pop("BARE_APP_SHOT", None)
+    if shot:
+        env["BARE_APP_SHOT"] = os.path.join(work, "shot.ppm")
     logpath = os.path.join(work, "log")
     with open(logpath, "w") as log:
         p = subprocess.Popen([BARE_APP, "--platform", platform, "-v"], stdin=subprocess.PIPE,
@@ -556,12 +559,11 @@ def pad_spacing(log, name):
           "gap %s px)" % ((name,) + (worst or (None, None, None, None))))
     expect("controls drawing %s: labels apart more than the lines of one" % name,
            last and worst is not None and worst[0] >= 6, str(worst))
-    # a label too long for two lines: whole in three (or, in the compact
-    # font of a larger device, none needs three: then none is cut)
-    three = [k for k, v in last.items() if v[3] == 3]
-    expect("controls drawing %s: a label too long for two lines whole in three" % name,
-           any(not last[k][5] for k in three) or (not three and not any(v[5] for v in last.values())),
-           str([(k, last[k]) for k in three] or [(k, v) for k, v in last.items() if v[5]]))
+    # a label cut only when three lines of its width do not hold it: every
+    # one cut has three lines (one word, never broken, in one)
+    texts = dict(re.findall(r"\] D padmap: (\w+) = (.*?)(?: \(kept\))?$", log, re.M))
+    early = [(k, v[3]) for k, v in last.items() if v[5] and v[3] < 3 and " " in texts.get(k, " ")]
+    expect("controls drawing %s: a label cut only in three lines" % name, last and not early, str(early))
 
 
 def devices_drawn():
@@ -615,7 +617,74 @@ def devices_drawn():
                            not (group & lettered) or group <= lettered, str(sorted(group - lettered)))
 
 
+def last_layout(log):
+    """the drawing's last arrangement: {ctl: (side, y1, text box, group or
+    None)}, its leaders' names ("x", "of face")"""
+    at = log.rfind("D padmap: the device ")
+    part = log[at:] if at >= 0 else ""
+    labels = {}
+    for ctl, side, y1, group, x1, ty1, x2, ty2 in re.findall(
+            r"\] D padmap: label (\w+): (\w+) (-?\d+)\.\.-?\d+, .*?(?:, a row of (\w+))?; text (-?\d+),(-?\d+)\.\."
+            r"(-?\d+),(-?\d+)", part):
+        labels[ctl] = (side, int(y1), (int(x1), int(ty1), int(x2), int(ty2)), group or None)
+    leaders = re.findall(r"\] D padmap: leader ((?:of )?\w+): ", part)
+    return labels, leaders
+
+
+def accent_in(ppm, box):
+    """pixels of the accent colour (0x31c6ff, its anti-aliased edges) in box
+    of the screen's PPM"""
+    with open(ppm, "rb") as f:
+        data = f.read()
+    head = data.split(b"\n", 3)
+    w, h = (int(v) for v in head[1].split())
+    pix = head[3]
+    x1, y1, x2, y2 = box
+    n = 0
+    for y in range(max(y1, 0), min(y2 + 1, h)):
+        for x in range(max(x1, 0), min(x2 + 1, w)):
+            r, g, b = pix[(y * w + x) * 3:(y * w + x) * 3 + 3]
+            n += b > 170 and g > 120 and r < 110
+    return n
+
+
+def pad_groups():
+    """the D-pad and the face buttons labelled as blocks (round 2's console,
+    run 3: "group = NAME: ID... side=..." of the description): a block at
+    its side, a row a control with an action in the description's order (X
+    Y A B), none for one without; one leader a block, none of a row's own;
+    the row in focus lit with its control (the screen at the exit: the
+    accent in that row's text, in no other row's)"""
+    for lang in LANGS:
+        name = "controls blocks pc-wide %s" % lang
+        log, _ = run("pc-wide", lang, [("sleep", 2.5), "y wait:900 a wait:1200", "down wait:150 " * 4 + "wait:400"],
+                     games={"pad": PAD_GAME}, tag="groups-%s" % lang, shot=True)
+        labels, leaders = last_layout(log)
+        face = [k for k, v in sorted(labels.items(), key=lambda kv: kv[1][1]) if v[3] == "face"]
+        expect(name + ": the face buttons' rows those with an action, X Y A B", face == ["x", "a", "b"], str(face))
+        expect(name + ": no D-pad's block (no action)", not any(v[3] == "dpad" for v in labels.values()),
+               str(labels))
+        expect(name + ": one leader a block", leaders.count("of face") == 1 and
+               not any(l in ("x", "y", "a", "b") for l in leaders), str(leaders))
+        focus = re.findall(r"\] D padmap: focus (\w+)", log)
+        lit = focus[-1] if focus else None
+        ppm = os.path.join(WORK, "groups-%s" % lang, "shot.ppm")
+        ok = lit in face and os.path.exists(ppm)
+        counts = {k: accent_in(ppm, labels[k][2]) for k in face} if ok else {}
+        expect(name + ": the row in focus lit, no other", ok and counts[lit] >= 5 and
+               all(v == 0 for k, v in counts.items() if k != lit), "%s %s" % (lit, counts))
+    log, _ = run("pc-wide", "ru", [("sleep", 2.5), ("ctl", "options Full Pad", 1.2), "a wait:1200"],
+                 games={"full": PAD_FULL}, tag="groups-pad", env_extra={"BARE_APP_DEVICE": "pad"})
+    labels, leaders = last_layout(log)
+    for group, side, want in (("dpad", "left", ["up", "down", "left", "right"]), ("face", "right", ["x", "y", "a", "b"])):
+        rows = [k for k, v in sorted(labels.items(), key=lambda kv: kv[1][1]) if v[3] == group]
+        expect("controls blocks pad: %s's rows in its order at the %s" % (group, side),
+               rows == want and all(labels[k][0] == side for k in rows), str(rows))
+        expect("controls blocks pad: %s's one leader" % group, leaders.count("of " + group) == 1, str(leaders))
+
+
 def pad():
+    pad_groups()
     for pf in PLATFORMS:
         for lang in LANGS:
             log, _ = run(pf, lang, [("sleep", 2.5), ("ctl", "options Full Pad", 1.2), "a wait:1000",
