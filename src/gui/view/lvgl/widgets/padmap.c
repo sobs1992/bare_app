@@ -45,7 +45,6 @@
 #include "core/log.h"
 #include "hal/platform.h"
 
-#define CTLS (GP_COUNT + 2)	/* the buttons, then the left and the right stick */
 #define SPOTS_MAX 48
 #define PARTS_MAX 4
 #define COLOR_INK lv_color_hex(0x101216)
@@ -559,6 +558,8 @@ static void draw_grille(lv_layer_t *layer, const struct frame *f, const struct l
 
 static bool lit(const struct padmap *pm, const struct spot *sp)
 {
+	if (pm->focus == UI_PADMAP_DPAD)	/* the whole D-pad */
+		return sp->ctl >= GP_UP && sp->ctl <= GP_RIGHT;
 	return sp->ctl >= 0 && pm->focus == sp->ctl;
 }
 
@@ -727,7 +728,8 @@ lv_obj_t *ui_padmap_create(lv_obj_t *parent, uint32_t buttons, bool left_stick, 
 
 static const char *ctl_name(int ctl)
 {
-	return ctl == GP_COUNT ? "lstick" : ctl == GP_COUNT + 1 ? "rstick" : ctl >= 0 ? gp_button_name(ctl) : "-";
+	return ctl == GP_COUNT ? "lstick" : ctl == GP_COUNT + 1 ? "rstick" : ctl == UI_PADMAP_DPAD ? "dpad" :
+	       ctl >= 0 ? gp_button_name(ctl) : "-";
 }
 
 void ui_padmap_focus(lv_obj_t *obj, int ctl)

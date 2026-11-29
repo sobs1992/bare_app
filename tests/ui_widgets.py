@@ -532,6 +532,11 @@ def kb():
 
 PAD_GAME = ("name = Pad Game\nexe = @FAKE@\n[labels]\na = jump\nb = run\nx = fire\nstick = walk\n"
             "[labels.ru]\na = прыжок\nb = бег\nx = огонь\nstick = ходьба\n")
+# one action for the whole D-pad (the four directions' the same): shown as
+# the D-pad's, the whole D-pad lit
+PAD_DPAD = ("name = Dpad Game\nexe = @FAKE@\n[labels]\n" + "".join("%s = scroll the map\n" % d for d in
+            ("up", "down", "left", "right")) + "a = click\n[labels.ru]\n" + "".join(
+            "%s = прокрутка карты\n" % d for d in ("up", "down", "left", "right")) + "a = клик\n")
 
 
 # every button labelled, long labels: each whole in the caption under the
@@ -559,6 +564,11 @@ PAD_BRACKET = ("name = Bracket Pad\nexe = @FAKE@\n[labels.ru]\na = открыт�
 # the PC's rows: every button but the power and volume keys, in this order
 PC_ROWS = ["up", "down", "left", "right", "a", "b", "x", "y", "l1", "r1", "l2", "r2", "select", "start", "menu",
            "f1", "f2", "f3", "f4", "f5", "f6"]
+
+
+def kept_quick_action(lang):
+    """a kept row's action (the caption's): the console's"""
+    return "быстрое меню" if lang == "ru" else "quick menu"
 
 
 def devices_drawn():
@@ -659,6 +669,20 @@ def pad_lit():
             others = {c: n for c, n in counts.items() if c != lit and n}
             expect("controls %s: %s lit, no other control" % (pf, lit),
                    ok and counts[lit] >= 5 and not others, "%s %s %s" % (focus[-1:], counts.get(lit), others))
+        # one action for the whole D-pad: its four arms lit, the caption the D-pad's
+        tag = "lit-%s-dpad" % pf
+        log, _ = run(pf, "ru", [("sleep", 2.5), ("ctl", "options Dpad Game", 1.2), "a wait:1200", "down wait:300",
+                                "up wait:500"], games={"dp": PAD_DPAD}, tag=tag, shot=True)
+        at = drawn_at(log)
+        ppm = os.path.join(WORK, tag, "shot.ppm")
+        arms = ("up", "down", "left", "right")
+        counts = {c: accent_in(ppm, box, rounds.get(c, False)) for c, box in at.items()} if os.path.exists(ppm) else {}
+        focus = re.findall(r"\] D padmap: focus (\w+)", log)
+        caps = re.findall(r"\] D controls: caption (.*?): (.*) \(\d+ lines", log)
+        expect("controls %s: one action of the D-pad: the D-pad lit, its caption" % pf,
+               focus[-1:] == ["dpad"] and counts and all(counts.get(a, 0) >= 5 for a in arms) and
+               not any(n for c, n in counts.items() if c not in arms) and caps[-1:] == [("Крестовина", "прокрутка карты")],
+               "%s %s %s" % (focus[-1:], counts, caps[-1:]))
 
 
 def pad():
@@ -671,29 +695,31 @@ def pad():
             quick = "быстрое меню" if lang == "ru" else "quick menu"
             kept = ("держит приставка: " if lang == "ru" else "kept by the console: ") + quick
             # A (the 5th row): Right gives it B's, X back; down to F6 (kept:
-            # Right, A, X do nothing there); down to the stick's rows
+            # Right and A do nothing there: each alone would give it another
+            # button, Left after them would give F6 back); down to the stick's rows
             steps = [("sleep", 2.5), "y wait:900 a wait:900", "down wait:150 " * 4, "right wait:400",
-                     "x wait:400", "down wait:150 " * 16, "right wait:400 a wait:400 left wait:400",
+                     "x wait:400", "down wait:150 " * 16, "right wait:400 a wait:400",
                      "down wait:150 " * 6]
             log, _ = run(pf, lang, steps, games={"pad": PAD_GAME}, tag="pad-%s-%s" % (pf, lang))
-            rows = dict(re.findall(r"\] D controls: row (\w+): (.*)", log))
-            rows_seq = re.findall(r"\] D controls: row (\w+): (.*)", log)
+            rows = dict(re.findall(r"\] D controls: kept (\w+): (.*)", log))
+            rows_seq = re.findall(r"\] D controls: action (\w+): (.*)", log)
             caps = re.findall(r"\] D controls: caption (.*?): (.*) \((\d+) lines of (\d+): (.*)\)$", log, re.M)
             values = re.findall(r"\] D controls: value (\w+): (.*)", log)
             expect(name + ": the rows' actions the game's", ("a", jump) in rows_seq and ("b", run_) in rows_seq and
                    ("x", fire) in rows_seq, str(rows_seq[:8]))
-            expect(name + ": a stick's group says its action", re.search(r"controls: group lstick: .*" + walk, log),
-                   "no group with the stick's action")
+            expect(name + ": no actions in the list: a stick's group its name alone",
+                   re.search(r"controls: group lstick: (Левый стик|Left stick)$", log, re.M), "a group with more")
             # a change at once in the row and in the caption, X back
             a_rows = [t for r, t in rows_seq if r == "a"]
-            expect(name + ": a change shows at once in the row, X puts it back", a_rows[:3] == [jump, run_, jump],
+            expect(name + ": a change gives the row the other action at once, X back", a_rows[:3] == [jump, run_, jump],
                    str(a_rows))
             a_caps = [t for n, t, *_ in caps if n == "A"]
             expect(name + ": ...and in the caption", a_caps[:3] == [jump, run_, jump], str(a_caps))
-            # the value: hidden, shown in focus, marked when changed, hidden again
+            # the value: shown, with the arrows in focus, marked when changed
             a_vals = [v for b, v in values if b == "a"]
-            want = ["A, hidden", "A, in focus", "changed B, in focus", "A, in focus", "A, hidden"]
-            expect(name + ": the value only in focus or changed", a_vals[:5] == want, str(a_vals[:6]))
+            want = ["A, shown", "A, in focus", "changed B, in focus", "A, in focus", "A, shown"]
+            expect(name + ": the value always, the arrows in focus, the dot when changed", a_vals[:5] == want,
+                   str(a_vals[:6]))
             # bare_app's own: grey rows, nothing changes them, the caption says so
             expect(name + ": F5 and F6 rows of the console's", "f6" in rows and rows["f6"] == quick and "f5" in rows,
                    str({k: rows.get(k) for k in ("f5", "f6")}))
@@ -702,8 +728,8 @@ def pad():
                    str(f6[:1]))
             conf = os.path.join(WORK, "pad-%s-%s" % (pf, lang), "bare_app.conf")
             controls = re.findall(r"(?m)^controls\.[^=]*=(.*)$", open(conf).read()) if os.path.exists(conf) else []
-            expect(name + ": Right, A, Left on F6 change nothing", not [v for b, v in values if b in ("f5", "f6")] and
-                   [t for r, t in rows_seq if r == "f6"] == [quick] and not any(re.search(r"\bf[56]=", c) for c in controls),
+            expect(name + ": Right and A on F6 change nothing", not [v for b, v in values if b in ("f5", "f6")] and
+                   [t for r, t in rows_seq if r == "f6"] == [kept_quick_action(lang)] and not any(re.search(r"\bf[56]=", c) for c in controls),
                    "%s %s" % ([v for b, v in values if b == "f6"], controls))
             # a button without an action: said so, grey
             y_caps = [t for n, t, *_ in caps if n == "Y"]
@@ -735,11 +761,11 @@ def pad():
             r"\] D controls: caption (.*?): (.*) \((\d+) lines of (\d+): (.*)\)$", log, re.M) if n == "B"]
         expect("controls %s: a caption broken at spaces, whole" % pf,
                b and " | " in b[-1] and not re.search(r"\| [,)]", b[-1]) and "назад" in b[-1], str(b[-1:]))
-        log, _ = run(pf, "ru", [("sleep", 2.5), ("ctl", "options English Pad", 1.2), "a wait:1000", "down wait:150 " * 4],
+        log, _ = run(pf, "ru", [("sleep", 2.5), ("ctl", "options English Pad", 1.2), "a wait:1000", "down wait:150 " * 22],
                      games={"en": PAD_EN_ONLY}, tag="paden-%s" % pf)
         expect("controls %s ru: [labels] only: shown in Russian" % pf,
-               "a: jump high" in re.findall(r"\] D controls: row (a: .*)", log) and
-               re.search(r"group lstick: .*walk around", log), str(re.findall(r"\] D controls: row (.*)", log)[:6]))
+               "a: jump high" in re.findall(r"\] D controls: action (a: .*)", log) and
+               re.search(r"caption (Левый стик): walk around", log), str(re.findall(r"\] D controls: action (.*)", log)[:6]))
         log, _ = run(pf, "ru", [("sleep", 2.5), ("ctl", "options Long Pad", 1.2), "a wait:1000", "down wait:150 " * 5],
                      games={"long": PAD_TOO_LONG}, tag="padlong-%s" % pf,
                      allow=("the controls' caption", "a text cut"))
@@ -929,7 +955,7 @@ def recipes():
             at = log.find("] D controls: of %s: " % g)
             end = log.find("] D controls: of ", at + 1)
             part = log[at:end if end >= 0 else len(log)] if at >= 0 else ""
-            rows = dict(re.findall(r"\] D controls: row (\w+): (.*)", part))
+            rows = dict(re.findall(r"\] D controls: action (\w+): (.*)", part))
             empty = sorted(r for r, t in rows.items() if not t and r not in BUILTIN_NONE[g] and r in DEVICE_BUTTONS
                            and r not in ("f5", "f6"))
             extra = sorted(r for r, t in rows.items() if t and r in BUILTIN_NONE[g])

@@ -953,6 +953,7 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_CTL_DPAD_DOWN]   = { "D-pad down" RU("Крестовина вниз") },
 	[S_CTL_DPAD_LEFT]   = { "D-pad left" RU("Крестовина влево") },
 	[S_CTL_DPAD_RIGHT]  = { "D-pad right" RU("Крестовина вправо") },
+	[S_CTL_DPAD]        = { "D-pad" RU("Крестовина") },
 	[S_CTL_KEPT_FMT]    = { "kept by the console: %s" RU("держит приставка: %s") },
 	[S_CTL_NOTHING]     = { "does nothing" RU("ничего не делает") },
 	[S_CTL_NO_LABEL]    = { "no action given" RU("действие не указано") },

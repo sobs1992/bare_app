@@ -20,17 +20,20 @@
  * Round 3 (the user's choice): at the left the device drawn
  * (widgets/padmap.c) without labels, as large as its column lets, the
  * control of the row in focus lit (a stick's rows: the stick); under it the
- * caption: the button's name as in the list ("D-pad up", "A", "L1", "Left
- * stick"), then what it does in the game whole (game_control_label() of the
- * button it gives the game, the stick's own; broken between words, never
- * cut: the caption's room is as many lines as the game's longest action
- * takes, up to CAPTION_LINES, measured when the screen is made), or in grey
- * what the console keeps it for. The list at the right (LIST_PART of the
- * body), its rows one height: the button, the game's action (cut with
- * dots: whole in the caption), the value (the button given) only while
- * the row is in focus (with the arrows that change it) or changed (a dot
- * before it, invariant 10; X only there sets it back). The hint line at
- * the bottom (invariant 11) says what the row's value is.
+ * caption: the button's name ("D-pad up", "A", "L1", "Left stick"), then
+ * what it does in the game whole (game_control_label() of the button it
+ * gives the game, the stick's own; broken between words, never cut: the
+ * caption's room is as many lines as the game's longest action takes, up
+ * to 4, 3 on a small screen, measured when the screen is made), or in grey
+ * what the console keeps it for. A recipe whose four D-pad directions say
+ * the same (one action for the whole D-pad) shows it as the D-pad's: "D-pad"
+ * and its action, the whole D-pad lit. The list at the right (LIST_PART of
+ * the body; the user, round 3: no actions in it, they would not fit), its
+ * rows one height: the button's icon and short name ("Up", "A", "F3"),
+ * never cut, and its value, the button the game gets: with a dot before it
+ * when changed (invariant 10; X only there sets it back), with the arrows
+ * that change it in focus. The hint line at the bottom (invariant 11) says
+ * what the row's value is.
  *
  * With the motion sensor in the build two rows more: gyro aiming on or off
  * for the game (A, Left or Right; X back to the game's default) and its
@@ -50,8 +53,9 @@
 #include "games/game.h"
 #include "gui/action.h"
 
-#define NAME_CELLS 3		/* the device's button: half cells */
-#define LIST_PART 50		/* percent of the body's width: the list; the drawing and its caption the rest */
+/* percent of the body's width: the list (the user, round 3: narrower, the
+ * drawing larger); a small screen's names need more of it */
+#define LIST_PART (ui_big() ? 35 : 45)
 #define CAPTION_TEXT_MAX 320
 #define TAG "controls"
 
@@ -62,7 +66,8 @@ struct controls {
 	lv_obj_t *cap_name, *cap_text;	/* the caption under it */
 	int32_t cap_w;			/* its width */
 	int cap_lines;			/* the lines its text has room for */
-	lv_obj_t *rows[GP_COUNT], *actions[GP_COUNT], *values[GP_COUNT];
+	lv_obj_t *rows[GP_COUNT], *values[GP_COUNT];
+	int8_t action_of[GP_COUNT];	/* the button whose action was logged for each row, -2 none */
 	enum str_id kept[GP_COUNT];	/* a row bare_app keeps: what for; 0 the game's */
 	int8_t shown[GP_COUNT];		/* the button shown in each row, -2 nothing yet */
 	int8_t shown_open[GP_COUNT];	/* ...with the arrows (in focus): 1, 0; -1 nothing yet */
@@ -171,13 +176,16 @@ static const char *hint_of(const struct controls *c, lv_obj_t *row)
 	return t ? t : "";
 }
 
-/* The control of the drawing a row is about: its button, its stick */
+static bool dpad_whole(const struct controls *c, int b);
+
+/* The control of the drawing a row is about: its button (the whole D-pad
+ * for a D-pad of one action), its stick */
 static int pad_ctl(struct controls *c, lv_obj_t *row)
 {
 	int b = row_button(c, row), a = row_axis(c, row), s = row_stick(c, row);
 
 	if (b >= 0)
-		return b;
+		return dpad_whole(c, b) ? UI_PADMAP_DPAD : b;
 	if (a >= 0)
 		return a / 2 ? UI_PADMAP_RSTICK : UI_PADMAP_LSTICK;
 	if (s >= 0)
@@ -203,6 +211,32 @@ static const char *row_action(const struct controls *c, int b)
 	if (to == GP_NONE)
 		return tr(S_CTL_NOTHING);
 	return what(c, to);
+}
+
+/* The D-pad's one action: its four directions' the same (a recipe's one
+ * action for the whole D-pad), NULL if not */
+static const char *dpad_common(const struct controls *c)
+{
+	const char *t = what(c, GP_UP);
+
+	if (!*t)
+		return NULL;
+	for (int d = GP_DOWN; d <= GP_RIGHT; d++)
+		if (strcmp(what(c, d), t))
+			return NULL;
+	return t;
+}
+
+static bool is_dpad(int b)
+{
+	return b >= GP_UP && b <= GP_RIGHT;
+}
+
+/* A D-pad's row giving the game a D-pad's direction of one action: shown
+ * as the whole D-pad's */
+static bool dpad_whole(const struct controls *c, int b)
+{
+	return b >= 0 && is_dpad(b) && !c->kept[b] && is_dpad(c->map.to[b]) && dpad_common(c);
 }
 
 /* ---- the caption under the drawing ----------------------------------------------- */
@@ -262,6 +296,11 @@ static void caption_of(const struct controls *c, lv_obj_t *row, char *name, size
 
 	name[0] = text[0] = '\0';
 	*grey = false;
+	if (b >= 0 && dpad_whole(c, b)) {
+		snprintf(name, nsize, "%s", tr(S_CTL_DPAD));
+		snprintf(text, tsize, "%s", dpad_common(c));
+		return;
+	}
 	if (b >= 0) {
 		if (b <= GP_RIGHT)
 			snprintf(name, nsize, "%s  %s", ui_button_name(b), tr(dpad[b]));
@@ -380,7 +419,8 @@ static void caption_create(struct controls *c, lv_obj_t *scr, int32_t x, int32_t
 
 /* ---- the rows ------------------------------------------------------------------------ */
 
-/* A button's row's value: shown in focus (with the arrows) or changed */
+/* A button's row's value: the button the game gets, marked when changed,
+ * with the arrows in focus */
 static void button_value(struct controls *c, int b, bool focused)
 {
 	int to = c->map.to[b];
@@ -396,24 +436,19 @@ static void button_value(struct controls *c, int b, bool focused)
 	else
 		snprintf(text, sizeof(text), "%s", ui_button_name(to));
 	ui_set_value(c->values[b], text, mark);
-	lv_obj_set_hidden(c->values[b], !focused && !mark);
 	/* tests: as it is now on the screen */
 	LOGD(TAG, "value %s: %s%s, %s", gp_button_name(b), mark ? "changed " : "", ui_button_name(to),
-	     lv_obj_is_hidden(c->values[b]) ? "hidden" : strstr(text, LV_SYMBOL_LEFT) ? "in focus" : "shown");
+	     lv_obj_is_hidden(c->values[b]) ? "hidden" : strstr(lv_label_get_text(c->values[b]), LV_SYMBOL_LEFT) ?
+	     "in focus" : "shown");
 }
 
+/* tests: what a row's button does in the game now (the caption's, when in focus) */
 static void button_action(struct controls *c, int b)
 {
-	const char *t = row_action(c, b);
-
-	if (!c->actions[b])
+	if (c->action_of[b] == c->map.to[b])
 		return;
-	if (!strcmp(lv_label_get_text(c->actions[b]), *t ? t : "\xe2\x80\x94"))	/* — */
-		return;
-	ui_set_text(c->actions[b], *t ? t : "\xe2\x80\x94");
-	if (!c->kept[b])
-		lv_obj_set_style_text_color(c->actions[b], *t ? lv_color_white() : UI_COLOR_DIM, 0);
-	LOGD(TAG, "row %s: %s", gp_button_name(b), t);
+	c->action_of[b] = (int8_t)c->map.to[b];
+	LOGD(TAG, "action %s: %s", gp_button_name(b), row_action(c, b));
 }
 
 static void hints(struct controls *c, lv_obj_t *row)
@@ -582,15 +617,13 @@ static uint32_t axes_listed(void)
 	return present ? present : GP_BIT(GP_AXIS_COUNT) - 1;
 }
 
-/* A row's name: the rest of it, one line, never cut (B-2's review 4: a cut
- * would show in the check, BARE_APP_UI_CHECK, as "a text cut") */
+/* A row's name: as wide as it is, one line, never cut (B-2's review 4: a
+ * cut would show in the check, BARE_APP_UI_CHECK, as "a text cut") */
 static lv_obj_t *name_label(lv_obj_t *row)
 {
 	lv_obj_t *l = lv_label_create(row);
 
-	lv_obj_set_flex_grow(l, 1);
 	lv_obj_set_style_text_font(l, UI_FONT_MID, 0);
-	lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_CLIP);
 	lv_obj_set_height(l, lv_font_get_line_height(UI_FONT_MID));
 	return l;
 }
@@ -600,6 +633,8 @@ static lv_obj_t *value_label(lv_obj_t *row)
 {
 	lv_obj_t *l = lv_label_create(row);
 
+	lv_obj_set_flex_grow(l, 1);
+	lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_RIGHT, 0);
 	lv_obj_set_style_text_font(l, UI_FONT_MID, 0);
 	lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
 	lv_obj_set_height(l, lv_font_get_line_height(UI_FONT_MID));
@@ -616,15 +651,14 @@ static lv_obj_t *row_new(struct controls *c, lv_group_t *group)
 	return r;
 }
 
-/* A stick's group caption: the stick and what it does in the game, one line */
+/* A stick's group caption: the stick (what it does: under the drawing) */
 static void stick_group(struct controls *c, int st)
 {
-	const char *w = what(c, st ? GAME_STICK_RIGHT : GAME_STICK_LEFT);
 	lv_obj_t *text;
 	char t[CAPTION_TEXT_MAX];
 
 	ui_group_create(c->list, &text, NULL);
-	snprintf(t, sizeof(t), "%s%s%s", tr(st ? S_CTL_RSTICK_GROUP : S_CTL_LSTICK_GROUP), *w ? " \xc2\xb7 " : "", w);
+	snprintf(t, sizeof(t), "%s", tr(st ? S_CTL_RSTICK_GROUP : S_CTL_LSTICK_GROUP));
 	lv_obj_set_flex_grow(text, 1);
 	lv_obj_set_width(text, 0);
 	lv_label_set_long_mode(text, LV_LABEL_LONG_MODE_DOTS);
@@ -651,6 +685,7 @@ static void *controls_init(lv_obj_t *parent, lv_obj_t **root)
 	gp_remap_reset(&c->map);
 	memset(c->shown, -2, sizeof(c->shown));
 	memset(c->shown_open, -1, sizeof(c->shown_open));
+	memset(c->action_of, -2, sizeof(c->action_of));
 	memset(c->axis_shown, -1, sizeof(c->axis_shown));
 	for (b = 0; b < INPUT_STICKS; b++)
 		c->stick_shown[b] = -1;
@@ -713,27 +748,30 @@ static void *controls_init(lv_obj_t *parent, lv_obj_t **root)
 		if (!(listed & GP_BIT(b)))
 			continue;
 		r = c->rows[b] = row_new(c, group);
-		/* the button: as wide as its name, the actions of the device's
-		 * buttons in one column (their names narrower than NAME_CELLS) */
-		label = lv_label_create(r);
-		lv_obj_set_width(label, LV_SIZE_CONTENT);
-		lv_obj_set_style_min_width(label, NAME_CELLS * ui_cell() / 2, 0);
-		lv_obj_set_style_text_font(label, UI_FONT_MID, 0);
-		lv_label_set_text(label, ui_button_name(b));
-		c->actions[b] = value_label(r);
-		lv_obj_set_flex_grow(c->actions[b], 1);
-		lv_label_set_text(c->actions[b], "");
+		/* the button: its icon and short name, as wide as it is (never
+		 * cut: "Up", "A"); the value the rest, at its right, cut with dots */
+		label = name_label(r);
+		if (is_dpad(b)) {
+			static const enum str_id dir[] = { S_CTL_UP, S_CTL_DOWN, S_CTL_LEFT, S_CTL_RIGHT };
+			char t[48];
+
+			snprintf(t, sizeof(t), "%s  %s", ui_button_name(b), tr(dir[b]));
+			lv_label_set_text(label, t);
+		} else {
+			lv_label_set_text(label, ui_button_name(b));
+		}
+		c->values[b] = value_label(r);
 		if (kept & GP_BIT(b)) {
+			/* what the console does with it, grey as the whole row */
 			c->kept[b] = kept_for(c->game, b);
-			button_action(c, b);
+			lv_label_set_text(c->values[b], tr(c->kept[b]));
 			console_row_disabled(r, true);
+			button_action(c, b);
+			LOGD(TAG, "kept %s: %s", gp_button_name(b), tr(c->kept[b]));
 			continue;
 		}
 		lv_obj_add_event_cb(r, on_key, LV_EVENT_KEY, c);
-		c->values[b] = value_label(r);
-		lv_obj_set_style_pad_left(c->values[b], ui_cell() / 2, 0);
 		lv_obj_set_style_text_color(c->values[b], ui_value_color(UI_ROW_CHOICE), 0);
-		lv_obj_set_hidden(c->values[b], true);
 		lv_label_set_text(c->values[b], "");
 	}
 	listed = axes_listed();
@@ -741,8 +779,8 @@ static void *controls_init(lv_obj_t *parent, lv_obj_t **root)
 		int st = b / 2;
 		lv_obj_t *r;
 
-		/* a stick's rows under its group's caption: the stick and what it
-		 * does in the game; the rows' names short (B-2's review 4) */
+		/* a stick's rows under its group's caption; the rows' names
+		 * short (B-2's review 4) */
 		if (b % 2 == 0 && (listed & (GP_BIT(b) | GP_BIT(b + 1))))
 			stick_group(c, st);
 		if (listed & GP_BIT(b)) {

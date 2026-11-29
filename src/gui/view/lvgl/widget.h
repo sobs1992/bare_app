@@ -158,10 +158,12 @@ bool options_game_deleting(void);
 /* widgets/padmap.c: the device drawn (B7) for the controls: its buttons
  * (GP_BIT), sticks; no labels (round 3: the controls' caption under it
  * says what the control in focus does). A control: a gp_button,
- * UI_PADMAP_LSTICK, UI_PADMAP_RSTICK; ui_padmap_focus() lights it (-1 none).
+ * UI_PADMAP_LSTICK, UI_PADMAP_RSTICK, UI_PADMAP_DPAD; ui_padmap_focus() lights
+ * it (-1 none).
  * ui_padmap_height_for(): the drawing's height at a width */
 #define UI_PADMAP_LSTICK GP_COUNT
 #define UI_PADMAP_RSTICK (GP_COUNT + 1)
+#define UI_PADMAP_DPAD (GP_COUNT + 2)	/* the whole D-pad (one action for it) */
 lv_obj_t *ui_padmap_create(lv_obj_t *parent, uint32_t buttons, bool left_stick, bool right_stick);
 void ui_padmap_focus(lv_obj_t *pm, int ctl);
 int32_t ui_padmap_height_for(lv_obj_t *pm, int32_t width);
