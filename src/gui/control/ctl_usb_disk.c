@@ -387,6 +387,12 @@ static void usb_disk_action(const struct gui_action *a)
 		if (a->arg == SCREEN_USB_DISK) {
 			ud.close_after = false;
 			ud.opened = true;
+			if (ud.stuck && ud.shared) {
+				/* a stop failed: the screen opened says so and offers it
+				 * again (A), never shares anew (round 2's review of run 2) */
+				reconcile();
+				break;
+			}
 			want(true);
 		}
 		break;
@@ -412,11 +418,31 @@ static void usb_disk_action(const struct gui_action *a)
 	}
 }
 
+/* Quitting: a command waited for at most QUIT_WAIT_MS (a stop that hangs
+ * does not hold bare_app's end: round 2's review of run 2); false if it
+ * has not ended then (said) */
+#define QUIT_WAIT_MS 15000
+static bool wait_quitting(pid_t pid, int *status, const char *what)
+{
+	for (int ms = 0; ms < QUIT_WAIT_MS; ms += 50) {
+		pid_t r = waitpid(pid, status, WNOHANG);
+
+		if (r == pid)
+			return true;
+		if (r < 0 && errno != EINTR)
+			return false;
+		usleep(50 * 1000);
+	}
+	LOGW(TAG, "quitting: %s %s has not ended in %d s: not waited for", ud.cmd, what, QUIT_WAIT_MS / 1000);
+	return false;
+}
+
 /* Quitting: the partition back on the device before bare_app goes, the
- * command running waited for (nothing else happens any more) */
+ * command running waited for (nothing else happens any more), each at
+ * most QUIT_WAIT_MS */
 static void usb_disk_deinit(void)
 {
-	int status;
+	int status = 0;
 
 	poll_stop();
 	if (ud.retry)
@@ -428,8 +454,11 @@ static void usb_disk_deinit(void)
 		ud.out = -1;
 	}
 	if (ud.pid > 0) {
-		while (waitpid(ud.pid, &status, 0) < 0 && errno == EINTR)
-			;
+		if (!wait_quitting(ud.pid, &status, "running")) {
+			ud.pid = 0;
+			ud.job = JOB_NONE;
+			return;	/* hung: nothing more asked of it */
+		}
 		if (ud.job == JOB_START && WIFEXITED(status) && WEXITSTATUS(status) == CMD_OK)
 			ud.shared = true;
 		if (ud.job == JOB_STOP && WIFEXITED(status) && WEXITSTATUS(status) == CMD_OK)
@@ -449,8 +478,8 @@ static void usb_disk_deinit(void)
 			execl(ud.cmd, ud.cmd, "stop", (char *)NULL);
 			_exit(127);
 		}
-		while (pid > 0 && waitpid(pid, &status, 0) < 0 && errno == EINTR)
-			;
+		if (pid > 0)
+			wait_quitting(pid, &status, "stop");
 		ud.shared = false;
 	}
 }

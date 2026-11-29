@@ -4,7 +4,8 @@
 # computer), each call written into $FAKE_USB_DIR/calls. Files of that
 # directory steer it: busy (start: 2), eject (status: 3), nohost (status:
 # 4), stop-fail (stop: 1, the games not back), stop-unmounted (stop: 1, not
-# shared any more, the games not back), stop-lies (stop: 0, still shared). FAKE_USB_GAMES, a directory inside FAKE_USB_DIR, goes away while
+# shared any more, the games not back), stop-lies (stop: 0, still shared),
+# stop-hang (stop: sleeps FAKE_USB_STOP_HANG_S, 40 by default, first). FAKE_USB_GAMES, a directory inside FAKE_USB_DIR, goes away while
 # shared (as /games unmounted) and comes back on stop. Nothing outside
 # FAKE_USB_DIR is touched: without it (or with it empty) it refuses.
 D=${FAKE_USB_DIR:-}
@@ -31,6 +32,7 @@ stop)
 	# shared, or not shared but the games not back (a stop before failed to mount)
 	if [ -e "$D/shared" ] || { [ -n "$G" ] && [ -d "$G.away" ]; }; then
 		sleep "${FAKE_USB_STOP_S:-1}"
+		if [ -e "$D/stop-hang" ]; then say "stop hangs"; sleep "${FAKE_USB_STOP_HANG_S:-40}"; fi
 		# stop-fail: as the SDK's when it cannot mount /games again
 		if [ -e "$D/stop-fail" ]; then say "stop end 1"; exit 1; fi
 		# stop-unmounted: no longer shared, /games not mounted again: exit 1

@@ -60,7 +60,8 @@ def expect(name, cond, why=""):
         failures.append("%s: %s" % (name, why))
 
 
-def run(tag, steps, env_extra=None, cmd=True, pf="pc-mem", lang="en", again=False, kill=False, conf=""):
+def run(tag, steps, env_extra=None, cmd=True, pf="pc-mem", lang="en", again=False, kill=False, conf="",
+        quit_s=15, hung=False):
     """steps: script words, ("ctl", line[, s]), ("sleep", s), ("touch"/"rm", name in the
     fake's directory); the log and the calls of the command. again: the
     work of the run of that tag before kept (a bare_app started anew over
@@ -126,7 +127,7 @@ def run(tag, steps, env_extra=None, cmd=True, pf="pc-mem", lang="en", again=Fals
         before = open(calls_path).read()[calls_at:] if os.path.exists(calls_path) else ""
         p.send_signal(signal.SIGKILL if kill else signal.SIGTERM)
         try:
-            p.wait(15)
+            p.wait(quit_s)
         except subprocess.TimeoutExpired:
             p.kill()
     with open(logpath, errors="replace") as f:
@@ -141,7 +142,7 @@ def run(tag, steps, env_extra=None, cmd=True, pf="pc-mem", lang="en", again=Fals
             open_ = c[0]
         else:
             open_ = None
-    if not kill and (os.path.isdir(games + ".away") or not os.path.isdir(games)):
+    if not kill and not hung and (os.path.isdir(games + ".away") or not os.path.isdir(games)):
         failures.append("%s: the games not back after quitting" % tag)
     uicheck.verify(tag, log, failures)
     return log, calls, games
@@ -355,6 +356,37 @@ def stop_fail_home():
     expect("not back, quitting: taken back then", "quitting: taking the games partition back" in log, "no stop")
 
 
+def stuck_open():
+    """a stop failed, the screen left; the disk opened again (home's frame,
+    A: the screen asked for): it says the card is not back and offers it
+    again, nothing shared anew (round 2's review of run 2: it showed "with
+    the computer" and "B Disconnect"); A then takes it back"""
+    log, calls, _ = run("stuck-open", [OPEN, ("sleep", 3.5), ("touch", "stop-fail"), "b", ("sleep", 1.4), "b",
+                                       ("sleep", 3.0), "b", ("sleep", 1.5), ("ctl", "open usb-disk", 1.5),
+                                       ("ctl", "where", 0.5),
+                                       ("rm", "stop-fail"), "a", ("sleep", 4.0)])
+    after = log.split("D control: action open-screen 7")[-1]
+    opened = [int(s) for s in re.findall(r"D usb-disk: screen: state (\d+)", after)]
+    w = re.findall(r"I where: screen (\d+)", after)
+    expect("stuck, opened again: the screen opened", w[:1] == [str(SCREEN_USB_DISK)] and
+           log.count("action open-screen 7") == 2, str(w))
+    expect("stuck, opened again: not shared anew", count(calls, "start") == 1, str(calls))
+    expect("stuck, opened again: the screen says not back", opened[:1] == [STUCK], str(opened[:4]))
+    expect("stuck, opened again: A takes it back", count(calls, "stop") == 2 and "the games partition is back" in log,
+           str(calls))
+
+
+def stop_hang_quit():
+    """quitting while a stop hangs: bare_app waits for it 15 s at most, says
+    so, and ends (round 2's review of run 2: it waited for ever)"""
+    t = time.time()
+    log, calls, _ = run("stop-hang", [OPEN, ("sleep", 3.5), ("touch", "stop-hang"), "b", ("sleep", 2.0)],
+                        quit_s=40, hung=True)	# the stop never ended: the games not back (said)
+    took = time.time() - t
+    expect("stop hangs, quitting: not waited for more than 15 s", "has not ended in 15 s" in log and "bye" in log and
+           took < 3.5 + 2.0 + 1.0 + 25, "%.0f s, %s" % (took, re.findall(r"usb-disk: quitting.*", log)))
+
+
 def restart():
     """a bare_app killed with the card at the computer; the next one asks
     status: no computer holds it -> taken back at once; the computer holds
@@ -386,9 +418,14 @@ def sleep_held():
                                    ("ctl", "press power", 0.1), ("ctl", "release power", 1.0)], env)
     expect("sleep: the card at the computer: no sleep", "going to sleep" not in log and
            "no sleep: the games card is with the computer" in log, re.findall(r"view: .*sleep.*", log)[:3])
-    log, _, _ = run("auto-sleep-held", [OPEN, ("sleep", 80.0)], env, conf="auto_sleep=1\n")
-    expect("auto sleep: not while the card is at the computer", "auto sleep after" not in log and
-           "going to sleep" not in log, re.findall(r"view: auto sleep.*", log))
+    # held 80 s, then given back (B): the minute counted again from then,
+    # not asleep seconds after (round 2's review of run 2)
+    log, _, _ = run("auto-sleep-held", [OPEN, ("sleep", 80.0), "b", ("sleep", 8.0)], env, conf="auto_sleep=1\n")
+    expect("auto sleep: not while the card is at the computer", "auto sleep after" not in log.split(
+        "the games partition is back")[0] and "going to sleep" not in log.split("the games partition is back")[0],
+        re.findall(r"view: auto sleep.*", log))
+    expect("auto sleep: not right after the card came back (the minute anew)", "the games partition is back" in log
+           and "auto sleep after" not in log, re.findall(r"view: auto sleep.*|usb-disk: the games partition is back", log))
 
 
 def launch():
@@ -399,7 +436,7 @@ def launch():
            "game: started" not in log, re.findall(r"W view: .*not started.*", log))
 
 
-ALL = {"launch": launch, "stop-fail": stop_fail, "stop-kinds": stop_kinds, "stop-fail-home": stop_fail_home, "restart": restart, "sleep": sleep_held,
+ALL = {"stuck-open": stuck_open, "stop-hang": stop_hang_quit, "launch": launch, "stop-fail": stop_fail, "stop-kinds": stop_kinds, "stop-fail-home": stop_fail_home, "restart": restart, "sleep": sleep_held,
        "burst": burst, "b-twice": b_twice, "fifo-burst": fifo_burst, "b-late": b_late, "no-host": no_host, "busy": busy,
        "eject": eject, "back": back, "texts": texts, "unavailable": unavailable}
 for name in CASES or ALL:
