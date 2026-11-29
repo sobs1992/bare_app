@@ -296,6 +296,7 @@ enum str_id {
 	S_CTL_SPEED, S_CTL_AIM,
 	/* the settings' list of games (round 2's run 2) and their data */
 	S_GAMES_CARD, S_GAMES_MEMORY,
+	S_GAMES_CARD_SHORT, S_GAMES_MEMORY_SHORT,	/* the small screen's one line a place */
 	S_GAMES_SPACE_FMT,	/* "%s %s": free, of all */
 	S_GAMES_HINT, S_GAMES_NONE, S_GAMES_AWAY_DETAIL, S_GAMES_NO_FILES_HINT,
 	S_OPT_DEL_RUNNING_FMT,	/* "%s": the game */

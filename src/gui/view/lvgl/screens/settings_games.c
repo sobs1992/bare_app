@@ -7,6 +7,7 @@
  *
  *   Games card       12.3 GB free of 58.3 GB    and a bar of what is used
  *   Device's memory   5.6 GB free of 10.2 GB    (the games' saves are there)
+ *   ---- the list: the games only, all of one height (round 3) ----
  *   [cover] Need for Speed: Most Wanted   6.1 GB  ›
  *   [cover] Doom                              —   ›   (built in: no files on the card)
  *
@@ -69,10 +70,13 @@ struct entry {
 
 struct sgames {
 	lv_obj_t *panel, *scr, *hint;
+	lv_obj_t *head;		/* the space, over the list (not rows of it: round 3) */
 	lv_group_t *group;
 	void (*back)(void *ud);
 	void *ud;
 	int32_t panel_h;	/* the panel's height before the hint line */
+	int32_t panel_y;	/* its top before the space over it */
+	int32_t room;		/* for the space and the list: the panel's height less the hint line */
 	struct entry e[GAMES_MAX];
 	int n;
 	bool more;		/* more games than GAMES_MAX: the first shown, a line says so */
@@ -228,8 +232,8 @@ static bool space(const char *dir, char *text, size_t size, int *used)
 	return true;
 }
 
-/* A row of the space: its name, the words, a bar under them (information:
- * not a row to focus, invariant 7) */
+/* A line of the space over the list: its name, the words, a bar under
+ * them (information, invariant 7; not a row of the list: round 3) */
 static void space_row(struct sgames *g, enum str_id name, const char *dir)
 {
 	char text[96];
@@ -243,28 +247,29 @@ static void space_row(struct sgames *g, enum str_id name, const char *dir)
 		 * review of run 2: two places took two thirds of the panel) */
 		char line[160];
 
-		r = lv_obj_create(g->panel);
+		r = lv_obj_create(g->head);
 		lv_obj_remove_style_all(r);
 		lv_obj_set_size(r, LV_PCT(100), LV_SIZE_CONTENT);
 		lv_obj_set_style_pad_hor(r, ui_cell() / 2, 0);
 		lv_obj_set_style_pad_ver(r, ui_px(2), 0);
 		lv_obj_set_scrollable(r, false);
 		l = lv_label_create(r);
-		lv_obj_set_width(l, LV_PCT(100));
+		lv_obj_set_size(l, LV_PCT(100), lv_font_get_line_height(ui_font(UI_TEXT_COMPACT)));	/* one line */
 		lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
 		lv_obj_set_style_text_font(l, ui_font(UI_TEXT_COMPACT), 0);
 		lv_obj_set_style_text_color(l, used >= 90 ? UI_COLOR_WARN : UI_COLOR_DIM, 0);
-		snprintf(line, sizeof(line), "%s: %s", tr(name), text);
+		/* the short name: the line whole on 480 px (round 3) */
+		snprintf(line, sizeof(line), "%s: %s", tr(name == S_GAMES_CARD ? S_GAMES_CARD_SHORT : S_GAMES_MEMORY_SHORT),
+			 text);
 		lv_label_set_text(l, line);
 		LOGD(TAG, "%s: %s, %d%% used", tr(name), text, used);
 		return;
 	}
-	r = lv_obj_create(g->panel);
+	r = lv_obj_create(g->head);
 	lv_obj_remove_style_all(r);
 	lv_obj_set_size(r, LV_PCT(100), LV_SIZE_CONTENT);
 	lv_obj_set_style_pad_hor(r, ui_cell() / 2, 0);
-	lv_obj_set_style_pad_ver(r, ui_px(4), 0);
-	lv_obj_set_style_pad_row(r, ui_px(4), 0);
+	lv_obj_set_style_pad_row(r, ui_px(2), 0);	/* tight: three games under the two (round 3) */
 	lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW_WRAP);
 	lv_obj_set_flex_align(r, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_scrollable(r, false);
@@ -277,7 +282,7 @@ static void space_row(struct sgames *g, enum str_id name, const char *dir)
 	lv_obj_set_style_text_color(l, UI_COLOR_DIM, 0);
 	lv_label_set_text(l, text);
 	bar = lv_bar_create(r);
-	lv_obj_set_size(bar, LV_PCT(100), ui_px(4));
+	lv_obj_set_size(bar, LV_PCT(100), ui_px(3));
 	lv_obj_set_style_bg_color(bar, lv_color_lighten(UI_COLOR_LINE, LV_OPA_20), LV_PART_MAIN);
 	lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_MAIN);
 	lv_obj_set_style_bg_color(bar, used >= 90 ? UI_COLOR_WARN : UI_COLOR_ACCENT, LV_PART_INDICATOR);
@@ -683,6 +688,33 @@ static void entries_find(struct sgames *g)
 	free(st);
 }
 
+/*
+ * The space over the list, the list under it as many whole games high as
+ * fit (round 3, the user's recording: the space as rows of the list made
+ * the window jump between them and the games, a game's height from the
+ * bottom empty): what is left over, a few pixels, between the two.
+ */
+static void place_list(struct sgames *g)
+{
+	int32_t head = 0, row = 0, room, n;
+
+	lv_obj_set_hidden(g->head, !lv_obj_get_child_count(g->head));
+	lv_obj_update_layout(g->scr);
+	if (!lv_obj_is_hidden(g->head))
+		head = lv_obj_get_height(g->head) + ui_px(4);
+	if (g->n)
+		row = lv_obj_get_height(g->e[0].row);
+	room = g->room - head;
+	n = row > 0 ? room / row : 0;
+	if (n > 0) {
+		head += room - n * row;
+		room = n * row;
+	}
+	lv_obj_set_y(g->panel, g->panel_y + head);
+	lv_obj_set_height(g->panel, room);
+	LOGD(TAG, "the space %d px over the list, %d games of %d px in its window", (int)head, (int)n, (int)row);
+}
+
 /* The panel's rows from the games found now; the focus on the game key
  * names, or on the row index had if it went (none: as it was) */
 static void build(struct sgames *g, const char *key, int index)
@@ -700,6 +732,7 @@ static void build(struct sgames *g, const char *key, int index)
 		gui_action_post(ACT_FILES_CANCEL, 0);	/* that game may be gone */
 	g->job = -1;
 	lv_obj_clean(g->panel);
+	lv_obj_clean(g->head);
 	g->stamp = game_list_stamp();
 	g->away = card_away(c);
 	g->n = 0;
@@ -712,13 +745,15 @@ static void build(struct sgames *g, const char *key, int index)
 		entries_find(g);
 	if (!g->n) {
 		away_line(g);
+		place_list(g);
 		return;
 	}
 	for (int i = 0; i < g->n; i++)
 		row_add(g, &g->e[i]);
-	order(g);
 	if (g->more)
 		more_line(g);
+	place_list(g);
+	order(g);
 	for (int i = 0; key && i < g->n; i++)
 		if (!strcmp(g->e[i].key, key))
 			f = g->e[i].row;
@@ -781,6 +816,7 @@ struct sgames *sgames_build(lv_obj_t *panel, lv_group_t *group, void (*back)(voi
 		g->gap = (uint32_t)atoi(getenv("BARE_APP_GAMES_COUNT_GAP_MS"));
 	/* the hint line at the panel's bottom (invariant 11) */
 	g->panel_h = lv_obj_get_style_height(panel, 0);
+	g->panel_y = lv_obj_get_style_y(panel, 0);
 	lv_obj_get_coords(panel, &a);
 	g->hint = lv_label_create(g->scr);
 	lv_obj_set_style_text_font(g->hint, UI_FONT_SMALL, 0);
@@ -792,7 +828,16 @@ struct sgames *sgames_build(lv_obj_t *panel, lv_group_t *group, void (*back)(voi
 	lv_obj_set_pos(g->hint, lv_obj_get_style_x(panel, 0) + ui_cell() / 2,
 		       lv_obj_get_style_y(panel, 0) + g->panel_h - line);
 	lv_label_set_text(g->hint, "");
-	lv_obj_set_height(panel, g->panel_h - line - ui_cell() / 4);
+	g->room = g->panel_h - line - ui_cell() / 4;
+	lv_obj_set_height(panel, g->room);
+	/* the space: at the panel's top, as wide (place_list() puts the list under it) */
+	g->head = lv_obj_create(g->scr);
+	lv_obj_remove_style_all(g->head);
+	lv_obj_set_pos(g->head, lv_obj_get_style_x(panel, 0), g->panel_y);
+	lv_obj_set_size(g->head, lv_obj_get_style_width(panel, 0), LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(g->head, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_scrollable(g->head, false);
+	lv_obj_set_clickable(g->head, false);
 	g->timer = lv_timer_create(on_tick, TICK_MS, g);
 	build(g, NULL, -1);
 	return g;
@@ -867,7 +912,11 @@ void sgames_free(struct sgames *g)
 	lv_timer_delete(g->timer);
 	if (lv_obj_is_valid(g->hint))
 		lv_obj_delete(g->hint);
-	if (lv_obj_is_valid(g->panel))
+	if (lv_obj_is_valid(g->head))
+		lv_obj_delete(g->head);
+	if (lv_obj_is_valid(g->panel)) {
+		lv_obj_set_y(g->panel, g->panel_y);
 		lv_obj_set_height(g->panel, g->panel_h);
+	}
 	free(g);
 }
