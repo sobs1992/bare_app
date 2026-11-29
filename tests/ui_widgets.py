@@ -881,8 +881,6 @@ for _b in ("up", "down", "left", "right"):
 for _g in ("monkey1", "monkey2", "monkey3", "monkey4", "monkey5"):
     EXCEPT[(_g, "x")] = "Enter: what it does in the game no source says (the audit's 6.13: \"Enter\")"
 EXCEPT[("nfsmw", "rstick")] = "the mouse: what the game does with it no source says"
-EXCEPT[("syberia", "rstick")] = ("the mouse wheel (bare_app_wine's default): whether the game uses it no source "
-                                 "says (the audit's SYB-3: to be tried by hand)")
 # what a built-in game's button does (its game_def's label()): those it
 # leaves alone (Doom: ports/doom/doom_main.c key_for() has no key for X, L1)
 BUILTIN_NONE = {"doom": {"x", "l1"}, "homm3": set(), "halflife": set()}
