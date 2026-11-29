@@ -99,7 +99,8 @@ def games40():
 
 def update_env():
     """the update screen's made-up A/B (as tests/ui_rows.py's): slot a runs
-    1.0, b holds 0.9 (the spare), three update files"""
+    1.0 (build 5), b holds 0.9 (build 4, the spare), five update files: two
+    newer, one older (its caption), one without a number (its caption)"""
     import io
     import tarfile
     d = os.path.join(WORK, "update-bin")
@@ -107,15 +108,16 @@ def update_env():
     os.makedirs(os.path.join(d, "upd"))
     ab, su, rel = (os.path.join(d, n) for n in ("ab-state", "system-update", "sdk-release"))
     with open(ab, "w") as f:
-        f.write('#!/bin/sh\ncase "$1" in version) [ "$2" = a ] && echo 1.0 || echo 0.9;; *) echo running=a;; esac\n')
+        f.write('#!/bin/sh\ncase "$1" in release) [ "$2" = a ] && printf "SDK=1.0\\nBUILD=5\\n" || '
+                'printf "SDK=0.9\\nBUILD=4\\n";; *) echo running=a;; esac\n')
     with open(su, "w") as f:
         f.write('#!/bin/sh\nexit 0\n')
     for x in (ab, su):
         os.chmod(x, 0o755)
     with open(rel, "w") as f:
         f.write("FIRMWARE=test\n")
-    for version in ("2.0", "3.0", "4.0"):
-        ini = ("FIRMWARE=test\nVERSION=%s\n" % version).encode()
+    for version, build in (("2.0", None), ("3.0", "3"), ("4.0", "7"), ("4.1", "6-dirty"), ("1.0", "5")):
+        ini = ("FIRMWARE=test\nVERSION=%s\n%s" % (version, "BUILD=%s\n" % build if build else "")).encode()
         with tarfile.open(os.path.join(d, "upd", "u-%s.upd" % version), "w", format=tarfile.USTAR_FORMAT) as t:
             info = tarfile.TarInfo("update.ini")
             info.size = len(ini)

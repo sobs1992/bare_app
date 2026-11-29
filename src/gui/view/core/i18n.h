@@ -70,6 +70,11 @@ enum str_id {
 	S_UPD_RESTART,
 	S_UPD_RUNNING_FMT,	/* "%d %d %s": step, steps, what it does */
 	S_UPD_DONE_FMT,		/* "%s": the version */
+	S_UPD_BUILD_FMT,	/* "%s %s": the build number, the date (a row's value) or the
+				 * version (in a sentence) */
+	S_UPD_INSTALL_BUILD_FMT,	/* "%s": the build number */
+	S_UPD_OLDER, S_UPD_NO_BUILD,	/* the captions of older files, of those without a number */
+	S_UPD_FILES_OLDER,		/* S_UPD_FILES when the first file found is older */
 	S_UPD_FAILED_FMT,	/* "%s": what went wrong */
 	S_UPD_STEP_CHECK, S_UPD_STEP_VERIFY, S_UPD_STEP_FORMAT, S_UPD_STEP_UNPACK, S_UPD_STEP_KEEP,
 	S_UPD_STEP_BOOT,

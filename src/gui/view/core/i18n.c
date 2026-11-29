@@ -192,9 +192,9 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_UPD_INSTALL]     = { "Install" RU("Установить") },
 	[S_UPD_ON_CARD]     = { "card" RU("карта") },
 	[S_UPD_IN_MEMORY]   = { "memory" RU("память") },
-	[S_UPD_ASK_FMT]     = { "Install the update %s? The system now stays as it is: if the new one does not "
+	[S_UPD_ASK_FMT]     = { "Install the update (%s)? The system now stays as it is: if the new one does not "
 				"start, the device goes back to it by itself. Games and saved games are not touched."
-				RU("Установить обновление %s? Нынешняя система останется: если новая не "
+				RU("Установить обновление (%s)? Нынешняя система останется: если новая не "
 				   "запустится, приставка сама вернётся к ней. Игры и сохранения не затрагиваются.") },
 	[S_UPD_ROLLBACK]    = { "Switch to the spare system" RU("Перейти на запасную систему") },
 	[S_UPD_ROLLBACK_ASK_FMT] = { "Restart the device with the spare system (%s)? The one now becomes the "
@@ -203,8 +203,14 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 					"запасной, к ней можно вернуться так же.") },
 	[S_UPD_RESTART]     = { "Restart now" RU("Перезагрузить сейчас") },
 	[S_UPD_RUNNING_FMT] = { "Installing the update, step %d of %d: %s" RU("Устанавливаю обновление, шаг %d из %d: %s") },
-	[S_UPD_DONE_FMT]    = { "The update %s is installed. It starts at the next start of the device."
-				RU("Обновление %s установлено. Оно заработает после перезагрузки.") },
+	[S_UPD_DONE_FMT]    = { "The update (%s) is installed. It starts at the next start of the device."
+				RU("Обновление (%s) установлено. Оно заработает после перезагрузки.") },
+	[S_UPD_BUILD_FMT]   = { "build %s, %s" RU("сборка %s, %s") },
+	[S_UPD_INSTALL_BUILD_FMT] = { "Install build %s" RU("Установить сборку %s") },
+	[S_UPD_OLDER]       = { "Older than the installed one" RU("Старее установленной") },
+	[S_UPD_FILES_OLDER] = { "Updates found, older than the installed one"
+				RU("Найденные обновления, старее установленной") },
+	[S_UPD_NO_BUILD]    = { "Without a build number" RU("Без номера сборки") },
 	[S_UPD_FAILED_FMT]  = { "The update could not be installed: %s" RU("Не удалось установить обновление: %s") },
 	[S_UPD_STEP_CHECK]  = { "checking the file" RU("проверка файла") },
 	[S_UPD_STEP_VERIFY] = { "checking its contents" RU("проверка целостности") },

@@ -91,9 +91,13 @@ enum saves_state {
 
 /* A system update file found (ctl_update) */
 #define UPDATE_FILES_MAX 8
+#define UPDATE_BUILD_MAX 16
 struct update_file {
 	char path[256];
 	char version[48];	/* its update.ini's VERSION: "<built> <SDK commit>" */
+	char build[UPDATE_BUILD_MAX];	/* its BUILD: the build number ("478", "478-dirty"), "" none
+					 * (made before build numbers) */
+	int number;		/* that number, -1 none */
 };
 enum update_state { UPDATE_IDLE, UPDATE_RUNNING, UPDATE_DONE, UPDATE_FAILED };
 
@@ -334,10 +338,14 @@ struct gui_ctx {
 	struct {
 		bool available;		/* the platform has A/B slots and updates */
 		char running;		/* the slot running: 'a', 'b', 0 not known */
-		char version[48];	/* its system's version, "" not known */
+		char version[48];	/* its system's version, "<built> <SDK commit>", "" not known */
+		char build[UPDATE_BUILD_MAX];	/* its build number (BUILD= of its /etc/sdk-release), "" none */
+		int number;		/* that number, -1 none */
 		char other[48];		/* the other slot's system, "" none there */
+		char other_build[UPDATE_BUILD_MAX];	/* ...its build number, "" none */
 		bool last_failed;	/* this start went back from a slot that did not come up */
-		int n_files;		/* update files found, newest first */
+		int n_files;		/* update files found: by build number, newest first, those
+					 * without one last */
 		struct update_file files[UPDATE_FILES_MAX];
 		unsigned seq;		/* scans done (ACT_UPDATE_SCAN) */
 		enum update_state state;	/* of the install */
@@ -345,6 +353,7 @@ struct gui_ctx {
 		char step_name[16];	/* system-update's: check, verify, format, unpack, keep, boot */
 		int percent;		/* of the unpacking, -1 none */
 		char result[160];	/* the version installed, or what went wrong */
+		char result_build[UPDATE_BUILD_MAX];	/* DONE: the build number installed, "" none */
 	} update;
 	struct {
 		bool available;		/* the platform calibrates its memory (ddr_calibrate, ddr_tune) */

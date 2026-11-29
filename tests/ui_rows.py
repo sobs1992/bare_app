@@ -41,6 +41,12 @@ the one now in its place:
   update        the update files' scan comes while the question is up (or
                 after Yes): another file is not installed; while A is held:
                 the question is about that file where its row went, or none
+  update-order  the files by build number, newest first (1000 above 478),
+                those older than the installed build under "Older than the
+                installed one", those without a number (or with no number
+                in BUILD=) last under theirs, by version; the running one
+                not shown; of 11 files the 8 newest (not the first 8 read);
+                the question and what was installed say the build number
   info          the box of one button (an installer this device does not
                 unpack: ui_info()): its footer says B too ("B Close, A OK"),
                 B closes it as A does
@@ -449,7 +455,7 @@ def update():
         ab = os.path.join(d, "ab-state")
         with open(ab, "w") as f:
             f.write('#!/bin/sh\n[ -e "$0.slow" ] && sleep 1\n'
-                    'case "$1" in version) [ "$2" = a ] && echo 1.0;; *) echo running=a;; esac\n')
+                    'case "$1" in release) [ "$2" = a ] && echo SDK=1.0;; *) echo running=a;; esac\n')
         su = os.path.join(d, "system-update")
         with open(su, "w") as f:
             f.write('#!/bin/sh\necho "$*" >> "$0.calls"\n')
@@ -495,7 +501,7 @@ def update():
         ab = os.path.join(d, "ab-state")
         with open(ab, "w") as f:
             f.write('#!/bin/sh\n[ -e "$0.slow" ] && sleep 1\n'
-                    'case "$1" in version) [ "$2" = a ] && echo 1.0;; *) echo running=a;; esac\n')
+                    'case "$1" in release) [ "$2" = a ] && echo SDK=1.0;; *) echo running=a;; esac\n')
         su = os.path.join(d, "system-update")
         with open(su, "w") as f:
             f.write('#!/bin/sh\necho "$*" >> "$0.calls"\n')
@@ -533,6 +539,55 @@ def update():
             expect("update-hold-gone: the file gone under A: nothing asked",
                    not asked and re.search(r"A pressed on file .*u-3.0.upd, let go on file .*u-4.0.upd: nothing done",
                                            log), str(asked))
+
+
+def update_order():
+    import io
+    import tarfile
+    d = os.path.join(WORK, "update-order-bin")
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(os.path.join(d, "upd"))
+    ab, su, rel = (os.path.join(d, n) for n in ("ab-state", "system-update", "sdk-release"))
+    with open(ab, "w") as f:
+        f.write('#!/bin/sh\ncase "$1" in release) [ "$2" = a ] && printf "FIRMWARE=test\\nBUILT=2026-11-29\\n'
+                'SDK=a1b2c3d\\nBARE_APP=x\\nBUILD=476\\n"; [ "$2" = b ] && printf "BUILT=2026-11-28\\n'
+                'SDK=877acbb\\n"; exit 0;; *) echo running=a;; esac\n')
+    with open(su, "w") as f:
+        f.write('#!/bin/sh\necho "$*" >> "$0.calls"\necho "step 1/6 check"\n'
+                'tar -xOf "$1" update.ini | sed -n "s/^VERSION=/done /p"\n')
+    for p in (ab, su):
+        os.chmod(p, 0o755)
+    with open(rel, "w") as f:
+        f.write("FIRMWARE=test\n")
+    files = [("2026-11-29 a1b2c3d", "476"),		# the one that runs: not shown
+             ("2026-11-30 ffeeddc", "478"), ("2026-12-30 1111111", "1000"),
+             ("2026-11-29 0a0b0c0-dirty", "475-dirty"), ("2026-11-28 0000001", "470"),
+             ("2026-11-29 ec7dc7d", None), ("2026-11-23 c4946f8-dirty", None),
+             ("2026-11-31 zzzzzzz", "12x"),	# not a build number: none
+             ("2026-11-30 dddddd6", "476"),	# the number of the one that runs: not older
+             ("2026-11-01 aaaaaaa", None), ("2026-11-02 bbbbbbb", None)]
+    for i, (version, build) in enumerate(files):
+        ini = ("FIRMWARE=test\nVERSION=%s\nSYSTEM=s\n%s" % (version, "BUILD=%s\n" % build if build else "")).encode()
+        with tarfile.open(os.path.join(d, "upd", "f%02d.upd" % i), "w", format=tarfile.USTAR_FORMAT) as t:
+            info_ = tarfile.TarInfo("update.ini")
+            info_.size = len(ini)
+            t.addfile(info_, io.BytesIO(ini))
+    env = {"BARE_APP_AB_STATE": ab, "BARE_APP_SYSTEM_UPDATE": su, "BARE_APP_SDK_RELEASE": rel,
+           "BARE_APP_UPDATE_DIRS": os.path.join(d, "upd")}
+    # A on the first row (build 1000), Yes (the dialog's second button)
+    log, _ = run("update-order", [("ctl", "open update", 1.5), "a wait:400", "down wait:150", "a wait:2000"], env)
+    rows = [r for r in re.findall(r"\] D update: rows: (.*)", log) if r != "none"]	# none: before the scan
+    expect("update-order: by number, older and none under their captions, the 8 newest",
+           rows and rows[0] == ("1000 478 476 | older: 475-dirty 470 | no number: 2026-11-31 zzzzzzz "
+                                "2026-11-29 ec7dc7d"), str(rows[:1]))
+    asked = re.findall(r"D dialog: (.*)", log)
+    expect("update-order: the question says the build and its version",
+           asked and "(build 1000, 2026-12-30 1111111)" in asked[0], str(asked))
+    calls = open(su + ".calls").read() if os.path.exists(su + ".calls") else ""
+    expect("update-order: build 1000 installed", calls.strip().endswith("f02.upd"), calls.strip())
+    done = re.findall(r"\] D update: done: (.*)", log)
+    expect("update-order: what was installed says its build",
+           done and done[-1].startswith("The update (build 1000, 2026-12-30 1111111) is installed"), str(done))
 
 
 def info():
@@ -692,7 +747,8 @@ def captions():
 
 ALL = {"wifi-forget": wifi_forget, "wifi-a": wifi_a, "wifi-move": wifi_move, "bt-forget": bt_forget,
        "bt-a": bt_a, "bt-move": bt_move, "bt-pin": bt_pin,
-       "files-menu": files_menu, "files-rename": files_rename, "install": install, "update": update, "info": info,
+       "files-menu": files_menu, "files-rename": files_rename, "install": install, "update": update,
+       "update-order": update_order, "info": info,
        "wifi-key": wifi_key, "kb-notes": kb_notes, "captions": captions}
 for c in CASES or ALL:
     ALL[c]()

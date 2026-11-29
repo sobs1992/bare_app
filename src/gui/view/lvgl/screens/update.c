@@ -11,6 +11,12 @@
  * Installed: "Restart now" (ACT_REBOOT). A start that went back from an
  * updated slot that did not come up is said at the top.
  *
+ * A version is said by its build number first ("build 478, 2026-11-30";
+ * in a question the commit too: version_text()), as it was without one
+ * (systems and files made before build numbers). The files come by build
+ * number, newest first (ctl_update); those older than the installed system
+ * under a caption of their own, those without a number last under theirs.
+ *
  * A row shows a file (its path), the spare system or the restart: A does
  * what it does to the one the row in focus showed when it went down, let go
  * on a row showing the same (ui_press_down/up()); a scan builds the rows
@@ -38,12 +44,29 @@ struct update {
 	struct dialog *dialog;
 	struct update_file files[UPDATE_FILES_MAX];	/* those shown */
 	int n_files;
+	char other_text[96];			/* the spare system, in a sentence */
 	struct ui_press press;			/* what A went down on */
 };
 
 /* the user data of a row: a file's index, or one of these */
 #define ROW_ROLLBACK (-2)
 #define ROW_RESTART (-3)
+
+/* A version for the screen: with a build number "build 478, <date>" (a row)
+ * or "build 478, <date> <commit>" (in a sentence: full), without one the
+ * version as it is ("<date> <commit>") */
+static void version_text(char *buf, size_t size, const char *build, const char *version, bool full)
+{
+	char date[48];
+
+	if (!build[0]) {
+		snprintf(buf, size, "%s", version);
+		return;
+	}
+	/* a row: the date only, the version's first word */
+	snprintf(date, sizeof(date), "%.*s", (int)strcspn(version, " "), version);
+	snprintf(buf, size, tr(S_UPD_BUILD_FMT), build, full ? version : date);
+}
 
 /* What row r shows as the text ui_press_*() compares, NULL not a row */
 static const char *row_key(const struct update *u, lv_obj_t *r, char *buf, size_t size)
@@ -155,9 +178,12 @@ static void on_install(lv_event_t *e)
 
 	if (!press_up(u, r) || i < 0 || i >= u->n_files)
 		return;
+	char version[96];
+
 	u->asked = i;
 	snprintf(u->asked_path, sizeof(u->asked_path), "%s", u->files[i].path);
-	snprintf(text, sizeof(text), tr(S_UPD_ASK_FMT), u->files[i].version);
+	version_text(version, sizeof(version), u->files[i].build, u->files[i].version, true);
+	snprintf(text, sizeof(text), tr(S_UPD_ASK_FMT), version);
 	ui_confirm_owned(u->scr, text, tr(S_UPD_INSTALL), on_yes, NULL, u, &u->dialog);
 }
 
@@ -169,7 +195,7 @@ static void on_rollback(lv_event_t *e)
 	if (!press_up(u, lv_event_get_target_obj(e)))
 		return;
 	u->asked = -1;
-	snprintf(text, sizeof(text), tr(S_UPD_ROLLBACK_ASK_FMT), lv_label_get_text(u->other));
+	snprintf(text, sizeof(text), tr(S_UPD_ROLLBACK_ASK_FMT), u->other_text);
 	ui_confirm_owned(u->scr, text, tr(S_UPD_RESTART), on_yes, NULL, u, &u->dialog);
 }
 
@@ -221,11 +247,20 @@ static void show_focused(struct update *u)
 	ui_list_show(u->list, f);
 }
 
+/* rows += " " what (the log's line of the rows shown) */
+static void add_row(char *rows, size_t size, const char *what)
+{
+	size_t n = strlen(rows);
+
+	if (n + 1 < size)
+		snprintf(rows + n, size - n, "%s%s", n ? " " : "", what);
+}
+
 /* The files, the rollback, the install's state: made again */
 static void build(struct update *u, const struct gui_ctx *c)
 {
-	char text[256], was_buf[UI_PRESS_KEY_MAX], key[UI_PRESS_KEY_MAX];
-	lv_obj_t *first = NULL, *again = NULL;
+	char text[256], was_buf[UI_PRESS_KEY_MAX], key[UI_PRESS_KEY_MAX], rows[512];
+	lv_obj_t *first = NULL, *again = NULL, *head;
 	/* what is in focus, by the rows as they were */
 	const char *was = row_key(u, lv_group_get_focused(u->group), was_buf, sizeof(was_buf));
 
@@ -252,14 +287,19 @@ static void build(struct update *u, const struct gui_ctx *c)
 		show_progress(u, c);
 		footer_set(u->footer, "B", tr(S_BACK), NULL);
 		return;
-	case UPDATE_DONE:
-		snprintf(text, sizeof(text), tr(S_UPD_DONE_FMT), c->update.result);
+	case UPDATE_DONE: {
+		char version[96];
+
+		version_text(version, sizeof(version), c->update.result_build, c->update.result, true);
+		snprintf(text, sizeof(text), tr(S_UPD_DONE_FMT), version);
+		LOGD("update", "done: %s", text);
 		note(u->dyn, text, lv_color_white());
 		ui_hint_for(lv_obj_get_parent(row(u, u->dyn, tr(S_UPD_RESTART), on_restart, u, ROW_RESTART)), u->hint,
 			    tr(S_UPD_HINT_RESTART));	/* the group's only one: focused */
 		footer_set(u->footer, "B", tr(S_BACK), "A", tr(S_OK), NULL);
 		show_focused(u);
 		return;
+	}
 	case UPDATE_FAILED:
 		snprintf(text, sizeof(text), tr(S_UPD_FAILED_FMT), c->update.result);
 		note(u->dyn, text, UI_COLOR_WARN);
@@ -267,15 +307,44 @@ static void build(struct update *u, const struct gui_ctx *c)
 	default:
 		break;
 	}
-	note(u->dyn, tr(S_UPD_FILES), UI_COLOR_DIM);
-	for (int i = 0; i < u->n_files; i++) {
+	head = note(u->dyn, tr(S_UPD_FILES), UI_COLOR_DIM);
+	rows[0] = '\0';
+	for (int i = 0, part = 0; i < u->n_files; i++) {
+		const struct update_file *f = &u->files[i];
+		/* its part of the list: 0 not older than the installed system,
+		 * 1 older (a build number less than its), 2 without a number
+		 * (nothing to compare: not said older) */
+		int its = f->number < 0 ? 2 : c->update.number >= 0 && f->number < c->update.number ? 1 : 0;
 		lv_obj_t *value;
 
 		/* the version that runs: nothing to install */
-		if (!strcmp(u->files[i].version, c->update.version))
+		if (!strcmp(f->version, c->update.version))
 			continue;
 
-		snprintf(text, sizeof(text), tr(S_UPD_INSTALL_FMT), u->files[i].version);
+		/* a group's caption over the older ones; over those without a
+		 * number only under rows with one (all without: nothing to tell
+		 * apart). The older ones first: said by the files' own caption
+		 * (on 480x320 a caption more over the first row to focus leaves
+		 * the rows above it out of the list's window) */
+		if (its == 1 && !first) {
+			lv_label_set_text(head, tr(S_UPD_FILES_OLDER));
+			note_fit(head);
+			add_row(rows, sizeof(rows), "older:");
+		} else if (its > part && (its == 1 || first)) {
+			lv_obj_t *t;
+
+			ui_group_create(u->dyn, &t, NULL);
+			lv_label_set_text(t, tr(its == 1 ? S_UPD_OLDER : S_UPD_NO_BUILD));
+			add_row(rows, sizeof(rows), its == 1 ? "| older:" : "| no number:");
+		}
+		part = its;
+		add_row(rows, sizeof(rows), f->build[0] ? f->build : f->version);
+		/* the build number (its date and commit in the question: on
+		 * 480x320 the row has no room for them beside where it is) */
+		if (f->build[0])
+			snprintf(text, sizeof(text), tr(S_UPD_INSTALL_BUILD_FMT), f->build);
+		else
+			snprintf(text, sizeof(text), tr(S_UPD_INSTALL_FMT), f->version);
 		value = row(u, u->dyn, text, on_install, u, i);
 		ui_hint_for(lv_obj_get_parent(value), u->hint, tr(S_UPD_HINT_INSTALL));
 		/* where it is: the card or the device */
@@ -285,6 +354,7 @@ static void build(struct update *u, const struct gui_ctx *c)
 		if (was && !strcmp(was, row_key(u, lv_obj_get_parent(value), key, sizeof(key))))
 			again = lv_obj_get_parent(value);
 	}
+	LOGD("update", "rows: %s", rows[0] ? rows : "none");	/* for the tests: the order, the captions */
 	if (!first)
 		note(u->dyn, c->update.seq ? tr(S_UPD_NONE) : tr(S_OPT_COUNTING), UI_COLOR_DIM);
 	if (c->update.other[0] && c->update.state != UPDATE_RUNNING) {
@@ -349,9 +419,14 @@ static void update_update(void *self, const struct gui_ctx *ctx, uint32_t change
 	struct update *u = self;
 
 	(void)changed;
+	char text[96];
+
 	lv_obj_set_hidden(u->failed, !ctx->update.last_failed);
-	ui_set_text(u->version, ctx->update.version[0] ? ctx->update.version : "?");
-	ui_set_text(u->other, ctx->update.other[0] ? ctx->update.other : tr(S_OPT_NONE));
+	version_text(text, sizeof(text), ctx->update.build, ctx->update.version, false);
+	ui_set_text(u->version, text[0] ? text : "?");
+	version_text(text, sizeof(text), ctx->update.other_build, ctx->update.other, false);
+	ui_set_text(u->other, ctx->update.other[0] ? text : tr(S_OPT_NONE));
+	version_text(u->other_text, sizeof(u->other_text), ctx->update.other_build, ctx->update.other, true);
 	if (ctx->update.seq != u->seq_shown || ctx->update.state != u->state_shown) {
 		u->seq_shown = ctx->update.seq;
 		u->state_shown = ctx->update.state;

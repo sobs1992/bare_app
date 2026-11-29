@@ -5,10 +5,12 @@
  * instead).
  *
  * ACT_UPDATE_SCAN (the update screen opened): the running system's
- * version and the other slot's ("" no system there), and the update files
- * there are for this firmware: *.upd in UPDATE_DIRS, their version from
- * the update.ini they start with (a tar archive: its first member),
- * newest first. ACT_UPDATE_INSTALL (arg: one of those files) runs
+ * version and build number and the other slot's ("" no system there;
+ * ab-state release: their /etc/sdk-release), and the update files there
+ * are for this firmware: *.upd in UPDATE_DIRS, their version and build
+ * number from the update.ini they start with (a tar archive: its first
+ * member), by build number, newest first, those without one (made before
+ * build numbers) last, by version. ACT_UPDATE_INSTALL (arg: one of those files) runs
  * system-update in the background, its lines read in the control loop
  * into the context (the step, the percent of the unpacking, how it
  * ended). ACT_UPDATE_ROLLBACK: the other slot tried at the next start
@@ -54,7 +56,12 @@ static struct {
 	char line[512];
 	size_t len;
 	char error[160];	/* its last "system-update: ..." line */
+	char build[UPDATE_BUILD_MAX];	/* the build number of the file it installs */
 } up = { .out = -1 };
+
+/* Update files looked at in one scan at most (UPDATE_FILES_MAX of them, the
+ * newest, are shown) */
+#define SCAN_MAX 64
 
 /* $name if set and not empty, else def */
 static const char *setting(const char *name, const char *def)
@@ -116,6 +123,35 @@ static void value_of(const char *text, const char *name, char *buf, size_t size)
 		}
 }
 
+/* A build number as BUILD= says it: digits, "-dirty" after them (a tree
+ * with changes not committed); its number, -1 none (empty, anything else) */
+static int build_number(const char *s)
+{
+	long n = 0;
+	const char *p = s;
+
+	for (; *p >= '0' && *p <= '9'; p++) {
+		n = n * 10 + (*p - '0');
+		if (n > 999999999)
+			return -1;
+	}
+	if (p == s || (*p && strcmp(p, "-dirty")))
+		return -1;
+	return (int)n;
+}
+
+/* BUILD= of text into build ("" none or not a build number), its number */
+static int build_of(const char *text, char *build, size_t size)
+{
+	int n;
+
+	value_of(text, "BUILD", build, size);
+	n = build_number(build);
+	if (n < 0)
+		build[0] = '\0';
+	return n;
+}
+
 /* The update.ini an update file starts with (its first tar member) */
 static bool read_ini(const char *path, char *ini, size_t size)
 {
@@ -137,12 +173,24 @@ static bool read_ini(const char *path, char *ini, size_t size)
 	return n == len;
 }
 
-static int by_version(const void *a, const void *b)
+/* The newest first: by build number, those without one after all with
+ * one, by version (as before build numbers), by path (the same file in
+ * two places, always in one order) */
+static int newest_first(const void *pa, const void *pb)
 {
-	return strcmp(((const struct update_file *)b)->version, ((const struct update_file *)a)->version);
+	const struct update_file *a = pa, *b = pb;
+	int c;
+
+	if ((a->number >= 0) != (b->number >= 0))
+		return a->number >= 0 ? -1 : 1;
+	if (a->number != b->number)
+		return a->number > b->number ? -1 : 1;
+	c = strcmp(b->version, a->version);
+	return c ? c : strcmp(a->path, b->path);
 }
 
-/* The update files of this firmware, newest first */
+/* The update files of this firmware, newest first (newest_first()): all of
+ * them read (max at most), sorted */
 static int find_files(struct update_file *files, int max)
 {
 	char ini[1024], mine[32], firmware[32], rel[256];
@@ -177,50 +225,74 @@ static int find_files(struct update_file *files, int max)
 				LOGI(TAG, "%s: for \"%s\", this is \"%s\"", u->path, firmware, mine);
 				continue;
 			}
+			u->number = build_of(ini, u->build, sizeof(u->build));
 			n++;
 		}
 		if (dir)
 			closedir(dir);
 	}
-	qsort(files, n, sizeof(files[0]), by_version);
+	qsort(files, n, sizeof(files[0]), newest_first);
 	return n;
+}
+
+/* A slot's system (ab-state release SLOT: its /etc/sdk-release): version
+ * "<built> <SDK commit>", build number; false no system there */
+static bool slot_release(char slot, char *version, size_t vsize, char *build, size_t bsize, int *number)
+{
+	char out[512], built[16], sdk[32];
+	const char s[2] = { slot, 0 };
+	const char *argv[] = { up.ab_state, "release", s, NULL };
+
+	version[0] = build[0] = '\0';
+	*number = -1;
+	if (run(argv, out, sizeof(out)) != 0 || !out[0])
+		return false;
+	value_of(out, "BUILT", built, sizeof(built));
+	value_of(out, "SDK", sdk, sizeof(sdk));
+	snprintf(version, vsize, "%s%s%s", built, built[0] && sdk[0] ? " " : "", sdk);
+	*number = build_of(out, build, bsize);
+	return true;
 }
 
 static void scan(void)
 {
 	char out[256], running[8], slot[2] = "", version[48] = "", other[48] = "";
-	struct update_file *files = calloc(UPDATE_FILES_MAX, sizeof(*files));
+	char build[UPDATE_BUILD_MAX] = "", other_build[UPDATE_BUILD_MAX] = "";
+	int number = -1, other_number;
+	struct update_file *files = calloc(SCAN_MAX, sizeof(*files));
 	const char *state[] = { up.ab_state, NULL };
 	struct gui_ctx *c;
-	int n = files ? find_files(files, UPDATE_FILES_MAX) : 0;
+	int n = files ? find_files(files, SCAN_MAX) : 0, shown = n < UPDATE_FILES_MAX ? n : UPDATE_FILES_MAX;
 
 	if (run(state, out, sizeof(out)) == 0) {
 		value_of(out, "running", running, sizeof(running));
 		if (running[0] == 'a' || running[0] == 'b') {
-			const char *mine[] = { up.ab_state, "version", running, NULL };
-			char o[2] = { running[0] == 'a' ? 'b' : 'a', 0 };
-			const char *theirs[] = { up.ab_state, "version", o, NULL };
-
 			slot[0] = running[0];
 			slot[1] = '\0';
-			if (run(mine, out, sizeof(out)) == 0)
-				snprintf(version, sizeof(version), "%.*s", (int)strcspn(out, "\n"), out);
-			if (run(theirs, out, sizeof(out)) == 0)
-				snprintf(other, sizeof(other), "%.*s", (int)strcspn(out, "\n"), out);
+			slot_release(running[0], version, sizeof(version), build, sizeof(build), &number);
+			slot_release(running[0] == 'a' ? 'b' : 'a', other, sizeof(other), other_build,
+				     sizeof(other_build), &other_number);
 		}
 	}
 	c = ctx_lock();
 	c->update.running = slot[0];
 	snprintf(c->update.version, sizeof(c->update.version), "%s", version);
+	snprintf(c->update.build, sizeof(c->update.build), "%s", build);
+	c->update.number = number;
 	snprintf(c->update.other, sizeof(c->update.other), "%s", other);
-	c->update.n_files = n;
-	if (n)
-		memcpy(c->update.files, files, (size_t)n * sizeof(*files));
+	snprintf(c->update.other_build, sizeof(c->update.other_build), "%s", other_build);
+	c->update.n_files = shown;
+	if (shown)
+		memcpy(c->update.files, files, (size_t)shown * sizeof(*files));
 	c->update.seq++;
 	ctx_unlock(CTX_UPDATE);
+	LOGI(TAG, "slot %s: build %s, %s, the other: build %s, %s, %d update file(s)%s", slot[0] ? slot : "?",
+	     build[0] ? build : "none", version, other_build[0] ? other_build : "none", other[0] ? other : "none", n,
+	     n > shown ? ", the newest shown" : "");
+	for (int i = 0; i < shown; i++)
+		LOGD(TAG, "file %d: build %s, %s, %s", i, files[i].build[0] ? files[i].build : "none",
+		     files[i].version, files[i].path);
 	free(files);
-	LOGI(TAG, "slot %s: %s, the other: %s, %d update file(s)", slot[0] ? slot : "?", version,
-	     other[0] ? other : "none", n);
 }
 
 /* ---- installing ------------------------------------------------------------- */
@@ -260,7 +332,12 @@ static void line(const char *l)
 		c->update.percent = p;
 		ctx_unlock(changed ? CTX_UPDATE : 0);
 	} else if (!strncmp(l, "done ", 5)) {
+		struct gui_ctx *c;
+
 		set_progress(UPDATE_RUNNING, -1, 0, NULL, 100, l + 5);
+		c = ctx_lock();	/* system-update says the version: its build number is the file's */
+		snprintf(c->update.result_build, sizeof(c->update.result_build), "%s", up.build);
+		ctx_unlock(CTX_UPDATE);
 	} else if (!strncmp(l, "system-update: ", 15)) {
 		snprintf(up.error, sizeof(up.error), "%.*s", (int)sizeof(up.error) - 1, l + 15);
 		LOGW(TAG, "%s", l);
@@ -325,6 +402,7 @@ static void install(int i, const char *asked)
 		return;
 	}
 	snprintf(path, sizeof(path), "%s", c->update.files[i].path);
+	snprintf(up.build, sizeof(up.build), "%s", c->update.files[i].build);
 	ctx_unlock(0);
 	if (pipe2(fds, O_CLOEXEC) < 0)
 		return;
@@ -350,8 +428,14 @@ static void install(int i, const char *asked)
 	up.out = fds[0];
 	up.len = 0;
 	up.error[0] = '\0';
-	LOGI(TAG, "%s %s", up.system_update, path);
+	LOGI(TAG, "%s %s (build %s)", up.system_update, path, up.build[0] ? up.build : "none");
 	set_progress(UPDATE_RUNNING, 0, 0, "", -1, "");
+	{
+		struct gui_ctx *w = ctx_lock();
+
+		w->update.result_build[0] = '\0';
+		ctx_unlock(0);
+	}
 	mainloop_add_fd(up.ml, up.out, POLLIN, on_output, NULL);
 }
 
@@ -390,6 +474,7 @@ static int update_init(const struct control_env *env)
 	c->update.available = up.ab_state && up.system_update;
 	c->update.last_failed = failed;
 	c->update.percent = -1;
+	c->update.number = -1;
 	ctx_unlock(CTX_UPDATE);
 	/* said once a start, not again when bare_app starts again */
 	if (failed && access(AB_FAILED ".told", F_OK) != 0) {
