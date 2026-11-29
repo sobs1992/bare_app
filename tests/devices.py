@@ -13,6 +13,8 @@ change"): each one checked as the drawing will read it.
     ...): every id the driver has is a control here, or absent (this model
     has not got it), or hidden (on the device, not on its front), and no
     control is one the driver has not;
+  - the groups (group = NAME: ID... side=left|right: labelled as one
+    block of rows): buttons drawn here, none in two groups;
   - the drawing: every control inside the body (its rounded corners, its
     parts: a pad's grips), a shoulder on the top edge (its bottom on it,
     within the body's width); no two controls overlap, none overlaps the
@@ -35,7 +37,7 @@ BUTTONS = ["up", "down", "left", "right", "a", "b", "x", "y", "l1", "r1", "l2", 
 STICKS = ["stick", "rstick"]
 IDS = BUTTONS + STICKS
 SHAPES = ["circle", "pill", "rect", "dpad", "stick", "shoulder", "grille"]
-KEYS = ["name", "body", "color", "frame", "screen", "part", "driver", "sticks", "absent", "hidden", "guess"]
+KEYS = ["name", "body", "color", "frame", "screen", "part", "driver", "sticks", "absent", "hidden", "guess", "group"]
 GP = {"GP_UP": "up", "GP_DOWN": "down", "GP_LEFT": "left", "GP_RIGHT": "right", "GP_A": "a", "GP_B": "b",
       "GP_X": "x", "GP_Y": "y", "GP_L1": "l1", "GP_R1": "r1", "GP_L2": "l2", "GP_R2": "r2",
       "GP_SELECT": "select", "GP_START": "start", "GP_MENU": "menu", "GP_F1": "f1", "GP_F2": "f2",
@@ -52,7 +54,7 @@ def strip(line):
 def parse(path):
     """{name, body, color, frame, screen, parts[], driver, sticks[], absent[],
     hidden[], guess[], controls[(id, shape, x, y, w, h, text, line)]}, problems[]"""
-    d = {"parts": [], "controls": [], "absent": [], "hidden": [], "guess": [], "sticks": []}
+    d = {"parts": [], "controls": [], "absent": [], "hidden": [], "guess": [], "sticks": [], "groups": []}
     bad = []
     section = None
     with open(path, encoding="utf-8") as f:
@@ -90,6 +92,17 @@ def parse(path):
                     if not re.fullmatch(r"[0-9a-fA-F]{6} [0-9a-fA-F]{6}", v):
                         bad.append("line %d: color: two RRGGBB" % n)
                     d[k] = v
+                elif k == "group":
+                    # NAME: ID... side=left|right (labelled as one block of rows)
+                    m = re.fullmatch(r"(\w+):\s*(.*)", v)
+                    words = m.group(2).split() if m else []
+                    sides = [w[5:] for w in words if w.startswith("side=")]
+                    ids = [w for w in words if not w.startswith("side=")]
+                    if not m or len(sides) != 1 or sides[0] not in ("left", "right") or len(ids) < 2 or \
+                            any(i not in BUTTONS for i in ids) or len(set(ids)) != len(ids):
+                        bad.append("line %d: group: NAME: two buttons' ids at least, side=left or right" % n)
+                    else:
+                        d["groups"].append((m.group(1), ids, sides[0], n))
                 elif k in ("absent", "hidden", "guess", "sticks"):
                     d[k] = v.split()
                     for i in d[k]:
@@ -256,6 +269,14 @@ def check(path):
     for i in d["guess"]:
         if i not in ids:
             bad.append("guess: %s is not drawn" % i)
+    grouped = []
+    for name, gids, _, line in d["groups"]:
+        for i in gids:
+            if i not in ids:
+                bad.append("group %s (line %d): %s is not drawn" % (name, line, i))
+            if i in grouped:
+                bad.append("group %s (line %d): %s in two groups" % (name, line, i))
+            grouped.append(i)
     w, h, r = d["body"]
     if r * 2 > min(w, h):
         bad.append("body: the corners' radius more than half a side")
