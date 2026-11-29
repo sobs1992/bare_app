@@ -82,8 +82,11 @@
 #define GROUPS_MAX 4
 #define GROUP_IDS 8
 /* The device's part of the object's width with labels: the largest of these
- * that cuts no label (else the one that cuts fewest) */
-static const float device_parts[] = { 0.86f, 0.80f, 0.74f, 0.68f, 0.62f, 0.56f, 0.50f, 0.44f };
+ * that cuts no label (else the one that cuts fewest); never smaller than the
+ * last (round 2's c290: the user asked for a large device; the GO Ultra's
+ * 299 px of 515 on 854x480 as accepted): the labels take more lines, the
+ * columns narrower, then dots (whole on the hint line) */
+static const float device_parts[] = { 0.86f, 0.80f, 0.74f, 0.68f, 0.62f, 0.58f };
 #define PARTS ((int)(sizeof(device_parts) / sizeof(device_parts[0])))
 #define COLOR_LEADER lv_color_hex(0x666d79)
 #define COLOR_INK lv_color_hex(0x101216)
@@ -1689,9 +1692,10 @@ static void layout(lv_obj_t *obj, struct padmap *pm, struct frame *f, struct sid
 		}
 		/* tests: where each label is, its lines and their pitch (once an
 		 * arrangement: not a line each draw) */
-		LOGD("padmap", "the device %d..%d x %d..%d", (int)(pm->laid_f.x0 + pm->lay.x1 * pm->laid_f.s),
+		LOGD("padmap", "the device %d..%d x %d..%d in %d..%d, %s", (int)(pm->laid_f.x0 + pm->lay.x1 * pm->laid_f.s),
 		     (int)(pm->laid_f.x0 + pm->lay.x2 * pm->laid_f.s), (int)(pm->laid_f.y0 + pm->lay.y1 * pm->laid_f.s),
-		     (int)(pm->laid_f.y0 + pm->lay.y2 * pm->laid_f.s));
+		     (int)(pm->laid_f.y0 + pm->lay.y2 * pm->laid_f.s), (int)pm->laid_f.area.x1, (int)pm->laid_f.area.x2,
+		     pm->labels ? "labels" : "no labels");
 		for (int s = 0; s < EDGES; s++)
 			for (int i = 0; i < pm->laid_sides[s].n; i++) {
 				const struct callout *c = &pm->laid_sides[s].c[i];

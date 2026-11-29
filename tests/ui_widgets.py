@@ -149,6 +149,16 @@ def run(platform, lang, steps, games=None, home_files=None, env_extra=None, tag=
     with open(logpath, errors="replace") as f:
         log = f.read()
     uicheck.verify("%s %s %s" % (tag, platform, lang), log, failures, allow)
+    # the device with labels as large as the user asked (round 2's c290:
+    # the drawing's parts never below 0.58 of its width, the GO Ultra's 299
+    # px of 515 as accepted; a pad, its grips, is as tall as the bands let
+    # it be: 0.56 of the width): 0.55 at least
+    narrow = [(int(b) - int(a) + 1, int(y) - int(x) + 1) for a, b, x, y in re.findall(
+        r"\] D padmap: the device (-?\d+)\.\.(-?\d+) x -?\d+\.\.-?\d+ in (-?\d+)\.\.(-?\d+), labels", log)
+        if int(b) - int(a) + 1 < 0.55 * (int(y) - int(x) + 1)]
+    if narrow:
+        failures.append("%s %s %s: the device narrower than 0.55 of the drawing: %s" % (tag, platform, lang, narrow[:3]))
+        print("%-72s FAIL: the device narrower than 0.55: %s" % (tag, narrow[:3]), flush=True)
     return log, listing
 
 
@@ -673,6 +683,11 @@ def pad_groups():
         counts = {k: accent_in(ppm, labels[k][2]) for k in face} if ok else {}
         expect(name + ": the row in focus lit, no other", ok and counts[lit] >= 5 and
                all(v == 0 for k, v in counts.items() if k != lit), "%s %s" % (lit, counts))
+    # the built-in Doom's long labels (round 2's c290: the device large all
+    # the same; run() checks its width)
+    log, _ = run("pc-wide", "ru", [("sleep", 2.5), ("ctl", "options doom", 1.2), "a wait:1200"], tag="groups-doom")
+    expect("controls blocks doom: the device drawn with labels", re.search(r"padmap: the device .*, labels$", log, re.M),
+           "no drawing")
     log, _ = run("pc-wide", "ru", [("sleep", 2.5), ("ctl", "options Full Pad", 1.2), "a wait:1200"],
                  games={"full": PAD_FULL}, tag="groups-pad", env_extra={"BARE_APP_DEVICE": "pad"})
     labels, leaders = last_layout(log)
