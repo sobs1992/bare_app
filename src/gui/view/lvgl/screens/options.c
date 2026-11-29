@@ -291,6 +291,24 @@ static lv_obj_t *note(lv_obj_t *list, const char *text)
 	return label;
 }
 
+/* A note's height in whole half rows (round 3's review: the list on the
+ * grid of ui_row_h(), a step leaves nothing of a row empty) */
+static void note_fit(lv_obj_t *label)
+{
+	int32_t unit = ui_caption_h(), h;
+
+	lv_obj_set_height(label, LV_SIZE_CONTENT);
+	lv_obj_update_layout(label);
+	h = lv_obj_get_height(label);
+	lv_obj_set_height(label, (h + unit - 1) / unit * unit);
+}
+
+static void note_set(lv_obj_t *label, const char *text)
+{
+	ui_set_text(label, text);
+	note_fit(label);
+}
+
 /* A row: its name, its value at the right (returned); focusable (in the
  * group) or not */
 static lv_obj_t *row(struct options *o, const char *name, bool focusable, lv_obj_t **row_out)
@@ -513,7 +531,15 @@ static void data_rows(struct options *o)
 		return;
 	if (!o->data_mode) {	/* the data mode's title says it */
 		label = note(o->list, tr(S_OPT_DATA));
-		lv_obj_set_style_pad_top(label, ui_cell(), 0);
+		/* the section's caption, a row high (two half rows: a step
+		 * leaves at most half a row at the top), the words at its
+		 * bottom; it goes with its first row */
+		lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
+		lv_obj_set_style_pad_bottom(label, ui_px(4), 0);
+		lv_obj_set_style_pad_top(label, ui_row_h() - lv_font_get_line_height(lv_obj_get_style_text_font(label, 0)) -
+						ui_px(4), 0);
+		lv_obj_set_height(label, ui_row_h());
+		ui_list_caption(label);
 	}
 	if (o->n_paths[PART_FILES]) {
 		o->size_value[PART_FILES] = row(o, tr(S_OPT_FILES), false, NULL);
@@ -842,7 +868,7 @@ static void saves_done(struct options *o, const struct gui_ctx *c)
 			snprintf(text, sizeof(text), tr(S_OPT_LIST_FAILED_FMT), why);
 		else
 			snprintf(text, sizeof(text), "%s", tr(S_OPT_LIST_FAILED));
-		ui_set_text(o->restore_note, text);
+		note_set(o->restore_note, text);
 		lv_obj_set_hidden(o->restore_note, false);
 		/* the note above the copy chosen: that one in view again */
 		if (lv_group_get_focused(o->group))
@@ -871,7 +897,7 @@ static void saves_other(struct options *o, const struct gui_ctx *c)
 	snprintf(text, sizeof(text), tr(c->saves.state == SAVES_RESTORING ? S_OPT_BUSY_RESTORE_FMT : S_OPT_BUSY_LIST_FMT),
 		 game_find(c->saves.folder, &g) ? game_title(g) : c->saves.folder);
 	ui_set_text(o->restore_value, tr(S_OPT_WAIT));
-	ui_set_text(o->restore_note, text);
+	note_set(o->restore_note, text);
 	lv_obj_set_hidden(o->restore_note, false);
 	ui_list_show(o->list, o->restore_note);	/* under the row */
 	o->other_shown = true;

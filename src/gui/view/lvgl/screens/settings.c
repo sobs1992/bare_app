@@ -316,10 +316,26 @@ static void value_fit(struct row *r)
 
 static void values_fit(struct settings *s)
 {
+	int32_t unit = ui_caption_h();
+
 	lv_obj_update_layout(s->panel);	/* the rows' widths (a category just built) */
 	for (int i = 0; i < R_COUNT; i++)
 		if (s->rows[i].obj && s->rows[i].value)
 			value_fit(&s->rows[i]);
+	/* information in whole half rows (round 3's review: the panel on the
+	 * grid of ui_row_h(), a step leaves nothing of a row empty) */
+	for (int i = 0; i < R_COUNT; i++) {
+		lv_obj_t *o = s->rows[i].obj;
+		int32_t h;
+
+		if (!o || s->rows[i].kind != ROW_INFO)
+			continue;
+		lv_obj_set_height(o, LV_SIZE_CONTENT);
+		lv_obj_update_layout(o);
+		h = lv_obj_get_height(o);
+		if (h % unit)
+			lv_obj_set_height(o, (h + unit - 1) / unit * unit);
+	}
 }
 
 static void set_link(struct row *r, const char *text)
@@ -1045,7 +1061,7 @@ static void *settings_init(lv_obj_t *parent, lv_obj_t **root)
 	if (!s)
 		return NULL;
 	s->group = lv_group_get_default();
-	s->row_h = ROW_CELLS * u;
+	s->row_h = LV_MAX(ROW_CELLS * u, ui_row_h());	/* the rows on the grid of half rows (round 3's review) */
 	s->output = -1;
 	scr = console_screen(LV_SYMBOL_SETTINGS, tr(S_SETTINGS));
 	s->footer = footer_create(scr);
