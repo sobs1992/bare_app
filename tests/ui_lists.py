@@ -160,14 +160,16 @@ def script_ms(words):
     return ms
 
 
-def scene(platform, name, screen, steps, bar, env=None, cats_all=False):
+def scene(platform, name, screen, steps, bar, env=None, cats_all=False, ends=False):
     """bar: the list is longer than its window here (the bar must show);
     env: more variables (the simulator's networks and devices); cats_all:
-    every category of the settings was opened (the scene cannot shrink)"""
+    every category of the settings was opened (the scene cannot shrink);
+    ends: the list has rows past its last row to focus (round 4: a press
+    past it scrolls them, the check measured it)"""
     if os.environ.get("UI_LISTS_ONLY") and os.environ["UI_LISTS_ONLY"] not in name:
         return
     for lang in LANGS:
-        one(platform, lang, name, screen, steps, bar, env, cats_all)
+        one(platform, lang, name, screen, steps, bar, env, cats_all, ends)
 
 
 def rank(button):
@@ -188,9 +190,17 @@ def rank(button):
 CATEGORIES = 8	# ui_settings.py's TABLE: Wi-Fi ... System (Games: the list of games, round 2's run 2)
 
 
-def one(platform, lang, name, screen, steps, bar, env=None, cats_all=False):
+def one(platform, lang, name, screen, steps, bar, env=None, cats_all=False, ends=False):
     platform_lang = "%s %s" % (platform, lang)
     log = run(platform, lang, steps, env)
+    if ends:
+        past = re.findall(r"\] D ui-check: screen -?\d+: list .*: down past .*, the window moved (\d+) px", log)
+        if not past or any(int(m) <= 0 for m in past):
+            failures.append("%s %s: no press past the last row measured (the rows under it): %s" %
+                            (platform_lang, name, past))
+        for m in re.finditer(r"\] D settings: rows of (?:System|Система): (.*)", log):
+            if "Platform" in m.group(1) or "Платформа" in m.group(1):
+                failures.append("%s %s: a Platform row (round 4: none)" % (platform_lang, name))
     if cats_all:
         seen = set(re.findall(r"\] D settings: rows of ([^:]+):", log))
         if len(seen) < CATEGORIES:
@@ -253,6 +263,22 @@ for pf in PLATFORMS:
             "BARE_APP_SIM_BT_MODEL": "Realtek Semiconductor Corp. 802.11ax WLAN Adapter",
             "BARE_APP_SIM_WIFI_LONG": "1", "BARE_APP_SIM_BT_LONG": "1"}
     scene(pf, "settings, long values", "settings", [("ctl", "open settings")] + cats, True, LONG, cats_all=True)
+    # round 4, the user's recording (Settings > System): down to the last
+    # row to focus (a step: the window by a row at most), on past it (the
+    # information under it a row a press, the focus stays), on (nothing:
+    # the settings' panel is not round), up to the first and on; the
+    # model's row under the last one (LONG); the rows the GO Ultra has (the
+    # device in a browser, copies of saves, a report, the update)
+    web = os.path.join(WORK, "web")
+    SYSTEM = dict(LONG, BARE_APP_BACKUP="/bin/true", BARE_APP_REPORT="/bin/true", BARE_APP_AB_STATE="/bin/true",
+                  BARE_APP_SYSTEM_UPDATE="/bin/true", BARE_APP_UPDATE_DIRS=os.path.join(WORK, "none"),
+                  BARE_APP_WEB_PIN=os.path.join(web, "pin"), BARE_APP_WEB_SERVICE=os.path.join(web, "S43web"),
+                  BARE_APP_WEB_PIDFILE=os.path.join(web, "pid"), BARE_APP_WEB_MODE_FILE=os.path.join(web, "mode"),
+                  BARE_APP_WEB_UDC=os.path.join(web, "udc"), BARE_APP_WEB_CARD_RW=os.path.join(web, "card"),
+                  BARE_APP_WEB_WIFI="nosuchif")
+    scene(pf, "settings, the system, its end", "settings",
+          [("ctl", "open settings"), keys("down", 7), "right wait:300", keys("down", 14), keys("up", 14)],
+          True, SYSTEM, ends=True)
     scene(pf, "quick menu", "settings", [("ctl", "open settings"), "f6:100 wait:400", keys("down", 10),
                                          keys("up", 10)], not big)
     scene(pf, "quick menu over a game", "game", [("ctl", "launch Game 01"), ("sleep", 1.0), "f6:100 wait:400",

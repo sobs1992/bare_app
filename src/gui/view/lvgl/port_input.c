@@ -148,6 +148,18 @@ bool port_input_key(enum ui_key key, bool pressed, bool repeat)
 	 * gamepad back to a game): let go first, or this press is lost; let go
 	 * quietly (LVGL skips the release it waits for): no click of Enter */
 	ui_list_before_key();	/* the check: the lists before this key */
+	/* the rows past a list's last (first) row to focus: a row a press,
+	 * the focus stays (round 4); LVGL sees no press, a held one let go */
+	if (pressed && ui_list_arrow(key == UI_KEY_DOWN || key == UI_KEY_NEXT ? 1
+				     : key == UI_KEY_UP || key == UI_KEY_PREV ? -1 : 0)) {
+		if (pi.last_state == LV_INDEV_STATE_PRESSED) {
+			push(pi.last_key, LV_INDEV_STATE_RELEASED);
+			while (pi.count)
+				lv_indev_read(pi.indev);
+		}
+		ui_list_check();
+		return true;
+	}
 	if (pressed && !repeat && pi.last_state == LV_INDEV_STATE_PRESSED && pi.last_key != k) {
 		lv_indev_wait_release(pi.indev);
 		push(pi.last_key, LV_INDEV_STATE_RELEASED);

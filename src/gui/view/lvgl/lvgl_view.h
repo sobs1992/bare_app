@@ -60,6 +60,12 @@ void ui_list_cursor(lv_obj_t *host, int cursor);
 /* The check (BARE_APP_UI_CHECK): every list's state before a key, so that
  * its step is measured against it */
 void ui_list_before_key(void);
+/* An arrow pressed (dir +1 Down or Next, -1 Up or Prev; 0 any other key,
+ * pressed): the lists' one rule for their ends (round 4). True when it was
+ * taken: the focus on a list's last row to focus (first, going up) with
+ * rows past it not seen whole, the window moved by one of them; the focus
+ * stays, the key goes nowhere else */
+bool ui_list_arrow(int dir);
 /* X as an LVGL key (LV_EVENT_KEY on the focused object); beyond Unicode, so
  * nothing types it */
 #define UI_LV_KEY_ALT 0x110000u

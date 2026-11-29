@@ -12,9 +12,16 @@
  * there is never the room the next one needs. The focus brings its row in
  * whole, moving as little as it can towards the step (choose(): round 3 and
  * its review, a step down puts the row flush with the bottom, a step up its
- * caption at the top); the first row to focus brings the rows before it too
- * (a note at the top), the last one as many of those after it as fit with
- * it (the information at the end). A list whose rows are whole half rows
+ * caption at the top); a step onto the first or the last row to focus is a
+ * step as any other (round 4, the user's recording of Settings > System).
+ * The rows past the last one to focus (the information at the end: the
+ * device) come with the next presses of Down, a row each, the focus staying
+ * (ui_list_arrow(), from port_input_key(): one place for every list, the
+ * sticks come as the same arrows); with them all seen, Down does what it
+ * did (round to the first, or nothing). The same above the first one with
+ * Up. Not a step (the screen opened, the focus round from the last row to
+ * the first or back, a row put by the screen): the first row comes with
+ * the list's start, the last with its end. A list whose rows are whole half rows
  * (ui_row_h(), a caption ui_caption_h()) has a window of whole half rows:
  * a step moves it by a row, by a caption and its row onto a group, and
  * leaves at most half a row empty at the top, nothing under the row. A list that some
@@ -40,7 +47,9 @@
  * drawn that is not inside it whole, a row inside it whole not drawn, room
  * under the last row drawn that the next one would fit in, a row the list
  * never shows whatever has the focus (reachable()), the window moved for a
- * row seen whole or further than a step needs (check_step()), a bar missing or shown
+ * row seen whole or further than a step needs (check_step(): the first and
+ * the last row too), a press past the last row (the first) that went round
+ * or moved the window by other than the next row past it (check_end()), a bar missing or shown
  * for nothing, a scrolling container that is not a list (ui_list_exempt():
  * the library's tiles) is logged as "ui-check: ...". So is every text, on
  * the screen and over it (rows, headers, the footer, the hint line, the
@@ -93,10 +102,20 @@ struct list {
 	int stepped;
 	int32_t step_from;
 	int cursor, seen_cursor, seen_first;
+	/* the row in focus when it was last fitted (compared, never read) and
+	 * the arrow whose step it took (key_seq): a step or not (choose()) */
+	lv_obj_t *fit_focus;
+	unsigned fit_seq;
 };
 
 static struct list lists[LISTS_MAX];
 static bool check_on;
+/* The arrow last pressed (ui_list_arrow(): +1 down, -1 up, 0 another key)
+ * and its count; arrow_now: of the key being handled (the check's), 0
+ * after it; arrow_skip: a focus that takes the arrows itself */
+static int key_dir, arrow_now;
+static unsigned key_seq;
+static bool arrow_skip;
 
 /* The sections of lists and what is not a list */
 enum mark { MARK_NONE, MARK_SECTION, MARK_EXEMPT, MARK_CAPTION };
@@ -202,6 +221,8 @@ struct win {
 };
 
 static uint32_t sig_of(const struct row *rows, int n);
+static bool one_step(const struct win *w, int p, int f);
+static const char *name_of(lv_obj_t *obj);
 
 /* Row i seen whole from start s */
 static bool whole_at(const struct win *w, int i, int32_t s)
@@ -363,7 +384,7 @@ static void ends_of(const struct win *w, int *first, int *last)
  * Where the window starts (a pixel of the content) with row f to show
  * (-1: none), the window at s before (round 3, the user's recording and its
  * review: a step moves the focus by a row, the window only when the row is
- * not seen whole, and by as little as shows it):
+ * not seen whole, and by as little as shows it; round 4: the ends too):
  *
  *   - row f seen whole where the window is: the window stays;
  *   - under the window (a step down): the row flush with the window's
@@ -371,12 +392,14 @@ static void ends_of(const struct win *w, int *first, int *last)
  *     left at the top);
  *   - above it (a step up): its caption's top (or its own, if the two do
  *     not fit) at the window's top: a caption goes with its first row;
- *   - the first row to focus with as much as there is above it, the last
- *     one with as much as there is under it (the information at a list's
- *     ends is seen with them);
+ *   - not a step (jump: the screen opened, the focus went round from the
+ *     last row to the first or back, a row put by the screen): the first
+ *     row to focus with the list's start, the last one with its end (as
+ *     much under it as fits); a step onto them is a step as any other, the
+ *     rows past them come a row a press (tail_next(), ui_list_arrow());
  *   - never past the last start; a row taller than the window: its top.
  */
-static int32_t choose(const struct win *w, int32_t s, int f)
+static int32_t choose(const struct win *w, int32_t s, int f, bool jump)
 {
 	int32_t smax = smax_of(w);
 	int first, last, top;
@@ -387,9 +410,9 @@ static int32_t choose(const struct win *w, int32_t s, int f)
 	if (too_tall(w, f))
 		return LV_CLAMP(0, w->rows[f].t, smax);
 	ends_of(w, &first, &last);
-	if (f == last)
+	if (jump && f == last)
 		return LV_MIN(smax, w->rows[f].t);	/* the latest start showing it */
-	if (f == first && whole_at(w, f, 0))
+	if (jump && f == first && whole_at(w, f, 0))
 		return 0;
 	if (whole_at(w, f, s))
 		return s;
@@ -400,6 +423,26 @@ static int32_t choose(const struct win *w, int32_t s, int f)
 		return LV_CLAMP(0, w->rows[top].t, smax);
 	}
 	return LV_CLAMP(0, w->rows[f].b - w->h, smax);
+}
+
+/*
+ * The window one row further past row f (the last row to focus, dir +1;
+ * the first, -1) (round 4): the first row under it not seen whole flush
+ * with the window's bottom (above it: the last one not seen whole at the
+ * top); s when there is none or row f would go out of sight.
+ */
+static int32_t tail_next(const struct win *w, int32_t s, int f, int dir)
+{
+	int32_t smax = smax_of(w), to = s;
+
+	s = LV_CLAMP(0, s, smax);
+	for (int j = f + dir; j >= 0 && j < w->n; j += dir)
+		if (!whole_at(w, j, s)) {
+			to = dir > 0 ? w->rows[j].b - w->h : w->rows[j].t;
+			break;
+		}
+	to = LV_CLAMP(0, to, smax);
+	return to != s && whole_at(w, f, to) ? to : s;
 }
 
 static void pad_under(struct list *l, int32_t pad)
@@ -453,7 +496,23 @@ static void fit_rows(struct list *l, lv_obj_t *show)
 		return;
 	}
 	f = show ? row_with(rows, w.n, show) : -1;
-	scroll_to(l, &w, choose(&w, lv_obj_get_scroll_y(l->obj), f));
+	if (f >= 0) {
+		int p = row_is(rows, w.n, l->fit_focus);	/* compared, never read */
+		/* a step: the focus to the next row to focus or the one before,
+		 * the way the arrow pressed goes; else a jump (choose()) */
+		bool step = p == f || (p >= 0 && key_dir && l->fit_seq != key_seq && one_step(&w, p, f) &&
+				       (f > p ? 1 : -1) == key_dir);
+
+		if (p != f) {
+			l->fit_seq = key_seq;
+			l->fit_focus = rows[f].obj;
+		}
+		scroll_to(l, &w, choose(&w, lv_obj_get_scroll_y(l->obj), f, !step));
+	} else {
+		/* the focus elsewhere (a menu over it, the other panel): the row
+		 * it had is still the one it comes back to */
+		scroll_to(l, &w, choose(&w, lv_obj_get_scroll_y(l->obj), -1, false));
+	}
 }
 
 static void fit_text(struct list *l)
@@ -715,6 +774,53 @@ bool ui_list_step(lv_obj_t *list, int dir)
 	return true;
 }
 
+bool ui_list_arrow(int dir)
+{
+	static struct row rows[ROWS_MAX];
+	lv_obj_t *focus = focus_now();
+	lv_group_t *g = port_input_group();
+
+	key_dir = arrow_now = dir;
+	arrow_skip = false;
+	if (dir)
+		key_seq++;
+	if (!dir || !focus)
+		return false;
+	/* what takes Up and Down itself: the keyboard, a text, an edit */
+	if ((g && lv_group_get_editing(g)) || lv_obj_has_class(focus, &lv_buttonmatrix_class) ||
+	    lv_obj_has_class(focus, &lv_textarea_class) || lv_obj_has_class(focus, &lv_roller_class) ||
+	    lv_obj_has_class(focus, &lv_dropdown_class)) {
+		arrow_skip = true;
+		return false;
+	}
+	for (int i = 0; i < LISTS_MAX; i++) {
+		struct list *l = &lists[i];
+		struct win w;
+		int f, first, last;
+		int32_t s, to;
+
+		if (!l->obj || l->mode != M_ROWS || lv_obj_is_hidden(l->obj) ||
+		    lv_obj_get_screen(l->obj) != lv_obj_get_screen(focus))
+			continue;
+		lv_obj_update_layout(l->obj);
+		if (!rows_of(l, rows, &w) || (f = row_with(rows, w.n, focus)) < 0)
+			continue;
+		ends_of(&w, &first, &last);
+		if (f != (dir > 0 ? last : first))
+			return false;
+		s = LV_CLAMP(0, lv_obj_get_scroll_y(l->obj), smax_of(&w));
+		to = tail_next(&w, s, f, dir);
+		if (to == s)
+			return false;
+		LOGD("list", "\"%s\": %s, the focus stays: the window %d -> %d", name_of(rows[f].obj),
+		     dir > 0 ? "down past the last row" : "up past the first row", (int)s, (int)to);
+		l->fit_focus = rows[f].obj;
+		scroll_to(l, &w, to);
+		return true;
+	}
+	return false;
+}
+
 void ui_list_cursor(lv_obj_t *host, int cursor)
 {
 	struct list *l = find(host);
@@ -855,13 +961,25 @@ static void reachable(const struct win *w, bool *seen)
 		see(w, 0, seen);
 		return;
 	}
-	for (dir = 1; dir >= -1; dir -= 2)
+	/* the screen opened on the first: steps down to the last, the rows
+	 * under it a press each; steps up to the first, the rows above it; the
+	 * focus round from the first to the last (round 4) */
+	for (dir = 1; dir >= -1; dir -= 2) {
+		int end = -1;
+
 		for (i = dir > 0 ? 0 : w->n - 1; i >= 0 && i < w->n; i += dir) {
 			if (!w->rows[i].item)
 				continue;
-			s = choose(w, s, i);
+			s = choose(w, s, i, end < 0 && dir > 0);
+			see(w, s, seen);
+			end = i;
+		}
+		for (int32_t t; (t = tail_next(w, s, end, dir)) != s;) {
+			s = t;
 			see(w, s, seen);
 		}
+		see(w, choose(w, s, end, true), seen);
+	}
 }
 
 /* No item between rows p and f: a step of the arrows */
@@ -945,6 +1063,44 @@ static int check_step(const struct win *w, int32_t s0, int32_t s, int p, int f)
 	return problems;
 }
 
+/*
+ * An arrow (dir) pressed on the last row to focus (dir +1; the first, -1)
+ * with the window at s0, now at s, the focus from p to f (round 4): with
+ * rows past it not seen whole the focus stays and the window moves by the
+ * first of them (flush with the window's bottom; at the top), the row in
+ * focus still whole; only with none left the focus goes round. The problems
+ * found.
+ */
+static int check_end(const struct win *w, int32_t s0, int32_t s, int p, int f, int dir, int firstf, int lastf)
+{
+	int end = dir > 0 ? lastf : firstf, j;
+	const char *name = name_of(w->rows[0].obj);
+
+	if (p != end)
+		return 0;
+	for (j = end + dir; j >= 0 && j < w->n && whole_at(w, j, s0); j += dir)
+		;
+	if (j < 0 || j >= w->n)
+		return 0;	/* all seen: as before (round, or nothing) */
+	if (!whole_at(w, end, LV_CLAMP(0, dir > 0 ? w->rows[j].b - w->h : w->rows[j].t, smax_of(w))))
+		return 0;	/* it would push the focus out: not asked */
+	if (f != end) {
+		LOGW(TAG, "screen %d: list \"%s\": %s on \"%s\" took the focus to \"%s\", \"%s\" %s not seen",
+		     screens_shown(), name, dir > 0 ? "down" : "up", name_of(w->rows[end].obj), name_of(w->rows[f].obj),
+		     name_of(w->rows[j].obj), dir > 0 ? "under it" : "above it");
+		return 1;
+	}
+	if (!whole_at(w, j, s) || !whole_at(w, end, s) || LV_ABS(s - s0) > w->rows[j].b - w->rows[j].t + 2) {
+		LOGW(TAG, "screen %d: list \"%s\": %s on \"%s\" moved the window %d -> %d, not by \"%s\" (%d px)",
+		     screens_shown(), name, dir > 0 ? "down" : "up", name_of(w->rows[end].obj), (int)s0, (int)s,
+		     name_of(w->rows[j].obj), (int)(w->rows[j].b - w->rows[j].t));
+		return 1;
+	}
+	LOGD(TAG, "screen %d: list \"%s\": %s past \"%s\", the window moved %d px", screens_shown(), name,
+	     dir > 0 ? "down" : "up", name_of(w->rows[end].obj), (int)(s - s0));
+	return 0;
+}
+
 /* The rows as they are (their objects in their order): a list built again
  * or reordered (the games by size) is not a step's doing */
 static uint32_t sig_of(const struct row *rows, int n)
@@ -972,6 +1128,7 @@ void ui_list_before_key(void)
 {
 	static struct row rows[ROWS_MAX];
 
+	arrow_now = 0;
 	if (!check_on)
 		return;
 	for (int i = 0; i < LISTS_MAX; i++) {
@@ -1067,20 +1224,26 @@ static void check_list(struct list *l)
 	}
 	/* the window and the focus's step (round 3 and its review): a row
 	 * already seen whole moves nothing; a step to the next item or the one
-	 * before, not seen whole, as check_step() says (the first and the last
-	 * item bring their ends: not measured). Each step logged: the tests
-	 * count them and the window's moves */
+	 * before, not seen whole, as check_step() says (round 4: the first and
+	 * the last item too, their ends come a press each: check_end()). Each
+	 * step logged: the tests count them and the window's moves */
 	if (f >= 0 && n) {
 		int32_t sn = lv_obj_get_scroll_y(l->obj);
 		int p = row_is(rows, n, l->seen_focus), firstf, lastf;	/* compared, never read: it may be gone */
-		bool step = l->seen_n == n && l->seen_sig == sig_of(rows, n) && p >= 0 && p != f && one_step(&w, p, f);
+		bool same = l->seen_n == n && l->seen_sig == sig_of(rows, n);
+		/* a step: to the next row to focus or the one before, the way the
+		 * arrow pressed goes (round 4: the first and the last too; round
+		 * the ends is not a step) */
+		bool step = same && p >= 0 && p != f && one_step(&w, p, f) && arrow_now == (f > p ? 1 : -1);
 
 		ends_of(&w, &firstf, &lastf);
 		if (step) {
 			LOGD(TAG, "screen %d: list \"%s\": a step %s to \"%s\", the window moved %d px", screens_shown(),
 			     name_of(rows[0].obj), f > p ? "down" : "up", name_of(rows[f].obj), (int)(sn - l->seen_s));
 		}
-		if (step && sn != l->seen_s && f != firstf && f != lastf) {
+		if (same && arrow_now && !arrow_skip && p >= 0)
+			problems += check_end(&w, l->seen_s, sn, p, f, arrow_now, firstf, lastf);
+		if (step && sn != l->seen_s) {
 			if (whole_at(&w, f, l->seen_s)) {
 				LOGW(TAG, "screen %d: list \"%s\": the window moved (%d -> %d) though \"%s\" was seen whole",
 				     screens_shown(), name_of(rows[0].obj), (int)l->seen_s, (int)sn, name_of(rows[f].obj));
@@ -1339,4 +1502,5 @@ void ui_list_check(void)
 	check_tree(lv_layer_top());
 	LOGI(TAG, "screen %d: %d lists, %d rows, %d bars, %d problems", screens_shown(), checked_lists,
 	     checked_rows, bars, problems);
+	arrow_now = 0;	/* measured: a later check is not the key's */
 }
