@@ -154,16 +154,22 @@ def run(platform, lang, steps, games=None, home_files=None, env_extra=None, tag=
     with open(logpath, errors="replace") as f:
         log = f.read()
     uicheck.verify("%s %s %s" % (tag, platform, lang), log, failures, allow)
-    # the controls' drawing as large as its object lets (round 3: no
-    # labels beside it): its whole width or its whole height
-    small = [(x1, x2, y1, y2, a1, a2, b1, b2) for x1, x2, y1, y2, a1, a2, b1, b2 in (
-        tuple(int(v) for v in m) for m in re.findall(
-            r"\] D padmap: the device (-?\d+)\.\.(-?\d+) x (-?\d+)\.\.(-?\d+) in (-?\d+)\.\.(-?\d+) x "
-            r"(-?\d+)\.\.(-?\d+)", log))
-        if abs((x2 - x1) - (a2 - a1)) > 2 and abs((y2 - y1) - (b2 - b1)) > 2]
+    # the controls' drawing as large as its column lets (round 3: no
+    # labels beside it): the column's whole width or all of its height over
+    # the caption (the controls log the column, the drawing logs the device)
+    small, col = [], None
+    for m in re.finditer(r"\] D controls: the column (\d+) x (\d+) over the caption|\] D padmap: the device "
+                         r"(-?\d+)\.\.(-?\d+) x (-?\d+)\.\.(-?\d+) in ", log):
+        if m.group(1):
+            col = (int(m.group(1)), int(m.group(2)))
+        elif col:
+            x1, x2, y1, y2 = (int(m.group(k)) for k in range(3, 7))
+            if abs((x2 - x1) - col[0]) > 2 and abs((y2 - y1) - col[1]) > 2:
+                small.append(((x2 - x1, y2 - y1), col))
+            col = None
     if small:
-        failures.append("%s %s %s: the device smaller than its place: %s" % (tag, platform, lang, small[:2]))
-        print("%-72s FAIL: the device smaller than its place: %s" % (tag, small[:2]), flush=True)
+        failures.append("%s %s %s: the device smaller than its column: %s" % (tag, platform, lang, small[:2]))
+        print("%-72s FAIL: the device smaller than its column: %s" % (tag, small[:2]), flush=True)
     return log, listing
 
 
@@ -665,9 +671,10 @@ def pad():
             quick = "быстрое меню" if lang == "ru" else "quick menu"
             kept = ("держит приставка: " if lang == "ru" else "kept by the console: ") + quick
             # A (the 5th row): Right gives it B's, X back; down to F6 (kept:
-            # Right does nothing there); down to the stick's rows
+            # Right, A, X do nothing there); down to the stick's rows
             steps = [("sleep", 2.5), "y wait:900 a wait:900", "down wait:150 " * 4, "right wait:400",
-                     "x wait:400", "down wait:150 " * 16, "right wait:400", "down wait:150 " * 6]
+                     "x wait:400", "down wait:150 " * 16, "right wait:400 a wait:400 left wait:400",
+                     "down wait:150 " * 6]
             log, _ = run(pf, lang, steps, games={"pad": PAD_GAME}, tag="pad-%s-%s" % (pf, lang))
             rows = dict(re.findall(r"\] D controls: row (\w+): (.*)", log))
             rows_seq = re.findall(r"\] D controls: row (\w+): (.*)", log)
@@ -695,7 +702,7 @@ def pad():
                    str(f6[:1]))
             conf = os.path.join(WORK, "pad-%s-%s" % (pf, lang), "bare_app.conf")
             controls = re.findall(r"(?m)^controls\.[^=]*=(.*)$", open(conf).read()) if os.path.exists(conf) else []
-            expect(name + ": Right on F6 changes nothing", not [v for b, v in values if b in ("f5", "f6")] and
+            expect(name + ": Right, A, Left on F6 change nothing", not [v for b, v in values if b in ("f5", "f6")] and
                    [t for r, t in rows_seq if r == "f6"] == [quick] and not any(re.search(r"\bf[56]=", c) for c in controls),
                    "%s %s" % ([v for b, v in values if b == "f6"], controls))
             # a button without an action: said so, grey

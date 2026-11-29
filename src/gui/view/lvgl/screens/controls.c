@@ -518,8 +518,8 @@ static void on_key(lv_event_t *e)
 			set_invert(c, a, false);
 		return;
 	}
-	if (b < 0 || c->kept[b])
-		return;
+	if (b < 0)
+		return;		/* a kept row has no on_key: nothing changes it */
 	if (key == LV_KEY_LEFT || key == LV_KEY_RIGHT)
 		set(c, b, next_target(c->map.to[b], key == LV_KEY_RIGHT ? 1 : -1));
 	else if (key == UI_LV_KEY_ALT)
@@ -699,7 +699,8 @@ static void *controls_init(lv_obj_t *parent, lv_obj_t **root)
 		lv_obj_set_pos(c->pad, x, top);
 		lv_obj_set_size(c->pad, col, pad_h);
 		caption_create(c, scr, x, top + pad_h + gap, col);
-		LOGD(TAG, "the caption %d px wide, %d lines; the drawing %d px high", (int)col, c->cap_lines, (int)pad_h);
+		/* tests: the room the drawing has (the column over the caption) */
+		LOGD(TAG, "the column %d x %d over the caption, %d lines", (int)col, (int)(h - cap_h - gap), c->cap_lines);
 		lv_obj_set_x(c->list, x + col + gap);
 		lv_obj_set_width(c->list, w - col - gap);
 	}
