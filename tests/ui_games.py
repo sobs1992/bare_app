@@ -42,7 +42,7 @@ import time
 import uicheck
 
 BARE_APP, FAKE, WORK = (os.path.abspath(a) for a in sys.argv[1:4])
-PARTS = sys.argv[4:] or ["list", "cache", "delete", "usb"]
+PARTS = sys.argv[4:] or ["list", "cache", "delete", "usb", "guard", "restore", "partial", "stale", "power", "many"]
 HERE = os.path.dirname(os.path.abspath(__file__))
 failures = []
 
@@ -393,6 +393,232 @@ def delete_part():
            len(titles(o[-1][1])) == 9 and "…" not in sizes(o[-1][1]), o[-1:])
 
 
+# ---- round 2's review of run 2 ---------------------------------------------------------
+
+def snapshot(top):
+    """every file under top with its bytes' digest, every directory: what
+    must stay as it was"""
+    import hashlib
+    out = {}
+    for d, dirs, files in os.walk(top):
+        for n in dirs:
+            out[os.path.relpath(os.path.join(d, n), top) + "/"] = None
+        for n in files:
+            path = os.path.join(d, n)
+            out[os.path.relpath(path, top)] = hashlib.md5(open(path, "rb").read()).hexdigest()
+    return out
+
+
+def guard_part():
+    """a game's own folder only (round 2's review of run 2, critical): a
+    description <games>/<id>.ini (Пакет) has none: "—", no Delete, its
+    data screen deletes nothing but its saves; the card's own directories
+    (backups, recipes, install, redist, updates) are no games; a game folder
+    that is a link (Ссылка) has none either; trying to delete either leaves
+    every file of the card (and the link's target) byte for byte; a real
+    game (Альфа) is deleted, nothing else"""
+    for pf, lang in (("pc-wide", "ru"), ("pc-mem", "en")):
+        tag = "guard-%s-%s" % (pf, lang)
+        r = Run(tag, {"alpha": ("Альфа", 200000), "beta": ("Бета", 100000)}, pf, lang)
+        r.stop_now = True
+        r.p.send_signal(signal.SIGTERM)
+        r.p.wait(10)
+        for d in ("backups", "recipes", "install", "redist", "updates"):
+            os.makedirs(os.path.join(r.gdir, d, "sub"))
+            with open(os.path.join(r.gdir, d, "sub", "keep.bin"), "wb") as f:
+                f.write(d.encode() * 1000)
+            with open(os.path.join(r.gdir, d, "game.ini"), "w") as f:	# would be a game if scanned
+                f.write("name = %s\nexe = %s\n" % (d.upper(), FAKE))
+        with open(os.path.join(r.gdir, "pkg.ini"), "w") as f:
+            f.write("name = Пакет\nexe = %s\n" % FAKE)
+        target = os.path.join(r.work, "elsewhere")
+        os.makedirs(target)
+        with open(os.path.join(target, "game.ini"), "w") as f:
+            f.write("name = Ссылка\nexe = %s\n" % FAKE)
+        with open(os.path.join(target, "data.bin"), "wb") as f:
+            f.write(b"\1" * 500000)
+        os.symlink("../../elsewhere", os.path.join(r.gdir, "link"))
+        before = snapshot(r.work + "/card"), snapshot(target)
+        r2 = Run.__new__(Run)
+        r2.__dict__.update(r.__dict__)
+        r2.p = subprocess.Popen([BARE_APP, "--platform", pf, "-v"], stdin=subprocess.PIPE,
+                                stdout=open(r.log_path, "w"), stderr=subprocess.STDOUT, env=r.env)
+        time.sleep(2.0)
+        r = r2
+        r.games_cat()
+        time.sleep(3.0)
+        o = r.orders()
+        asked = {}
+        for title in ("Пакет", "Ссылка"):
+            r.ctl("back", 0.8)
+            to_data(r, title)
+            asked[title] = ask_delete_game(r)
+            if asked[title]:		# only a mutant gets here: its Delete pressed
+                r.key("down", 0.3)
+                r.key("a", 3.0)
+            r.key("b", 0.5)
+        log = r.stop()
+        after = snapshot(r.work + "/card"), snapshot(target)
+        shown = titles(o[-1][1]) if o else []
+        expect("guard %s: the card's own directories no games" % tag, sorted(shown) == sorted(
+            ["Альфа", "Бета", "Пакет", "Ссылка"]), shown)
+        expect("guard %s: Пакет and Ссылка have no folder of their own: —" % tag, o and
+               dict(x.rsplit("=", 1) for x in o[-1][1].split(" | ")).get("Пакет") == "\u2014" and
+               dict(x.rsplit("=", 1) for x in o[-1][1].split(" | ")).get("Ссылка") == "\u2014", o[-1:])
+        expect("guard %s: no Delete for them" % tag, not any(asked.values()), asked)
+        expect("guard %s: the card and the link's target byte for byte" % tag, before == after,
+               sorted(set(before[0]) ^ set(after[0]))[:6] or "changed bytes")
+        expect("guard %s: nothing deleted, nothing counted of the card" % tag, "I files: delete: " not in log and
+               not re.search(r"counting .*/games$|counting .*/link$", log, re.M), re.findall(r"counting .*", log))
+    # a real game deleted: only it
+    r = Run("guard-real", {"alpha": ("Альфа", 200000), "beta": ("Бета", 100000)})
+    for d in ("backups", "recipes"):
+        os.makedirs(os.path.join(r.gdir, d))
+        with open(os.path.join(r.gdir, d, "keep.bin"), "wb") as f:
+            f.write(b"k" * 1000)
+    before = snapshot(r.work + "/card")
+    to_data(r, "Альфа")
+    ask_delete_game(r)
+    r.key("down", 0.3)
+    r.key("a", 2.5)
+    r.stop()
+    after = snapshot(r.work + "/card")
+    expect("guard: a game's own folder deleted, nothing else",
+           {k for k in before if k.startswith("games/alpha")} == set(before) - set(after) and
+           all(after[k] == before[k] for k in after), sorted(set(before) - set(after)))
+
+
+def restore_part():
+    """"Restore saved games" in the data mode (Settings > Games > A; round 2's
+    review of run 2, critical: it said "looking for copies..." for ever): the
+    copies listed under it, or "no copies"; B leaves the question"""
+    for copies, pf, lang in ((1, "pc-wide", "ru"), (0, "pc-mem", "en")):
+        tag = "restore-%d-%s" % (copies, lang)
+        work = os.path.join(WORK, tag + "-cmd")
+        shutil.rmtree(work, ignore_errors=True)
+        os.makedirs(work)
+        cmd = os.path.join(work, "backup.sh")
+        with open(cmd, "w") as f:
+            f.write("#!/bin/sh\n[ \"$1\" = copies ] || exit 1\n" + (
+                "printf 'card\\t%s/a.zip\\t4096\\t2026-11-28 10:00\\tauto\\n'\n" % work if copies else "") + "exit 0\n")
+        os.chmod(cmd, 0o755)
+        r = Run(tag, {"alpha": ("Альфа", 1000)}, pf, lang, env={"BARE_APP_BACKUP": cmd})
+        to_data(r, "Альфа")
+        for _ in range(12):
+            if r.where()[1] in ("Восстановить сохранения", "Restore saved games"):
+                break
+            r.key("down", 0.25)
+        on = r.where()[1]
+        r.key("a", 2.5)
+        w = r.where()
+        if copies:
+            r.key("a", 0.8)		# the copy: its question
+            q = r.where()
+            r.key("b", 0.6)		# not restored
+        log = r.stop()
+        expect("restore %s: on the row in the data mode" % tag, on in ("Восстановить сохранения", "Restore saved games"),
+               on)
+        if copies:
+            expect("restore %s: the copy listed, the focus on it" % tag, w[1].startswith("2026-11-28") and
+                   "alpha: 1 copies shown (the data mode)" in log, w)
+            expect("restore %s: its question, B leaves it, nothing restored" % tag, q[2] > 0 and
+                   " restore " not in log, q)
+        else:
+            expect("restore %s: no copies said" % tag, "alpha: 0 copies shown (the data mode)" in log,
+                   re.findall(r"options: .*copies.*", log))
+
+
+def partial_part():
+    """a delete that fails half way (round 2's review of run 2): the game's
+    description (game.ini) goes last, so the game stays in the list and may
+    be deleted again; the window names the file inside the folder"""
+    r = Run("partial", {"a": ("Альфа", 200000), "b": ("Бета", 300000)})
+    locked = os.path.join(r.gdir, "b", "zz", "locked")
+    os.makedirs(locked)
+    open(os.path.join(locked, "x"), "w").close()
+    os.chmod(locked, stat.S_IRUSR | stat.S_IXUSR)
+    try:
+        to_data(r, "Бета")
+        ask_delete_game(r)
+        r.key("down", 0.3)
+        r.key("a", 2.5)
+        log = r.log()
+        r.key("b", 0.5)		# the window
+        r.ctl("back", 0.8)
+        r.games_cat()
+        time.sleep(2.0)
+        o = r.orders()
+        r.stop()
+    finally:
+        os.chmod(locked, stat.S_IRWXU)
+    q = re.findall(r"D dialog: (.*)", log)
+    expect("partial: game.ini still there", os.path.exists(os.path.join(r.gdir, "b", "game.ini")),
+           os.listdir(os.path.join(r.gdir, "b")))
+    expect("partial: the game still listed (deleted again from there)", o and "Бета" in titles(o[-1][1]), o[-1:])
+    expect("partial: the window names the file inside the folder", q and "zz/locked/x" in q[-1], q[-1:])
+
+
+def stale_part():
+    """another writer changed a game while bare_app deleted another (round 2's
+    review of run 2: "Первая = 112 КБ" of 3.1 MB): counted again, not the
+    old size kept"""
+    r = Run("stale", {"a": ("Первая", 100000), "b": ("Вторая", 200000), "c": ("Третья", 300000)})
+    os.makedirs(os.path.join(r.gdir, "a", "sub"))
+    r.games_cat()
+    time.sleep(3.0)
+    r.ctl("back", 0.8)
+    to_data(r, "Третья")
+    with open(os.path.join(r.gdir, "a", "sub", "big.bin"), "wb") as f:	# inside: a's own time stays
+        f.write(b"\1" * 3000000)
+    os.utime(r.stamp, None)		# that writer's stamp
+    ask_delete_game(r)
+    r.key("down", 0.3)
+    r.key("a", 3.0)
+    time.sleep(3.0)
+    o = r.orders()
+    r.stop()
+    sz = dict(x.rsplit("=", 1) for x in o[-1][1].split(" | ")) if o else {}
+    expect("stale: the game another writer changed counted again", sz.get("Первая", "").startswith(("3,", "2,9")),
+           o[-1:])
+
+
+def deleting_power_part():
+    """the power menu while a game is deleted (the coordinator's answer to
+    round 2's review of run 2): turn off refused, said"""
+    r = Run("del-power", {"a": ("Альфа", 1000)}, env={"BARE_APP_SUSPEND": "/bin/true"})
+    big = os.path.join(r.gdir, "a", "many")
+    for s in range(60):
+        os.makedirs(os.path.join(big, "s%02d" % s))
+        for k in range(500):
+            open(os.path.join(big, "s%02d" % s, "f%d" % k), "w").close()
+    to_data(r, "Альфа")
+    ask_delete_game(r)
+    r.key("down", 0.3)
+    r.key("a", 0.2)
+    r.key("power:1800 wait:300", 2.3)		# the menu, held
+    r.key("up wait:150 a", 1.0)			# the last choice: turn off
+    log = r.log()
+    time.sleep(3)
+    r.stop()
+    if "menu: turn off" not in log:
+        expect("deleting, the power menu: nothing chosen (its keys dropped)", "power off" not in log and
+               "going to sleep" not in log, re.findall(r"power: .*", log))
+    else:
+        expect("deleting, the power menu: turn off refused, said", "refused: a game is deleted" in log and
+               "power off" not in log.split("refused: a game is deleted")[-1][:200], re.findall(r"power: .*", log))
+
+
+def many_part():
+    """more games than the list holds (round 2's review of run 2): said in the
+    log, a line at the list's end; the 65th game.ini: said"""
+    games = {"g%02d" % i: ("Game %02d" % i, 10) for i in range(66)}
+    r = Run("many", games, "pc-wide", "en")
+    r.games_cat()
+    time.sleep(2.0)
+    log = r.stop()
+    expect("many: the games left out said", "more than 64 games" in log, re.findall(r"W .*more than.*", log))
+
+
 # ---- the card with the computer ------------------------------------------------------
 
 def usb_part():
@@ -410,7 +636,9 @@ def usb_part():
 
 
 for part in PARTS:
-    {"list": list_part, "cache": cache_part, "delete": delete_part, "usb": usb_part}[part]()
+    {"list": list_part, "cache": cache_part, "delete": delete_part, "usb": usb_part, "guard": guard_part,
+     "restore": restore_part, "partial": partial_part, "stale": stale_part, "power": deleting_power_part,
+     "many": many_part}[part]()
 
 if failures:
     print("\n%d failed:\n  %s" % (len(failures), "\n  ".join(failures)))
