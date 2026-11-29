@@ -144,17 +144,32 @@ static const struct hal_mixer_ops fake_mixer = {
 static atomic_int clicks;
 static int fp_dev;
 
-static void *fp_open(const void *p, int *rate) { (void)p; (void)rate; return &fp_dev; }
+static atomic_int fp_open_now;		/* the device held: opened, not yet closed */
+static atomic_int fp_write_ms;		/* a write takes this long (a click playing) */
+
+static void *fp_open(const void *p, int *rate)
+{
+	(void)p;
+	(void)rate;
+	atomic_fetch_add(&fp_open_now, 1);
+	return &fp_dev;
+}
 static int fp_write(void *h, const int16_t *frames, int count)
 {
 	(void)h;
 	(void)frames;
 	(void)count;
+	if (atomic_load(&fp_write_ms))
+		usleep((useconds_t)atomic_load(&fp_write_ms) * 1000);
 	atomic_fetch_add(&clicks, 1);
 	return 0;
 }
 static void fp_drain(void *h) { (void)h; }
-static void fp_close(void *h) { (void)h; }
+static void fp_close(void *h)
+{
+	(void)h;
+	atomic_fetch_sub(&fp_open_now, 1);
+}
 
 static const struct hal_pcm_ops fake_pcm = {
 	.name = "fake", .open = fp_open, .write = fp_write, .drain = fp_drain, .close = fp_close,
@@ -1172,9 +1187,66 @@ static const step_fn case_no_switch_codec[] = {
 	g_click,
 };
 
+/*
+ * Interface sounds while a game starts and runs (services/sound.c,
+ * sound_quiet()): the device is never held then, so the game opening it
+ * finds it free (2026-11-29: a volume step's click held it for a second
+ * and Syberia, starting, played into the unheard loopback). Through the
+ * real thread with the counting device:
+ *   - a click opens the device and keeps it (a second);
+ *   - sound_quiet(true) returns with it closed, also when called while a
+ *     click is being written;
+ *   - no click opens it while quiet; one after sound_quiet(false) does.
+ */
+static bool wait_clicks(int n, int ms)
+{
+	for (; ms > 0 && atomic_load(&clicks) < n; ms -= 5)
+		usleep(5000);
+	return atomic_load(&clicks) >= n;
+}
+
+static void test_sound_quiet(void)
+{
+	struct platform pf = { .name = "test", .pcm = { &fake_pcm, NULL } };
+	int n;
+
+	atomic_store(&clicks, 0);
+	atomic_store(&fp_open_now, 0);
+	atomic_store(&fp_write_ms, 0);
+	sound_start(&pf);
+	sound_play(SOUND_VOLUME);
+	CHECK(wait_clicks(1, 1000));
+	usleep(50000);
+	CHECK(atomic_load(&fp_open_now) == 1);		/* kept for the next one */
+	sound_quiet(true);
+	CHECK(atomic_load(&fp_open_now) == 0);		/* down when it returns */
+	n = atomic_load(&clicks);
+	sound_play(SOUND_VOLUME);
+	usleep(200000);
+	CHECK(atomic_load(&clicks) == n && atomic_load(&fp_open_now) == 0);
+	sound_quiet(false);
+	sound_play(SOUND_VOLUME);
+	CHECK(wait_clicks(n + 1, 1000));
+	usleep(20000);
+	CHECK(atomic_load(&fp_open_now) == 1);
+	/* quiet while a click is being written: back only once it is down */
+	atomic_store(&fp_write_ms, 150);
+	n = atomic_load(&clicks);
+	sound_play(SOUND_VOLUME);
+	usleep(30000);					/* the write has begun */
+	sound_quiet(true);
+	CHECK(atomic_load(&fp_open_now) == 0);
+	atomic_store(&fp_write_ms, 0);
+	sound_quiet(false);
+	sound_stop();
+	CHECK(atomic_load(&fp_open_now) == 0);
+}
+
 int main(void)
 {
 	char saved[1024];
+
+	test_sound_quiet();
 
 	run_case("volume=40\naudio_out=speaker\n", (struct hal_mixer_state){ .volume = 80, .has_route = true },
 		 NULL, case_old, sizeof(case_old) / sizeof(case_old[0]), saved, sizeof(saved));

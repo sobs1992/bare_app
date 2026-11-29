@@ -496,6 +496,11 @@ void wine_vars(int i, const struct game_env *ge, struct game_vars *env)
 	 * route runs, the device otherwise): winealsa plays to "default"; on
 	 * the loopback a "default" of 10 ms periods (its own queues 85 ms) */
 	game_vars_alsa_default(env, ge->pcm);
+	/* winealsa plays to "default" only and waits while it is busy (Wine
+	 * patch 0037): it took the next card that opened, the loopback, when
+	 * the device was busy for a moment at its start, and played unheard */
+	if (ge->pcm && !strncmp(ge->pcm, "/dev/snd/pcmC", 13))
+		game_vars_add(env, "WINEALSA_DEVICE=default");
 	if (ge->pcm && ge->loop)
 		game_vars_add(env, "ALSA_CONFIG_PATH=%s",
 			      game_setting("BARE_APP_WINE_ALSA", BARE_APP_SHARE_DIR "/wine-alsa.conf"));

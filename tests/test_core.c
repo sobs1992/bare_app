@@ -5659,6 +5659,9 @@ static void wine_sound_vars(int i)
 	d = var_of(&v, "ALSA_PCM_DEVICE");
 	CHECK(c && !strcmp(c, "1") && d && !strcmp(d, "0"));
 	CHECK(var_of(&v, "BARE_APP_WINE_PREFIX") != NULL);	/* the rest as before */
+	/* winealsa: "default" only, waited for while busy (Wine 0037) */
+	c = var_of(&v, "WINEALSA_DEVICE");
+	CHECK(c && !strcmp(c, "default"));
 	/* ...with its "default" of 10 ms periods (data/wine-alsa.conf) */
 	c = var_of(&v, "ALSA_CONFIG_PATH");
 	CHECK(c && strlen(c) > 15 && !strcmp(c + strlen(c) - 15, "/wine-alsa.conf"));
@@ -5672,6 +5675,8 @@ static void wine_sound_vars(int i)
 	wine_vars(i, &dev, &v);		/* it does not: the device, as "default" was */
 	c = var_of(&v, "ALSA_CARD");
 	CHECK(c && !strcmp(c, "0"));
+	c = var_of(&v, "WINEALSA_DEVICE");
+	CHECK(c && !strcmp(c, "default"));
 	CHECK(!var_of(&v, "ALSA_CONFIG_PATH"));		/* alsa-lib's own configuration */
 	memset(&v, 0, sizeof(v));
 	wine_vars(i, &odd, &v);
@@ -5681,10 +5686,11 @@ static void wine_sound_vars(int i)
 	memset(&v, 0, sizeof(v));
 	wine_vars(i, &none, &v);	/* no sound device: nothing of ALSA */
 	CHECK(!var_of(&v, "ALSA_CARD") && !var_of(&v, "ALSA_PCM_DEVICE") && !var_of(&v, "ALSA_CONFIG_PATH"));
+	CHECK(!var_of(&v, "WINEALSA_DEVICE"));
 	CHECK(var_of(&v, "BARE_APP_WINE_PREFIX") != NULL);
 	memset(&v, 0, sizeof(v));
 	wine_vars(i, &bad, &v);		/* no ALSA node */
-	CHECK(!var_of(&v, "ALSA_CARD") && !var_of(&v, "ALSA_PCM_DEVICE"));
+	CHECK(!var_of(&v, "ALSA_CARD") && !var_of(&v, "ALSA_PCM_DEVICE") && !var_of(&v, "WINEALSA_DEVICE"));
 }
 
 static void test_ini_layer(void)

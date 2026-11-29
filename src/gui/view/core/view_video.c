@@ -19,6 +19,7 @@
 #include "media/mailbox.h"
 #include "media/shot.h"
 #include "media/testpattern.h"
+#include "services/services.h"
 #ifdef CONFIG_STREAM
 #include "stream/session.h"
 #include "stream/stream.h"
@@ -218,6 +219,11 @@ static void game_active(void)
 	if (top != gpu_top) {
 		gpu_top = top;
 		gui_action_post(ACT_GPU_TOP, top);
+	}
+	/* the game has ended: interface sounds again */
+	if (!vcore.video_game && vcore.sound_quiet) {
+		vcore.sound_quiet = false;
+		sound_quiet(false);
 	}
 #ifdef CONFIG_AUDIO_ROUTE
 	/* a game that played into the loopback has ended: the route may go */
@@ -766,9 +772,17 @@ int view_video_set(enum video_source src)
 		fb = hal_layer_acquire(l);
 		env.width = fb->width;
 		env.height = fb->height;
+		/* the sound device is the game's from now until it ends: an
+		 * interface sound still holding it (a volume step's, kept a
+		 * second) made a Windows game play into the loopback, unheard */
+		sound_quiet(true);
+		vcore.sound_quiet = true;
 		vcore.video_game = vcore.game_sel.def->start(vcore.game_sel.entry, &env);
-		if (!vcore.video_game)
+		if (!vcore.video_game) {
+			sound_quiet(false);
+			vcore.sound_quiet = false;
 			return -1;
+		}
 #ifdef CONFIG_AUDIO_ROUTE
 		/* it plays into the loopback: the route runs until it ends */
 		if (env.pcm && env.pcm == vcore.route_play && !vcore.route_game)

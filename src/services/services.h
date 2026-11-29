@@ -39,6 +39,10 @@ enum sound_id { SOUND_VOLUME };
 int sound_start(const struct platform *pf);
 void sound_stop(void);
 void sound_play(enum sound_id id);	/* control thread */
+/* on: a game starts or runs, it plays to the device: no sound is played
+ * and the device is put down (returns once it is: any thread); off: the
+ * game has ended */
+void sound_quiet(bool on);
 
 /*
  * Wi-Fi (services/wifi.c): reaches the platform's daemon whenever it is

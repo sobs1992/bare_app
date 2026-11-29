@@ -11,6 +11,12 @@
  * stream that way. There the device is closed after each sound: a game
  * started right after one would get another substream of the loopback,
  * which nobody listens to.
+ *
+ * While a game starts and runs (sound_quiet()) none is played and the
+ * device is not held: the game plays to it. A sound's device kept open
+ * for a second made a Windows game starting then find it busy and play
+ * into the loopback, which nobody listened to (silent until restarted;
+ * Syberia, 2026-11-29).
  */
 #include <errno.h>
 #include <math.h>
@@ -38,9 +44,12 @@ static struct {
 	pthread_t thread;
 	pthread_mutex_t lock;
 	pthread_cond_t cond;
+	pthread_cond_t idle;	/* the player put the device down (sound_quiet()) */
 	int pending;		/* enum sound_id, -1 none */
 	bool quit, running;
-} so = { .lock = PTHREAD_MUTEX_INITIALIZER, .pending = -1 };
+	bool quiet;		/* a game starts or runs: no sound, no device */
+	bool busy;		/* the player has the device open or is playing */
+} so = { .lock = PTHREAD_MUTEX_INITIALIZER, .idle = PTHREAD_COND_INITIALIZER, .pending = -1 };
 
 /* Volume click: a short 880 Hz tone with soft edges */
 static void play_click(void *h, int rate, bool fresh)
@@ -91,6 +100,20 @@ static void *player(void *ud)
 	(void)ud;
 	pthread_mutex_lock(&so.lock);
 	while (!so.quit) {
+		if (so.quiet) {
+			so.pending = -1;
+			if (h) {
+				pthread_mutex_unlock(&so.lock);
+				so.ops->close(h);
+				h = NULL;
+				pthread_mutex_lock(&so.lock);
+			}
+			so.busy = false;
+			pthread_cond_broadcast(&so.idle);
+			if (so.quiet && !so.quit)
+				pthread_cond_wait(&so.cond, &so.lock);
+			continue;
+		}
 		if (so.pending < 0) {
 			if (!h) {
 				pthread_cond_wait(&so.cond, &so.lock);
@@ -102,11 +125,13 @@ static void *player(void *ud)
 			    so.pending < 0) {
 				so.ops->close(h);
 				h = NULL;
+				so.busy = false;
 			}
 			continue;
 		}
 		id = so.pending;
 		so.pending = -1;
+		so.busy = true;
 		pthread_mutex_unlock(&so.lock);
 		fresh = !h;
 		if (!h)
@@ -118,7 +143,10 @@ static void *player(void *ud)
 			h = NULL;
 		}
 		pthread_mutex_lock(&so.lock);
+		so.busy = h != NULL;
 	}
+	so.busy = false;
+	pthread_cond_broadcast(&so.idle);
 	pthread_mutex_unlock(&so.lock);
 	if (h)
 		so.ops->close(h);
@@ -162,11 +190,30 @@ void sound_stop(void)
 	so.ops = NULL;
 }
 
+void sound_quiet(bool on)
+{
+	if (!so.running)
+		return;
+	pthread_mutex_lock(&so.lock);
+	so.quiet = on;
+	if (on)
+		so.pending = -1;
+	pthread_cond_signal(&so.cond);
+	/* back once the device is down: the game may open it next */
+	while (on && so.busy)
+		pthread_cond_wait(&so.idle, &so.lock);
+	pthread_mutex_unlock(&so.lock);
+}
+
 void sound_play(enum sound_id id)
 {
 	if (!so.running)
 		return;
 	pthread_mutex_lock(&so.lock);
+	if (so.quiet) {
+		pthread_mutex_unlock(&so.lock);
+		return;		/* a game has the device */
+	}
 	so.pending = id;
 	pthread_cond_signal(&so.cond);
 	pthread_mutex_unlock(&so.lock);

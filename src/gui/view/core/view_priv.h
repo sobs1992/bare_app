@@ -93,6 +93,7 @@ struct view_state {
 	struct ml_timer *stream_tick;	/* composes a frame for the stream */
 	bool stream_watched;		/* at the frame rate: somebody plays */
 #endif
+	bool sound_quiet;		/* sound_quiet(true) for the game running */
 #ifdef CONFIG_AUDIO_ROUTE
 	char route_play[32];		/* the loopback games play into */
 	bool route_game;		/* the game running plays there */
