@@ -78,6 +78,20 @@ static bool press_up(struct update *u, lv_obj_t *r)
 	return ui_press_up(&u->press, r, row_key(u, r, key, sizeof(key)), "update");
 }
 
+/* A note's height in whole half rows (round 4: a step onto the last row
+ * moves the window as any step; a note out of the grid left part of itself
+ * empty at the top, as the options' notes did in round 3's review) */
+static void note_fit(lv_obj_t *label)
+{
+	int32_t unit = ui_caption_h(), h;
+
+	lv_obj_set_height(label, LV_SIZE_CONTENT);
+	lv_obj_update_layout(label);
+	h = lv_obj_get_height(label);
+	if (unit > 0 && h % unit)
+		lv_obj_set_height(label, (h + unit - 1) / unit * unit);
+}
+
 static lv_obj_t *note(lv_obj_t *parent, const char *text, lv_color_t color)
 {
 	lv_obj_t *label = lv_label_create(parent);
@@ -87,6 +101,7 @@ static lv_obj_t *note(lv_obj_t *parent, const char *text, lv_color_t color)
 	lv_obj_set_style_text_color(label, color, 0);
 	lv_obj_set_style_pad_ver(label, ui_cell() / 2, 0);
 	lv_label_set_text(label, text);
+	note_fit(label);
 	return label;
 }
 
@@ -192,6 +207,7 @@ static void show_progress(struct update *u, const struct gui_ctx *c)
 	if (c->update.percent >= 0 && n > 0 && (size_t)n < sizeof(text))
 		snprintf(text + n, sizeof(text) - (size_t)n, " %d%%", c->update.percent);
 	ui_set_text(u->progress, text);
+	note_fit(u->progress);
 }
 
 /* The row in focus where it is seen: its group gave it the focus when it

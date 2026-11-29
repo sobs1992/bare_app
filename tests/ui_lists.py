@@ -97,6 +97,33 @@ def games40():
             f.write(b"\0" * (4096 * (i + 1)))
 
 
+def update_env():
+    """the update screen's made-up A/B (as tests/ui_rows.py's): slot a runs
+    1.0, b holds 0.9 (the spare), three update files"""
+    import io
+    import tarfile
+    d = os.path.join(WORK, "update-bin")
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(os.path.join(d, "upd"))
+    ab, su, rel = (os.path.join(d, n) for n in ("ab-state", "system-update", "sdk-release"))
+    with open(ab, "w") as f:
+        f.write('#!/bin/sh\ncase "$1" in version) [ "$2" = a ] && echo 1.0 || echo 0.9;; *) echo running=a;; esac\n')
+    with open(su, "w") as f:
+        f.write('#!/bin/sh\nexit 0\n')
+    for x in (ab, su):
+        os.chmod(x, 0o755)
+    with open(rel, "w") as f:
+        f.write("FIRMWARE=test\n")
+    for version in ("2.0", "3.0", "4.0"):
+        ini = ("FIRMWARE=test\nVERSION=%s\n" % version).encode()
+        with tarfile.open(os.path.join(d, "upd", "u-%s.upd" % version), "w", format=tarfile.USTAR_FORMAT) as t:
+            info = tarfile.TarInfo("update.ini")
+            info.size = len(ini)
+            t.addfile(info, io.BytesIO(ini))
+    return {"BARE_APP_AB_STATE": ab, "BARE_APP_SYSTEM_UPDATE": su, "BARE_APP_SDK_RELEASE": rel,
+            "BARE_APP_UPDATE_DIRS": os.path.join(d, "upd")}
+
+
 def keys(word, n):
     return " ".join("%s wait:120" % word for _ in range(n))
 
@@ -362,6 +389,10 @@ for pf in PLATFORMS:
                                                  keys("down", 12), keys("up", 12)], not big)
     scene(pf, "memory calibration", "memcal", [("ctl", "open memcal"), keys("down", 6), keys("up", 6)], False)
     scene(pf, "update", "update", [("ctl", "open update"), keys("down", 6), keys("up", 6)], False)
+    # round 4: files to install and the spare system (the last row to focus
+    # under notes and versions: its step is a step, measured)
+    scene(pf, "update, files and the spare", "update", [("ctl", "open update"), ("sleep", 1.0), keys("down", 6),
+                                                         keys("up", 6)], False, update_env())
     scene(pf, "install", "install", [("ctl", "open install"), keys("down", 6)], False)
     scene(pf, "the device in a browser", "web", [("ctl", "open web"), keys("down", 6), keys("up", 6)], False)
     # all its rows (round 2's R5: the mode, the PIN, Wi-Fi, the cable, the server)
