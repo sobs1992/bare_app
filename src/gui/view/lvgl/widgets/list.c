@@ -827,7 +827,7 @@ static bool one_step(const struct win *w, int p, int f)
  * k: by no more than the row with its caption, or than the least move in
  * that direction showing it whole (rows of other heights may leave more),
  * the row then at the window's edge it went towards (a caption above it
- * may be seen with it). The problems found.
+ * may be seen with it, the next row's caption under it). The problems found.
  */
 static int check_step(const struct win *w, int k0, int k, int dir, int f)
 {
@@ -846,10 +846,14 @@ static int check_step(const struct win *w, int k0, int k, int dir, int f)
 		     name_of(w->rows[f].obj), (int)moved, (int)row, (int)least);
 		problems++;
 	}
-	if (dir > 0 && f + 1 < w->n && whole_at(w, f + 1, k)) {
+	/* under it: the next row to focus not seen (its caption may be: the
+	 * room left is less than a row) */
+	for (j = f + 1; j < w->n && !w->rows[j].focusable; j++)
+		;
+	if (dir > 0 && j < w->n && whole_at(w, j, k)) {
 		LOGW(TAG, "screen %d: list \"%s\": after a step down \"%s\" is not at the window's bottom (\"%s\" "
 		     "under it)", screens_shown(), name_of(w->rows[0].obj), name_of(w->rows[f].obj),
-		     name_of(w->rows[f + 1].obj));
+		     name_of(w->rows[j].obj));
 		problems++;
 	}
 	if (dir < 0 && cap < f && !whole_at(w, cap, k) && w->rows[f].b - w->rows[cap].t <= w->h + w->pt + w->pb) {
