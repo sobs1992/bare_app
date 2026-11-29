@@ -6,14 +6,15 @@
  * a row each, its own icon each:
  *
  *   Cancel     the focus is here at first: nothing done
- *   Lock       the lock screen now (the one after the screen went dark)
  *   Sleep      what a short press of the power key does (where the
  *              platform can sleep)
  *   Restart    the platform's reboot
  *   Turn off   the platform's poweroff
  *   Quit       a PC's, without reboot and poweroff: the application ends
  *
- * A choice the platform has not got is left out. Up and Down go along
+ * A choice the platform has not got is left out. No Lock (round 4, the
+ * user's word): the lock screen comes after the screen went dark (a short
+ * press of the power key, view_input.c). Up and Down go along
  * them (its own focus group, round), A picks one, B or the power key
  * close it ("B Close, A Choose"). It goes by itself when the screen changes
  * (screens.c): what had the keys before gets them back.
@@ -28,7 +29,7 @@
 /* the choices' icons, one above the other */
 #define ICON_X (ui_cell() / 2)
 
-enum choice { P_CANCEL, P_LOCK, P_SLEEP, P_RESTART, P_OFF, P_QUIT, P_COUNT };
+enum choice { P_CANCEL, P_SLEEP, P_RESTART, P_OFF, P_QUIT, P_COUNT };
 
 struct power {
 	lv_obj_t *root;
@@ -54,7 +55,7 @@ static void on_click(lv_event_t *e)
 {
 	enum choice c = (enum choice)(intptr_t)lv_event_get_user_data(e);
 
-	LOGI("power", "menu: %s", c == P_CANCEL ? "cancel" : c == P_LOCK ? "lock" : c == P_SLEEP ? "sleep"
+	LOGI("power", "menu: %s", c == P_CANCEL ? "cancel" : c == P_SLEEP ? "sleep"
 		 : c == P_RESTART ? "restart" : c == P_OFF ? "turn off" : "quit");
 	close_from_event();
 	/* the games card with the computer: not asleep, off or restarted under
@@ -75,9 +76,6 @@ static void on_click(lv_event_t *e)
 	}
 #endif
 	switch (c) {
-	case P_LOCK:
-		view_lock();
-		break;
 	case P_SLEEP:
 		view_power_sleep();
 		break;
@@ -154,8 +152,6 @@ static void *power_init(lv_obj_t *parent, lv_obj_t **root)
 	lv_obj_center(box);
 
 	cancel = choice_new(p, box, P_CANCEL, LV_SYMBOL_CLOSE, S_CANCEL);
-	if (view_can_lock())
-		choice_new(p, box, P_LOCK, UI_SYMBOL_LOCK, S_POWER_LOCK);
 	/* sleep is a short press of the power key: there with a suspend command
 	 * (the screen goes dark anyway) */
 	if (pf && pf->suspend)

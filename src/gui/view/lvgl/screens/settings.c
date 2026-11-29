@@ -46,7 +46,7 @@
  *             stress test (a game: starts it; a game minimised is closed
  *             first if the player says so); at the end what the device is:
  *             "System update" if the platform has A/B slots (CTX_UPDATE:
- *             opens its screen), device, platform (CTX_SYSTEM)
+ *             opens its screen), the device (CTX_SYSTEM: its model)
  *
  * The rows say what they are (widget.h, ui_row_kind): a value that A, Left
  * or Right change, or a screen A opens ("›" after it), in blue; information
@@ -87,7 +87,7 @@
 enum row_id {
 	R_BRIGHTNESS, R_AUTO_SLEEP, R_VOLUME, R_OUTPUT, R_WIFI, R_IP, R_STREAM, R_STREAM_URL, R_BT, R_BT_ADAPTER,
 	R_PAD_TRIGGERS, R_MOTION, R_LANG, R_CLOCK,
-	R_HIBERNATE, R_LOCK, R_GPU, R_DEVICE, R_PLATFORM, R_UPDATE, R_MEMCAL, R_REPORT, R_AUTOBACKUP, R_WEB, R_BATTERY, R_CHARGE, R_INPUT_TEST, R_BENCH,
+	R_HIBERNATE, R_LOCK, R_GPU, R_DEVICE, R_UPDATE, R_MEMCAL, R_REPORT, R_AUTOBACKUP, R_WEB, R_BATTERY, R_CHARGE, R_INPUT_TEST, R_BENCH,
 	R_COUNT
 };
 
@@ -269,6 +269,21 @@ static void link_fit(struct row *r)
 	if (r->arrow)
 		lv_text_get_size(&arrow, LV_SYMBOL_RIGHT, UI_FONT_MID, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
 	own_line = name.x + arrow.x + LV_MIN(value.x, LINK_MIN_PX) > w;
+	if (value.x <= LINK_MIN_PX) {
+		/* a short value (a switch's "On", a link's bare "›"): on the name's
+		 * line, the name with dots if it must (round 4: "The device in a
+		 * browser" and "Automatic copies of saves" on 480x320 were 1.5 rows
+		 * high, a step past them left that much empty) */
+		int32_t cw = lv_obj_get_content_width(r->obj);	/* laid out: the row's own */
+		int32_t room = (cw > 0 ? LV_MIN(cw, w) : w) - value.x - arrow.x - 3 * lv_obj_get_style_pad_column(r->obj, 0);
+
+		if (room >= w / 2) {
+			own_line = false;
+			lv_label_set_long_mode(r->name, LV_LABEL_LONG_MODE_DOTS);
+			lv_obj_set_width(r->name, name.x > room ? room : LV_SIZE_CONTENT);
+			lv_obj_set_height(r->name, lv_font_get_line_height(UI_FONT_MID));
+		}
+	}
 	if (own_line != lv_obj_is_flex_in_new_track(r->value))
 		lv_obj_set_flex_in_new_track(r->value, own_line);
 }
@@ -287,9 +302,9 @@ static void value_fit(struct row *r)
 	int32_t w = lv_obj_get_content_width(r->obj), rest;
 	lv_point_t name, value;
 
-	if (!r->obj || r->kind == ROW_LINK || r->kind == ROW_SLIDER)
+	if (!r->obj || r->kind == ROW_SLIDER)
 		return;		/* a slider's value: on its line, as wide as "100%" (ui_row_slider()) */
-	if (r->kind == ROW_CHOICE || r->kind == ROW_CLOCK) {
+	if (r->kind == ROW_LINK || r->kind == ROW_CHOICE || r->kind == ROW_CLOCK) {
 		link_fit(r);
 		return;
 	}
@@ -323,12 +338,14 @@ static void values_fit(struct settings *s)
 		if (s->rows[i].obj && s->rows[i].value)
 			value_fit(&s->rows[i]);
 	/* information in whole half rows (round 3's review: the panel on the
-	 * grid of ui_row_h(), a step leaves nothing of a row empty) */
+	 * grid of ui_row_h(), a step leaves nothing of a row empty); so is a
+	 * row whose value went under its name (round 4: "The device in a
+	 * browser" and its "›" on 480x320 broke the grid of System) */
 	for (int i = 0; i < R_COUNT; i++) {
 		lv_obj_t *o = s->rows[i].obj;
 		int32_t h;
 
-		if (!o || s->rows[i].kind != ROW_INFO)
+		if (!o || s->rows[i].kind == ROW_SLIDER)
 			continue;
 		lv_obj_set_height(o, LV_SIZE_CONTENT);
 		lv_obj_update_layout(o);
@@ -550,9 +567,10 @@ static void row_hints(struct row *r)
 		footer_set(r->s->footer, "B", back, NULL);
 }
 
-/* The panel is a list (ui_list()): it brings the row in whole itself, the
- * first and the last one to focus with the information rows before and
- * after them (device, platform) */
+/* The panel is a list (ui_list()): it brings the row in whole itself, a
+ * step by as little as it takes; Down on the last row to focus scrolls the
+ * information under it (the device) in a row a press, Up on the first the
+ * same above it (round 4) */
 static void on_row_focused(lv_event_t *e)
 {
 	row_hints(lv_event_get_user_data(e));
@@ -791,7 +809,8 @@ static void build_devices(struct settings *s)
  * What is changed first (the language, the date and time, the switches),
  * then the GPU's clock with the memory calibration under it, the device in
  * a browser, the saves and the reports, and at the end what the device is:
- * the system's update, the device, the platform.
+ * the system's update, the device (round 4: no platform row, the user's
+ * word).
  */
 static void build_system(struct settings *s)
 {
@@ -825,7 +844,6 @@ static void build_system(struct settings *s)
 	if (c && c->update.available)
 		row_new(s, R_UPDATE, ROW_LINK, S_UPDATE);
 	row_new(s, R_DEVICE, ROW_INFO, S_DEVICE);
-	row_new(s, R_PLATFORM, ROW_INFO, S_PLATFORM);
 }
 
 #ifdef HAVE_GAMES_LIST
@@ -1227,7 +1245,6 @@ static void update_system(struct settings *s, const struct gui_ctx *c)
 		update_gpu(s, c);
 	lv_obj_set_hidden(s->rows[R_DEVICE].obj, !c->system.model[0]);
 	ui_set_text(s->rows[R_DEVICE].value, c->system.model);
-	ui_set_text(s->rows[R_PLATFORM].value, c->system.platform);
 }
 
 /* The level (none without a battery), the charge limit */
@@ -1320,7 +1337,7 @@ static void settings_update(void *self, const struct gui_ctx *c, uint32_t change
 	if ((changed & CTX_BT) && s->rows[R_BT].obj)
 		update_bluetooth(s, c);
 #endif
-	if ((changed & (CTX_SYSTEM | CTX_SETTINGS)) && s->rows[R_PLATFORM].obj)
+	if ((changed & (CTX_SYSTEM | CTX_SETTINGS)) && s->rows[R_DEVICE].obj)
 		update_system(s, c);
 	if ((changed & (CTX_SYSTEM | CTX_POWER)) && s->rows[R_BATTERY].obj)
 		update_battery(s, c);

@@ -100,11 +100,6 @@ void view_power_off(bool restart);
 void view_power_menu(void);
 /* The lock screen is up: the next presses of one button unlock it */
 bool view_locked(void);
-/* The power menu's Lock (round 2's R2): the lock screen now, the screen on
- * (the game in front paused until it is unlocked); view_can_lock(): the
- * backend has one */
-void view_lock(void);
-bool view_can_lock(void);
 
 /* Volume keys (and what a game uses instead) change the volume this much */
 #define VIEW_VOLUME_STEP 5	/* percent */

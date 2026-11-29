@@ -51,7 +51,8 @@ TABLE = [
     # only setting, "Controls at the start", removed on purpose (round 2's R10)
     ("Games", []),
     ("Battery", []),
-    ("System", ["Language", "Date and time", "Stress test", "Platform"]),
+    # no "Platform" (round 4, the user's word); "Device" hidden without a model (the simulator)
+    ("System", ["Language", "Date and time", "Stress test"]),
 ]
 
 

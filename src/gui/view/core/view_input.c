@@ -231,20 +231,6 @@ void view_screen_on(void)
 	}
 }
 
-void view_lock(void)
-{
-	if (!vcore.be->lock_show || vcore.locked || vcore.screen_off || vcore.asleep || vcore.quit_sent)
-		return;
-	menus_away();
-	view_video_hold(true);	/* the game in front waits, as with the screen dark */
-	lock_now();
-}
-
-bool view_can_lock(void)
-{
-	return vcore.be->lock_show != NULL;
-}
-
 bool view_locked(void)
 {
 	return vcore.locked;

@@ -3,12 +3,14 @@
 The power menu and the lock screen (round 2's R2, R3), through the real
 entry (the power key by the input script):
 
-  menu        held 1.8 s: the rows (no title: none in the code any more) Cancel, Lock, (Sleep, Restart where
-              the platform has them), Turn off / Quit (a PC's: no poweroff),
+  menu        held 1.8 s: the rows (no title: none in the code any more) Cancel, (Sleep, Restart where
+              the platform has them), Turn off / Quit (a PC's: no poweroff); no Lock (round 4, the user's
+              word: the lock screen comes after a short press only),
               the focus on Cancel; B closes it, A on Cancel closes it, nothing
               done either way; its footer "B Close, A Choose"
-  lock        Lock (down, A): the lock screen at once, the screen on; three
-              presses of A unlock it
+  lock        the menu's second row is not Lock and B on it locks nothing; the
+              lock's one way, a short press (dark, locked) and another (on,
+              locked): three presses of A unlock it
   dark        a short press with the lock screen on (the default): locked, a
               frame of it drawn, only then dark; a press: on, locked already
               (never locked after it came on: nothing else was on the display
@@ -97,7 +99,7 @@ def menu():
             tag = "menu-%s-%s" % (pf, lang)
             log = run(tag, [HOLD, ("ctl", "where"), "b wait:400", HOLD, "a wait:400"], pf=pf, lang=lang)
             first = rows(log)[:len(rows(log)) // 2]
-            want = ["Cancel", "Lock", "Quit"] if lang == "en" else ["Отмена", "Заблокировать", "Выход"]
+            want = ["Cancel", "Quit"] if lang == "en" else ["Отмена", "Выход"]
             expect("%s: rows %s" % (tag, " / ".join(want)), first == want, str(first))
             w = re.findall(r'I where: .*focus \S+ "(.*?)"', log)
             expect("%s: the focus on Cancel" % tag, w and w[0] == want[0], str(w))
@@ -109,10 +111,17 @@ def menu():
 
 
 def lock():
-    log = run("lock", [HOLD, "down wait:300 a wait:600", "a wait:200 a wait:200 a wait:600"])
-    expect("lock: Lock locks with the screen on", "power: menu: lock" in log and "] I view: locked" in log and
-           "screen-off" not in log, str(re.findall(r"view: .*lock.*|screen-off.*", log)))
-    expect("lock: three presses of A unlock it", "] I view: unlocked" in log, "not unlocked")
+    log = run("lock", [HOLD, "down wait:300", ("ctl", "where"), "b wait:400", "power wait:800", "power wait:800",
+                       "a wait:200 a wait:200 a wait:600"])
+    w = re.findall(r'I where: .*focus \S+ "(.*?)"', log)
+    i_locked = log.find("] I view: locked")
+    expect("lock: no Lock in the power menu", "Lock" not in rows(log) and w and w[0] == "Quit" and
+           "power: menu: lock" not in log, "%s %s" % (rows(log), w))
+    expect("lock: B closes the menu, nothing chosen, locked only by the short press",
+           "power: menu: " not in log and log.find("the screen goes dark") > i_locked > log.find("I where:"),
+           str(re.findall(r"view: .*lock.*|power: menu: .*", log)))
+    expect("lock: a short press locks, three presses of A unlock it", "the screen goes dark (locked)" in log and
+           "] I view: unlocked" in log, str(re.findall(r"view: .*", log)))
 
 
 def dark():
