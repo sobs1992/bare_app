@@ -30,7 +30,8 @@ struct dialog {
 };
 
 static int open_dialogs;	/* ui_dialog_open() */
-static char asking[200];	/* the last question's first line (the FIFO's "where") */
+#define ASKING_MAX 120
+static char asking[ASKING_MAX + 1];	/* the last question's first line (the FIFO's "where") */
 
 bool ui_dialog_open(void)
 {
@@ -123,7 +124,18 @@ static struct dialog *confirm(lv_obj_t *scr, const char *text, const char *code,
 		return NULL;
 	/* tests: the question asked (its first line) */
 	LOGD("dialog", "%.*s / %s", (int)strcspn(text, "\n"), text, ok ? ok : no ? no : tr(S_CANCEL));
-	snprintf(asking, sizeof(asking), "%.*s", (int)strcspn(text, "\n"), text);
+	{
+		/* its first line, at most ASKING_MAX bytes (the log's line holds it
+		 * whole), cut between two letters, never inside one (UTF-8) */
+		size_t n = strcspn(text, "\n");
+
+		if (n > ASKING_MAX) {
+			n = ASKING_MAX;
+			while (n > 0 && ((unsigned char)text[n] & 0xc0) == 0x80)
+				n--;
+		}
+		snprintf(asking, sizeof(asking), "%.*s", (int)n, text);
+	}
 	open_dialogs++;
 	d->on_ok = on_ok_cb;
 	d->on_cancel = on_cancel_cb;
