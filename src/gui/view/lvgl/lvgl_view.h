@@ -45,6 +45,21 @@ int32_t ui_edge(void);		/* left and right of the header and the footer: near the
 int32_t ui_header_h(void);
 int32_t footer_height(void);
 void ui_body_area(lv_area_t *a);	/* between them, half a cell off each */
+/* A list's row (console_row(): one line in the middle font) and a group's
+ * caption, half of it (round 3's review: a list whose rows are whole half
+ * rows scrolls by a row, a caption with its first row, nothing left empty
+ * under the row stepped to). A row is even: 64 px on 854x480, 46 on 480x320 */
+int32_t ui_row_h(void);
+int32_t ui_caption_h(void);
+/* A list's row that is a caption or information (not an item): it goes
+ * with the row under it (console_row_info() and ui_group_create() call it) */
+void ui_list_caption(lv_obj_t *row);
+/* The cursor of a list the screen draws itself (ui_list_bar()): the check
+ * measures its steps */
+void ui_list_cursor(lv_obj_t *host, int cursor);
+/* The check (BARE_APP_UI_CHECK): every list's state before a key, so that
+ * its step is measured against it */
+void ui_list_before_key(void);
 /* X as an LVGL key (LV_EVENT_KEY on the focused object); beyond Unicode, so
  * nothing types it */
 #define UI_LV_KEY_ALT 0x110000u

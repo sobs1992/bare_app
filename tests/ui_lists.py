@@ -40,7 +40,10 @@ SCREEN = {"home": 0, "input": 1, "settings": 2, "game": 4, "wifi": 5, "controls"
           "install": 18, "memcal": 19, "web": 20}
 CHECK = re.compile(r"\] I ui-check: screen (-?\d+): (\d+) lists, (\d+) rows, (\d+) bars, (\d+) problems")
 PROBLEM = re.compile(r"\] W ui-check: (.*)")
+STEP = re.compile(r"\] D ui-check: screen -?\d+: (?:list .*: a step (?:down|up)(?: to .*)?, the window moved (-?\d+) px|"
+                  r"rows of the screen's own: a step (?:down|up), moved (-?\d+) rows)")
 failures = []
+totals = [0, 0, 0]	# steps, moves, problems
 
 
 def setup():
@@ -213,8 +216,18 @@ def one(platform, lang, name, screen, steps, bar, env=None, cats_all=False):
     problems = PROBLEM.findall(log)
     bars = max((int(m.group(4)) for m in checks), default=0)
     rows = max((int(m.group(3)) for m in checks), default=0)
-    print("%s %-28s %3d checks, up to %3d rows, bar %s, %d problems" %
-          (platform_lang, name, len(checks), rows, "seen" if bars else "never", len(problems)))
+    # round 3's review: every step of the arrows measured (list.c logs each
+    # one it checked: its list's, or the rows of a screen's own), so "0
+    # problems" is a count of steps, the window's moves among them
+    steps = [a or b for a, b in STEP.findall(log)]
+    moves = sum(1 for m in steps if int(m) != 0)
+    print("%s %-28s %3d checks, up to %3d rows, bar %s, %4d steps, %3d moves, %d problems" %
+          (platform_lang, name, len(checks), rows, "seen" if bars else "never", len(steps), moves, len(problems)))
+    totals[0] += len(steps)
+    totals[1] += moves
+    totals[2] += len(problems)
+    if bar and not steps:
+        failures.append("%s %s: the list is longer than its window, no step measured" % (platform_lang, name))
     for p in sorted(set(problems)):
         failures.append("%s %s: %s" % (platform_lang, name, p))
     if not checks or not any(int(m.group(2)) for m in checks):
@@ -289,7 +302,7 @@ for pf in PLATFORMS:
                                                        "down wait:200 x wait:400", keys("down", 12),
                                                        keys("up", 12), "b wait:300"], True)
     scene(pf, "tasks", "tasks", [("ctl", "open tasks"), ("sleep", 1.5), keys("down", 40), "x wait:600",
-                                 keys("down", 20), keys("up", 20)], True)
+                                 keys("down", 20), keys("up", 60)], True)
     # the settings' list of games (round 2's run 2): 40 games with long names, the
     # space rows, sizes coming one by one, down to the end and back; a game's data
     GAMES40 = {"BARE_APP_NATIVE_DIRS": os.path.join(WORK, "games40"), "BARE_APP_CARD_DIR": WORK,
@@ -303,6 +316,12 @@ for pf in PLATFORMS:
     scene(pf, "settings, the games, the user's path", "settings",
           [("ctl", "open settings"), keys("down", 5), "right wait:300", ("sleep", 3.0), keys("down", 4),
            keys("up", 4), keys("down", 4)], True, GAMES40)
+    # the review: the sizes come (and the list is put in order by size once)
+    # while the arrows go: a reorder is not a step's move (no false alarm)
+    scene(pf, "settings, the games, sizes during steps", "settings",
+          [("ctl", "open settings"), keys("down", 5), "right wait:300", keys("down", 8), keys("up", 8),
+           keys("down", 8), keys("up", 8), keys("down", 8), keys("up", 8)], True,
+          dict(GAMES40, BARE_APP_GAMES_COUNT_GAP_MS="150"))
     scene(pf, "a game's data", "options",
           [("ctl", "open settings"), keys("down", 5), "right wait:300", keys("down", 3), "a wait:900",
            keys("down", 6), keys("up", 6)], False, GAMES40)
@@ -328,12 +347,13 @@ for pf in PLATFORMS:
     scene(pf, "the device in a browser, its server", "web", [("ctl", "open web"), keys("down", 6), keys("up", 6)],
           False, WEB)
     scene(pf, "battery, usage", "battery", [("ctl", "open battery"), "r1 wait:200 r1 wait:200",
-                                            keys("down", 10), keys("up", 10)], False)
+                                            keys("down", 30), keys("up", 30)], False)
     # Settings > Devices (Wi-Fi, Bluetooth, Screen, Sound above it): the
     # motion sensor, its second row
     scene(pf, "motion sensor", "motion", [("ctl", "open settings"), keys("down", 4), "right wait:200",
                                           keys("down", 1), "a wait:600", keys("down", 4), keys("up", 4)], False)
 
+print("TOTAL %d steps, %d moves of the window, %d problems" % tuple(totals))
 if not os.environ.get("UI_LISTS_KEEP"):
     shutil.rmtree(WORK, ignore_errors=True)
 if failures:

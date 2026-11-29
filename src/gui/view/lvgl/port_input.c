@@ -147,6 +147,7 @@ bool port_input_key(enum ui_key key, bool pressed, bool repeat)
 	/* a key whose release went elsewhere (B of a question that gave the
 	 * gamepad back to a game): let go first, or this press is lost; let go
 	 * quietly (LVGL skips the release it waits for): no click of Enter */
+	ui_list_before_key();	/* the check: the lists before this key */
 	if (pressed && !repeat && pi.last_state == LV_INDEV_STATE_PRESSED && pi.last_key != k) {
 		lv_indev_wait_release(pi.indev);
 		push(pi.last_key, LV_INDEV_STATE_RELEASED);

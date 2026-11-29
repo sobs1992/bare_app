@@ -364,6 +364,7 @@ static void draw_panel(struct files *f, int which)
 		lv_obj_get_coords(p->rows[0], &track);
 		track.y2 = track.y1 + f->nrows * f->row_h - 1;
 		ui_list_bar(p->box, &track, p->top, f->nrows, n);
+		ui_list_cursor(p->box, p->cur);	/* the check measures its steps */
 	}
 	draw_info(f, p);
 }

@@ -123,13 +123,26 @@ void console_focus_box(lv_obj_t *o)
 	lv_obj_set_style_outline_opa(o, LV_OPA_COVER, LV_STATE_FOCUSED);
 }
 
+int32_t ui_row_h(void)
+{
+	/* a line of the middle font, the padding, the line under it; even */
+	int32_t h = LV_MAX(2 * ui_cell(), lv_font_get_line_height(UI_FONT_MID) + 2 * ui_px(8) + 1);
+
+	return (h + 1) / 2 * 2;
+}
+
+int32_t ui_caption_h(void)
+{
+	return ui_row_h() / 2;
+}
+
 lv_obj_t *console_row(lv_obj_t *parent)
 {
 	lv_obj_t *o = lv_obj_create(parent);
 
 	lv_obj_remove_style_all(o);
 	lv_obj_set_size(o, LV_PCT(100), LV_SIZE_CONTENT);
-	lv_obj_set_style_min_height(o, 2 * ui_cell(), 0);
+	lv_obj_set_style_min_height(o, ui_row_h(), 0);	/* whole half rows (ui_row_h()) */
 	lv_obj_set_style_pad_hor(o, ui_cell() / 2, 0);
 	lv_obj_set_style_pad_ver(o, ui_px(8), 0);
 	lv_obj_set_style_pad_column(o, ui_px(8), 0);
@@ -310,8 +323,10 @@ lv_obj_t *ui_group_create(lv_obj_t *list, lv_obj_t **text, lv_obj_t **spinner)
 	int32_t h = lv_font_get_line_height(UI_FONT_SMALL);
 
 	lv_obj_remove_style_all(g);
-	lv_obj_set_size(g, LV_PCT(100), LV_SIZE_CONTENT);
-	lv_obj_set_style_pad_top(g, ui_px(8), 0);
+	/* half a row (round 3's review): on the grid of the list's rows */
+	lv_obj_set_size(g, LV_PCT(100), ui_caption_h());
+	lv_obj_set_style_pad_top(g, LV_MAX(ui_caption_h() - h, 0), 0);
+	ui_list_caption(g);
 	lv_obj_set_style_pad_left(g, ui_cell() / 2, 0);
 	lv_obj_set_style_pad_column(g, ui_px(8), 0);
 	lv_obj_set_flex_flow(g, LV_FLEX_FLOW_ROW);
@@ -361,6 +376,7 @@ lv_obj_t *ui_empty_create(lv_obj_t *screen, lv_obj_t **title, lv_obj_t **detail)
 
 void console_row_info(lv_obj_t *row)
 {
+	ui_list_caption(row);	/* not an item: goes with the row under it */
 	lv_obj_set_style_border_width(row, 0, 0);
 	lv_obj_set_style_recolor(row, UI_COLOR_DIM, 0);
 	lv_obj_set_style_recolor_opa(row, LV_OPA_COVER, 0);

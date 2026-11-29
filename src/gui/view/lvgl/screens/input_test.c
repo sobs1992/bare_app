@@ -683,7 +683,10 @@ static void tune_panel(struct input_test *t, lv_obj_t *pad, int32_t q)
 	lv_obj_set_size(panel, TUNE_W * q, LV_SIZE_CONTENT);
 	lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(panel, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-	lv_obj_set_style_pad_row(panel, ui_px(1), 0);
+	/* rows of one height, the sticks' names too, no gaps: the window
+	 * whole rows (round 3's review: a step down left part of a row
+	 * empty at the top) */
+	lv_obj_set_style_pad_row(panel, 0, 0);
 	/* scrolls only to show the row picked (show_tune()), by whole rows */
 	ui_list(panel);
 	for (s = 0; s < INPUT_STICKS; s++) {
@@ -693,9 +696,11 @@ static void tune_panel(struct input_test *t, lv_obj_t *pad, int32_t q)
 			continue;
 		head = lv_label_create(panel);
 		lv_obj_set_style_pad_left(head, ui_px(4), 0);
+		lv_obj_set_style_pad_ver(head, LV_MAX(ui_px(2), 2), 0);	/* as high as a row */
 		lv_obj_set_style_text_font(head, UI_FONT_SMALL, 0);
 		lv_obj_set_style_text_color(head, UI_COLOR_DIM, 0);
 		lv_label_set_text(head, tr(s ? S_RIGHT_STICK : S_LEFT_STICK));
+		ui_list_caption(head);	/* the stick's rows' caption, not one of them */
 		t->head[s] = head;
 		for (f = 0; f < TUNE_FIELDS; f++) {
 			lv_obj_t *row = lv_obj_create(panel), *name, *value;
