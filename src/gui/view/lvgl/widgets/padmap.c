@@ -87,6 +87,8 @@
  * 299 px of 515 on 854x480 as accepted): the labels take more lines, the
  * columns narrower, then dots (whole on the hint line) */
 static const float device_parts[] = { 0.86f, 0.80f, 0.74f, 0.68f, 0.62f, 0.58f };
+/* ...and one bound by its height (a pad's grips) kept at least so wide */
+#define DEVICE_MIN 0.56f
 #define PARTS ((int)(sizeof(device_parts) / sizeof(device_parts[0])))
 #define COLOR_LEADER lv_color_hex(0x666d79)
 #define COLOR_INK lv_color_hex(0x101216)
@@ -1162,14 +1164,14 @@ static int32_t narrowest(const char *t, const lv_font_t *font, int lines)
 	return hi;
 }
 
-/* A band's labels in font, across w pixels: each in one line; while they
- * do not fit side by side, the widest of one line in two (as narrow as two
- * lines let it be); then, the widest cut with dots to its share. How many
- * lines the band needs */
-static int band_fit(struct side *s, const struct padmap *pm, const lv_font_t *font, int32_t w)
+/* A band's labels in font, across w pixels, in max lines at most: each in
+ * one line; while they do not fit side by side, the widest a line more (as
+ * narrow as its lines let it be); then, the widest cut with dots to its
+ * share. How many lines the band needs */
+static int band_fit(struct side *s, const struct padmap *pm, const lv_font_t *font, int32_t w, int max)
 {
 	int32_t gap = ui_px(8), used;
-	int lines = s->n ? 1 : 0;
+	int lines = s->n ? 1 : 0, cap = LV_MAX(1, LV_MIN(BAND_LINES, max));
 
 	for (int i = 0; i < s->n; i++) {
 		s->c[i].font = font;
@@ -1182,14 +1184,15 @@ static int band_fit(struct side *s, const struct padmap *pm, const lv_font_t *fo
 		used = s->n ? (s->n - 1) * gap : 0;
 		for (int i = 0; i < s->n; i++) {
 			used += s->c[i].w;
-			if (s->c[i].lines < BAND_LINES && (widest < 0 || s->c[i].w > s->c[widest].w) &&
-			    narrowest(pm->label[s->c[i].ctl], font, BAND_LINES))
+			if (s->c[i].lines < cap && (widest < 0 || s->c[i].w > s->c[widest].w) &&
+			    narrowest(pm->label[s->c[i].ctl], font, s->c[i].lines + 1) &&
+			    narrowest(pm->label[s->c[i].ctl], font, s->c[i].lines + 1) < s->c[i].w)
 				widest = i;
 		}
 		if (used <= w || widest < 0)
 			break;
-		s->c[widest].lines = BAND_LINES;
-		s->c[widest].w = narrowest(pm->label[s->c[widest].ctl], font, BAND_LINES);
+		s->c[widest].lines++;
+		s->c[widest].w = narrowest(pm->label[s->c[widest].ctl], font, s->c[widest].lines);
 	}
 	if (used > w) {
 		/* still too wide: the widest cut, to an equal share at most */
@@ -1493,7 +1496,8 @@ static int lay_out(const struct padmap *pm, const struct frame *f, const lv_font
 				sd->c[j - 1] = sd->c[j];
 				sd->c[j] = t;
 			}
-		if (band_fit(sd, pm, font, sd->x2 - sd->x1 + 1) > (e == E_TOP ? top_lines : bottom_lines)) {
+		if (band_fit(sd, pm, font, sd->x2 - sd->x1 + 1, e == E_TOP ? top_lines : bottom_lines) >
+		    (e == E_TOP ? top_lines : bottom_lines)) {
 			cuts += sd->n * UNSAID;	/* the band is not as high: another arrangement */
 			continue;
 		}
@@ -1527,7 +1531,8 @@ static int lay_out(const struct padmap *pm, const struct frame *f, const lv_font
 }
 
 /* The lines a band needs over (under) the device drawn as f, in font */
-static int band_lines(const struct padmap *pm, const struct frame *f, const lv_font_t *font, enum edge e, bool wide)
+static int band_lines(const struct padmap *pm, const struct frame *f, const lv_font_t *font, enum edge e, bool wide,
+		      int max)
 {
 	struct side band;
 	int32_t x1, x2;
@@ -1541,7 +1546,7 @@ static int band_lines(const struct padmap *pm, const struct frame *f, const lv_f
 			band.c[band.n++].ctl = sp->ctl;
 	}
 	band_span(pm, f, wide, &x1, &x2);
-	return band_fit(&band, pm, font, x2 - x1 + 1);
+	return band_fit(&band, pm, font, x2 - x1 + 1, max);
 }
 
 /* The device as large as its labels let it be, in the hint line's font,
@@ -1588,9 +1593,21 @@ static void arrange(lv_obj_t *obj, const struct padmap *pm, struct frame *f, str
 					int wt, wb;
 
 					*f = frame_of(obj, pm, device_parts[p], 0, 0);
-					wt = band_lines(pm, f, fonts[k], E_TOP, wide);
-					wb = band_lines(pm, f, fonts[k], E_BOTTOM, wide);
+					wt = band_lines(pm, f, fonts[k], E_TOP, wide, BAND_LINES);
+					wb = band_lines(pm, f, fonts[k], E_BOTTOM, wide, BAND_LINES);
 					*f = frame_at(obj, pm, p, wt, wb, lh, shift);
+					/* the device no narrower than DEVICE_MIN of the width
+					 * for bands too high (a pad, its grips: bound by its
+					 * height): the higher band a line less (its labels cut
+					 * sooner) */
+					while ((pm->lay.x2 - pm->lay.x1) * f->s < DEVICE_MIN * lv_area_get_width(&f->area) &&
+					       (wt > 1 || wb > 1)) {
+						if (wt >= wb)
+							wt--;
+						else
+							wb--;
+						*f = frame_at(obj, pm, p, wt, wb, lh, shift);
+					}
 					for (int w = 0; w < 3 && cuts; w++) {
 						int n = lay_out(pm, f, fonts[k], sides, wt, wb, w + 3 * wide);
 
