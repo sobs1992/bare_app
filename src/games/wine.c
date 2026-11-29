@@ -207,8 +207,8 @@ static int wine_scan(void)
 	while (d && (e = readdir(d))) {
 		struct wine_game *g = &found[count];
 
-		if (e->d_name[0] == '.')
-			continue;
+		if (e->d_name[0] == '.' || game_dir_reserved(e->d_name))
+			continue;	/* the card's own directories are never a game */
 		if (count == WINE_MAX_GAMES) {
 			LOGW(TAG, "%s: more than %d games, %s left out", root, WINE_MAX_GAMES, e->d_name);
 			continue;

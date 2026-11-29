@@ -11,6 +11,7 @@
  */
 #pragma once
 
+#include <errno.h>
 #include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -87,6 +88,11 @@ struct files_job {
 	bool card_rw;		/* may write onto the games card (files_job_on_card()) */
 	bool install_lock;	/* under game-install's lock (ctl_files): a game's folder
 				 * deleted, not while an install or the site's delete runs */
+	bool game_folder;	/* DELETE of a game's own folder: each source checked by
+				 * the guard (ctl_files, game_folder_ok()) in the job's
+				 * thread right before; its description (game.ini, wine.ini)
+				 * deleted last, after all the rest went: a failure leaves the
+				 * game seen, deleted again from its options */
 	char dir[PATH_MAX];
 	char name[FILES_NAME_MAX];
 	char *text;		/* SAVE: inside the block */
@@ -166,8 +172,13 @@ struct files_progress {
 	int dirs, unreadable;	/* SIZE */
 	int err;		/* errno of the failure */
 	char current[64];	/* the name worked on, cut */
-	char failed[64];	/* ...the one that failed */
+	char failed[192];	/* ...the one that failed (DELETE: its path inside the source) */
 };
+
+/* files_progress.err of a DELETE of a game's folder the guard refused
+ * (ctl_files, game_folder_ok()): nothing deleted (EXDEV: no unlink or rmdir
+ * gives it) */
+#define FILES_ERR_NOT_GAME EXDEV
 
 typedef void (*files_progress_cb)(const struct files_progress *p, void *ud);
 

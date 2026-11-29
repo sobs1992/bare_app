@@ -150,8 +150,10 @@ static void add(const char *path, const char *dir, const char *id)
 {
 	struct native_game *g;
 
-	if (count == MAX_GAMES)
+	if (count == MAX_GAMES) {
+		LOGW(TAG, "more than %d games: %s left out", MAX_GAMES, path);
 		return;
+	}
 	for (int i = 0; i < count; i++)
 		if (!strcmp(found[i].id, id))
 			return;	/* an earlier directory has it */
@@ -196,8 +198,8 @@ static void scan_dir(const char *root)
 	while (d && (e = readdir(d))) {
 		size_t len = strlen(e->d_name);
 
-		if (e->d_name[0] == '.')
-			continue;
+		if (e->d_name[0] == '.' || game_dir_reserved(e->d_name))
+			continue;	/* the card's own directories are never a game */
 		/* <root>/<id>.ini: the program is elsewhere (a package's) */
 		if (len > 4 && !strcasecmp(e->d_name + len - 4, ".ini")) {
 			snprintf(id, sizeof(id), "%.*s", (int)(len - 4), e->d_name);
@@ -451,15 +453,21 @@ static struct game_proc *native_start(int i, const struct game_env *ge)
 	return game_proc_start(&s);
 }
 
-/* Its files: the ini's directory unless it is in the image (/usr); its
+/* Its files: the folder of its own (<root>/<id>/game.ini) unless it is in
+ * the image (/usr); a description <root>/<id>.ini has none (its dir is the
+ * root: round 2's review of run 2, deleting it deleted every game); its
  * saved games and settings: its data directory (HOME) */
 static void native_storage(int i, struct game_storage *st)
 {
 	const struct native_game *g = i >= 0 && i < count ? &found[i] : NULL;
+	const char *base;
 
 	if (!g)
 		return;
-	if (strncmp(g->dir, "/usr/", 5))
+	base = strrchr(g->ini, '/');
+	if (strncmp(g->dir, "/usr/", 5) && base && !strcmp(base, "/game.ini") &&
+	    !strncmp(g->ini, g->dir, strlen(g->dir)) && g->ini[strlen(g->dir)] == '/' &&
+	    (size_t)(base - g->ini) == strlen(g->dir))
 		snprintf(st->files, sizeof(st->files), "%s", g->dir);
 	game_storage_add(st, "%s/%s", game_setting("BARE_APP_NATIVE_DATA", CONFIG_GAME_NATIVE_DATA), g->id);
 }

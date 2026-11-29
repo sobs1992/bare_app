@@ -15,6 +15,7 @@
 #include <sys/stat.h>
 
 #include "core/log.h"
+#include "game_proc.h"
 
 #define TAG "games"
 
@@ -111,12 +112,114 @@ const char *game_key(struct game_ref g, char buf[GAME_KEY_SIZE])
 	return buf;
 }
 
+bool game_dir_reserved(const char *name)
+{
+	static const char *const reserved[] = { "backups", "recipes", "install", "redist", "updates" };
+
+	for (size_t i = 0; i < sizeof(reserved) / sizeof(reserved[0]); i++)
+		if (!strcmp(name, reserved[i]))
+			return true;
+	return false;
+}
+
+/* The games' directories (see game_folder_ok()), spaces between */
+static void game_roots(char *buf, size_t size)
+{
+	size_t n = 0;
+
+	buf[0] = '\0';
+#ifdef CONFIG_GAME_NATIVE
+	n += (size_t)snprintf(buf + n, size - n, "%s ", game_setting("BARE_APP_NATIVE_DIRS", CONFIG_GAME_NATIVE_DIRS));
+#endif
+#ifdef CONFIG_GAME_WINE
+	if (n < size)
+		snprintf(buf + n, size - n, "%s", game_setting("BARE_APP_WINE_GAMES", CONFIG_GAME_WINE_GAMES));
+#endif
+	(void)n;
+}
+
+/* a is b or a directory above it (both real paths) */
+static bool at_or_above(const char *a, const char *b)
+{
+	size_t n = strlen(a);
+
+	if (!strcmp(a, "/"))
+		return true;
+	return !strncmp(a, b, n) && (b[n] == '\0' || b[n] == '/');
+}
+
+static bool quiet_check;	/* game_storage()'s: said where it matters, not at every list */
+
+static bool refuse(const char *path, const char *reason, char *why, size_t size)
+{
+	if (why && size)
+		snprintf(why, size, "%s", reason);
+	if (!quiet_check)
+		LOGW("games", "%s: not a game's own folder: %s", path && *path ? path : "(none)", reason);
+	else
+		LOGD("games", "%s: not a game's own folder: %s", path && *path ? path : "(none)", reason);
+	return false;
+}
+
+bool game_folder_ok(const char *path, char *why, size_t size)
+{
+	static const char *const never[] = { "/", "/data", "/games", "/usr", "/run", "/tmp", "/home", "/media", "/mnt" };
+	char real[PATH_MAX], roots[PATH_MAX * 2], parent[PATH_MAX], *save = NULL;
+	struct stat st, up;
+	const char *base;
+	bool inside = false;
+
+	if (!path || !*path)
+		return refuse(path, "no path", why, size);
+	if (lstat(path, &st) < 0)
+		return refuse(path, strerror(errno), why, size);
+	if (S_ISLNK(st.st_mode))
+		return refuse(path, "a link", why, size);
+	if (!S_ISDIR(st.st_mode))
+		return refuse(path, "not a folder", why, size);
+	if (!realpath(path, real))
+		return refuse(path, strerror(errno), why, size);
+	for (size_t i = 0; i < sizeof(never) / sizeof(never[0]); i++)
+		if (!strcmp(real, never[i]))
+			return refuse(path, "a directory of the system", why, size);
+	base = strrchr(real, '/');
+	if (!base || base == real)
+		return refuse(path, "at the top", why, size);
+	if (game_dir_reserved(base + 1))
+		return refuse(path, "a directory of the card's own", why, size);
+	snprintf(parent, sizeof(parent), "%.*s", (int)(base - real), real);
+	if (stat(parent, &up) < 0 || up.st_dev != st.st_dev)
+		return refuse(path, "a mount point", why, size);
+	game_roots(roots, sizeof(roots));
+	for (char *r = strtok_r(roots, " :", &save); r; r = strtok_r(NULL, " :", &save)) {
+		char root[PATH_MAX];
+
+		if (!realpath(r, root))
+			continue;	/* not there: nothing of it */
+		if (at_or_above(real, root))
+			return refuse(path, "a games' directory or one above it", why, size);
+		if (!strcmp(parent, root))
+			inside = true;
+	}
+	if (!inside)
+		return refuse(path, "not a folder right inside a games' directory", why, size);
+	return true;
+}
+
 bool game_storage(struct game_ref g, struct game_storage *st)
 {
+	char why[64];
+
 	memset(st, 0, sizeof(*st));
 	if (!g.def || !g.def->storage)
 		return false;
 	g.def->storage(g.entry, st);
+	/* its files only if they are a folder of its own (round 2's review of
+	 * run 2: a description <root>/<id>.ini gave the root, the whole card) */
+	quiet_check = true;
+	if (st->files[0] && !game_folder_ok(st->files, why, sizeof(why)))
+		st->files[0] = '\0';
+	quiet_check = false;
 	return true;
 }
 

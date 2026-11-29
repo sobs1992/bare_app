@@ -203,8 +203,26 @@ bool game_gpu_parse(const char *value, const char *who);
 /* The entry WHAT names: its directory's name (monkey1), its title, its
  * game_key() or, for a game of its own, its id (heroes3); false if none */
 bool game_find(const char *what, struct game_ref *out);
-/* Its storage (game_def.storage), *st zeroed first; false if not known */
+/* Its storage (game_def.storage), *st zeroed first; false if not known.
+ * Its files only if they are a folder of its own (game_folder_ok()), else
+ * "" (no files of its own on the card: a description <root>/<id>.ini, a
+ * link): nothing to count, nothing to delete but its saves */
 bool game_storage(struct game_ref g, struct game_storage *st);
+/*
+ * The one guard of a game's own folder on the card (counted, deleted:
+ * Settings > Games, Options; the files job checks it again in its thread
+ * right before it deletes): path, made real (realpath), must be a folder
+ * exactly one level inside one of the games' directories (the native
+ * ones, BARE_APP_NATIVE_DIRS, and Wine's, BARE_APP_WINE_GAMES; made real
+ * too), not a link, not a mount point, not one of the directories of the
+ * card's own (backups, recipes, install, redist, updates: never a game),
+ * not "/", /data, /games, not a games' directory nor any above one. false
+ * (why in why, logged) if not.
+ */
+bool game_folder_ok(const char *path, char *why, size_t size);
+/* A directory of the games' directories that is the card's own, never a
+ * game (backups, recipes, install, redist, updates) */
+bool game_dir_reserved(const char *name);
 /* One more data directory into st (the game's storage callback), cut ones
  * and those past GAME_DATA_MAX left out */
 void game_storage_add(struct game_storage *st, const char *fmt, ...) __attribute__((format(printf, 2, 3)));

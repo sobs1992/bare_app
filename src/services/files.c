@@ -892,6 +892,7 @@ struct run {
 	struct files_progress p;
 	uint64_t last_ms;
 	char *buf;
+	const char *root;	/* DELETE: the source deleted now (fail(): a path inside it) */
 };
 
 static void report(struct run *r, bool now)
@@ -913,8 +914,14 @@ static void working_on(struct run *r, const char *path)
 static int fail(struct run *r, int err, const char *path)
 {
 	if (!r->p.err) {
+		size_t n = r->root ? strlen(r->root) : 0;
+
 		r->p.err = err;
-		snprintf(r->p.failed, sizeof(r->p.failed), "%s", files_base(path));
+		/* deleting: where in the source (a game's folder: "data/x.pak") */
+		if (n && !strncmp(path, r->root, n) && path[n] == '/')
+			snprintf(r->p.failed, sizeof(r->p.failed), "%s", path + n + 1);
+		else
+			snprintf(r->p.failed, sizeof(r->p.failed), "%s", files_base(path));
 	}
 	return -err;
 }
@@ -1076,6 +1083,50 @@ static int copy_tree(struct run *r, const char *src, const char *dst)
 			return err;
 	}
 	/* devices, pipes, sockets: not copied */
+	r->p.files_done++;
+	report(r, false);
+	return 0;
+}
+
+/* A game's description: deleted after the rest of its folder */
+static bool descriptor(const char *name)
+{
+	return !strcmp(name, "game.ini") || !strcmp(name, "wine.ini");
+}
+
+/* A game's folder (files_job.game_folder): what is in it but its
+ * description, then the description, then the folder */
+static int delete_game_folder(struct run *r, const char *path)
+{
+	struct stat st;
+	int err = 0;
+	DIR *d;
+	struct dirent *de;
+
+	if (lstat(path, &st) < 0)
+		return errno == ENOENT ? 0 : fail(r, errno, path);
+	if (!S_ISDIR(st.st_mode))
+		return fail(r, ENOTDIR, path);
+	for (int pass = 0; pass < 2 && !err; pass++) {
+		d = opendir(path);
+		if (!d)
+			return fail(r, errno, path);
+		while (!err && (de = readdir(d))) {
+			char sub[PATH_MAX];
+
+			if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..") || descriptor(de->d_name) != (pass == 1))
+				continue;
+			if (!files_join(sub, sizeof(sub), path, de->d_name))
+				err = fail(r, ENAMETOOLONG, de->d_name);
+			else
+				err = delete_tree(r, sub);
+		}
+		closedir(d);
+	}
+	if (err)
+		return err;
+	if (rmdir(path) < 0)
+		return fail(r, errno, path);
 	r->p.files_done++;
 	report(r, false);
 	return 0;
@@ -1359,8 +1410,11 @@ static int run_job(struct run *r)
 		for (int i = 0; i < j->n; i++)
 			count(r, files_job_src(j, i), true);
 		report(r, true);
-		for (int i = 0; i < j->n && !err; i++)
-			err = delete_tree(r, files_job_src(j, i));
+		for (int i = 0; i < j->n && !err; i++) {
+			r->root = files_job_src(j, i);
+			err = j->game_folder ? delete_game_folder(r, r->root) : delete_tree(r, r->root);
+		}
+		r->root = NULL;
 		return err;
 	case FILES_MKDIR:
 	case FILES_MKFILE:

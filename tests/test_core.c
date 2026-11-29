@@ -4145,6 +4145,93 @@ static void test_files_job(void)
 
 /* What a directory's size is (files.h): file sizes summed, hard links once,
  * links below not followed, a source link followed, unreadable counted */
+#ifdef CONFIG_GAME_NATIVE
+/* The guard of a game's own folder (round 2's review of run 2: a
+ * description <root>/<id>.ini gave the whole card as its folder): only a
+ * folder right inside a games' directory, real, no link, none of the
+ * card's own directories; never the directory, one above it, "/" */
+static void test_game_folder(void)
+{
+	char root[PATH_MAX], p[PATH_MAX + 64], games[PATH_MAX + 16], why[96];
+	const char *tmp = getenv("TMPDIR");
+	char *saved = getenv("BARE_APP_NATIVE_DIRS") ? strdup(getenv("BARE_APP_NATIVE_DIRS")) : NULL;
+	char *saved_wine = getenv("BARE_APP_WINE_GAMES") ? strdup(getenv("BARE_APP_WINE_GAMES")) : NULL;
+
+	snprintf(root, sizeof(root), "%s/bare_app_folder_XXXXXX", tmp && *tmp ? tmp : "/tmp");
+	if (!mkdtemp(root)) {
+		CHECK(!"mkdtemp");
+		return;
+	}
+	snprintf(games, sizeof(games), "%s/games", root);
+	mkdir(games, 0755);
+	snprintf(p, sizeof(p), "%s/alpha", games);
+	mkdir(p, 0755);
+	snprintf(p, sizeof(p), "%s/alpha/deep", games);
+	mkdir(p, 0755);
+	snprintf(p, sizeof(p), "%s/backups", games);
+	mkdir(p, 0755);
+	snprintf(p, sizeof(p), "%s/recipes", games);
+	mkdir(p, 0755);
+	snprintf(p, sizeof(p), "%s/elsewhere", root);
+	mkdir(p, 0755);
+	snprintf(p, sizeof(p), "%s/link", games);
+	CHECK(symlink("../elsewhere", p) == 0);
+	snprintf(p, sizeof(p), "%s/pkg.ini", games);
+	fclose(fopen(p, "w"));
+	setenv("BARE_APP_NATIVE_DIRS", games, 1);
+	snprintf(p, sizeof(p), "%s/no-wine", root);
+	setenv("BARE_APP_WINE_GAMES", p, 1);
+
+	snprintf(p, sizeof(p), "%s/alpha", games);
+	CHECK(game_folder_ok(p, why, sizeof(why)));
+	snprintf(p, sizeof(p), "%s/./alpha", games);
+	CHECK(game_folder_ok(p, why, sizeof(why)));		/* made real */
+	CHECK(!game_folder_ok("", why, sizeof(why)));
+	CHECK(!game_folder_ok(NULL, why, sizeof(why)));
+	CHECK(!game_folder_ok(games, why, sizeof(why)));		/* the directory itself */
+	CHECK(!game_folder_ok(root, why, sizeof(why)));		/* above it */
+	CHECK(!game_folder_ok("/", why, sizeof(why)));
+	snprintf(p, sizeof(p), "%s/alpha/..", games);
+	CHECK(!game_folder_ok(p, why, sizeof(why)));		/* the directory, by "..": real */
+	snprintf(p, sizeof(p), "%s/alpha/deep", games);
+	CHECK(!game_folder_ok(p, why, sizeof(why)));		/* two levels in */
+	snprintf(p, sizeof(p), "%s/backups", games);
+	CHECK(!game_folder_ok(p, why, sizeof(why)));		/* the card's own */
+	snprintf(p, sizeof(p), "%s/recipes", games);
+	CHECK(!game_folder_ok(p, why, sizeof(why)));
+	snprintf(p, sizeof(p), "%s/link", games);
+	CHECK(!game_folder_ok(p, why, sizeof(why)));		/* a link */
+	snprintf(p, sizeof(p), "%s/pkg.ini", games);
+	CHECK(!game_folder_ok(p, why, sizeof(why)));		/* not a folder */
+	snprintf(p, sizeof(p), "%s/elsewhere", root);
+	CHECK(!game_folder_ok(p, why, sizeof(why)));		/* in no games' directory */
+	snprintf(p, sizeof(p), "%s/nothing", games);
+	CHECK(!game_folder_ok(p, why, sizeof(why)));		/* not there */
+	/* the games' directory one level in another's: never a game of that one */
+	setenv("BARE_APP_NATIVE_DIRS", root, 1);
+	snprintf(p, sizeof(p), "%s/games", root);
+	setenv("BARE_APP_WINE_GAMES", p, 1);
+	CHECK(!game_folder_ok(p, why, sizeof(why)));
+	snprintf(p, sizeof(p), "%s/games/alpha", root);
+	CHECK(game_folder_ok(p, why, sizeof(why)));
+	CHECK(game_dir_reserved("install") && game_dir_reserved("redist") && game_dir_reserved("updates") &&
+	      !game_dir_reserved("alpha"));
+
+	if (saved)
+		setenv("BARE_APP_NATIVE_DIRS", saved, 1);
+	else
+		unsetenv("BARE_APP_NATIVE_DIRS");
+	if (saved_wine)
+		setenv("BARE_APP_WINE_GAMES", saved_wine, 1);
+	else
+		unsetenv("BARE_APP_WINE_GAMES");
+	free(saved);
+	free(saved_wine);
+	snprintf(p, sizeof(p), "rm -rf -- '%s'", root);	/* the test's own directory only */
+	CHECK(system(p) == 0);
+}
+#endif
+
 static void test_files_size(void)
 {
 	char root[] = "/tmp/bare_app_size_XXXXXX", p[600], q[600];
@@ -6783,6 +6870,9 @@ int main(void)
 	test_files_card_rw();
 	test_files_job();
 	test_files_size();
+#endif
+#ifdef CONFIG_GAME_NATIVE
+	test_game_folder();
 #endif
 #ifdef CONFIG_SCREEN_BATTERY
 	test_battlog();

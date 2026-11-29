@@ -13,6 +13,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <sys/file.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,6 +22,7 @@
 #include "control.h"
 #include "core/bus.h"
 #include "core/log.h"
+#include "games/game.h"
 #include "gui/ctx.h"
 #include "hal/platform.h"
 #include "services/files.h"
@@ -88,6 +90,25 @@ static void progress(const struct files_progress *p, void *ud)
 
 static void *worker(void *arg)
 {
+	const struct files_job *j = arg;
+
+	/* a game's own folder: the guard again, here, right before it goes
+	 * (round 2's review of run 2: a description <root>/<id>.ini gave the
+	 * whole card as the game's folder) */
+	if (j->op == FILES_DELETE && j->game_folder)
+		for (int i = 0; i < j->n; i++) {
+			char why[96];
+
+			if (!game_folder_ok(files_job_src(j, i), why, sizeof(why))) {
+				struct files_progress p = { .state = FILES_FAILED, .op = j->op, .err = FILES_ERR_NOT_GAME };
+
+				snprintf(p.failed, sizeof(p.failed), "%s", files_job_src(j, i));
+				LOGW(TAG, "delete refused: %s is not a game's own folder (%s): nothing deleted",
+				     files_job_src(j, i), why);
+				progress(&p, NULL);
+				return NULL;
+			}
+		}
 	files_run(arg, progress, NULL, &cf.cancel);
 	return NULL;
 }
