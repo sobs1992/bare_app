@@ -523,7 +523,17 @@ static struct frame layout(lv_obj_t *obj, struct padmap *pm)
 			     (int)(sa.y1 + sa.y2 + 1) / 2, (int)((sa.y1 + sa.y2 + 1) & 1) * 5);
 		}
 	}
-	/* tests: where the device is in its object (as large as it lets) */
+	/* tests: where each control is drawn (the focus's light measured on a
+	 * shot), the device in its object (as large as it lets) */
+	for (int i = 0; i < pm->lay.n; i++) {
+		const struct spot *sp = &pm->lay.spots[i];
+		lv_area_t sa = spot_area(&pm->laid_f, sp);
+
+		if (!is_decor(sp) && drawn(pm, sp))
+			LOGD("padmap", "drawn %s at %d,%d..%d,%d", ctl_name(sp->ctl), (int)sa.x1, (int)sa.y1, (int)sa.x2,
+			     (int)sa.y2);
+	}
+
 	LOGD("padmap", "the device %d..%d x %d..%d in %d..%d x %d..%d", (int)(pm->laid_f.x0 + pm->lay.x1 * pm->laid_f.s),
 	     (int)(pm->laid_f.x0 + pm->lay.x2 * pm->laid_f.s), (int)(pm->laid_f.y0 + pm->lay.y1 * pm->laid_f.s),
 	     (int)(pm->laid_f.y0 + pm->lay.y2 * pm->laid_f.s), (int)a.x1, (int)a.x2, (int)a.y1, (int)a.y2);
@@ -598,11 +608,17 @@ static void draw_spot(lv_layer_t *layer, const struct frame *f, const struct pad
 }
 
 /* The ring round the control in focus, over everything: seen on the
- * smallest control and on a shoulder half behind the body */
+ * smallest control and on a shoulder half behind the body; drawn beyond
+ * the object where the control is at its edge */
+static int32_t ring_out(void)
+{
+	return 2 * LV_MAX(ui_px(2), 2);
+}
+
 static void draw_ring(lv_layer_t *layer, const struct frame *f, const struct spot *sp)
 {
 	lv_area_t a = spot_area(f, sp);
-	int32_t w = LV_MAX(ui_px(2), 2), gap = LV_MAX(ui_px(2), 2), r = spot_radius(f, sp);
+	int32_t w = LV_MAX(ui_px(2), 2), gap = ring_out() - w, r = spot_radius(f, sp);
 	lv_draw_rect_dsc_t d;
 
 	lv_area_increase(&a, gap + w, gap + w);
@@ -655,7 +671,8 @@ static void on_draw(lv_event_t *e)
 		if (lk->spots[i].shape != SH_SHOULDER && drawn(pm, &lk->spots[i]))
 			draw_spot(layer, &f, pm, &lk->spots[i]);
 	for (int i = 0; i < lk->n; i++)
-		if (!is_decor(&lk->spots[i]) && drawn(pm, &lk->spots[i]) && lit(pm, &lk->spots[i]))
+		if (!is_decor(&lk->spots[i]) && drawn(pm, &lk->spots[i]) && lit(pm, &lk->spots[i]) &&
+		    lk->spots[i].shape != SH_ARM)	/* a D-pad's arm: its fill (a ring would cross the others) */
 			draw_ring(layer, &f, &lk->spots[i]);
 }
 
@@ -693,6 +710,8 @@ lv_obj_t *ui_padmap_create(lv_obj_t *parent, uint32_t buttons, bool left_stick, 
 		}
 	lv_obj_set_user_data(obj, pm);
 	lv_obj_add_event_cb(obj, on_draw, LV_EVENT_DRAW_MAIN, NULL);
+	lv_obj_set_ext_draw_size(obj, ring_out() + 1);	/* the ring at the object's edge */
+	lv_obj_refresh_ext_draw_size(obj);
 	lv_obj_add_event_cb(obj, on_delete, LV_EVENT_DELETE, NULL);
 	LOGD("padmap", "%s (%s)", pm->lay.name, pm->lay.title);
 	/* tests: what is drawn, as the description says it (tests/devices.py) */

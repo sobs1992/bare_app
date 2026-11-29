@@ -311,13 +311,23 @@ static void caption_set(struct controls *c, lv_obj_t *row)
 	ui_set_text(c->cap_name, name);
 	ui_set_text(c->cap_text, *text ? wrapped : "");
 	lv_obj_set_style_text_color(c->cap_text, grey ? UI_COLOR_DIM : lv_color_white(), 0);
-	LOGD(TAG, "caption %s: %s%s (%d lines of %d)", name, text, grey ? " (grey)" : "", lines, c->cap_lines);
+	{
+		/* tests: the lines as broken ("|" between them) */
+		char shown[CAPTION_TEXT_MAX + 32];
+		size_t n = 0;
+
+		for (const char *p = *text ? wrapped : ""; *p && n + 4 < sizeof(shown); p++)
+			n += *p == '\n' ? (size_t)snprintf(shown + n, sizeof(shown) - n, " | ") : (shown[n] = *p, 1);
+		shown[n] = '\0';
+		LOGD(TAG, "caption %s: %s%s (%d lines of %d: %s)", name, text, grey ? " (grey)" : "", lines, c->cap_lines,
+		     shown);
+	}
 }
 
 /* The lines the caption needs for every text it may show of the game: each
  * control's action (a row may give any button), a stick's, what the console
  * keeps, "does nothing" */
-static int caption_lines(const struct controls *c, int32_t w, const lv_font_t *font)
+static int caption_lines(const struct controls *c, int32_t w, const lv_font_t *font, char *longest, size_t size)
 {
 	char text[CAPTION_TEXT_MAX], wrapped[CAPTION_TEXT_MAX + 16];
 	int most = 1;
@@ -333,8 +343,15 @@ static int caption_lines(const struct controls *c, int32_t w, const lv_font_t *f
 			snprintf(text, sizeof(text), tr(S_CTL_KEPT_FMT), tr(kept[k - GAME_CONTROLS - 1]));
 			t = text;
 		}
-		if (t && *t)
-			most = LV_MAX(most, wrap_words(t, font, w, wrapped, sizeof(wrapped)));
+		if (t && *t) {
+			int n = wrap_words(t, font, w, wrapped, sizeof(wrapped));
+
+			if (!n)
+				n = 99;	/* a word wider than the caption: never whole */
+			if (n > most)
+				snprintf(longest, size, "%s", t);
+			most = LV_MAX(most, n);
+		}
 	}
 	return most;
 }
@@ -380,6 +397,8 @@ static void button_value(struct controls *c, int b, bool focused)
 		snprintf(text, sizeof(text), "%s", ui_button_name(to));
 	ui_set_value(c->values[b], text, mark);
 	lv_obj_set_hidden(c->values[b], !focused && !mark);
+	LOGD(TAG, "value %s: %s%s, %s", gp_button_name(b), mark ? "changed " : "", ui_button_name(to),
+	     focused ? "in focus" : mark ? "shown" : "hidden");
 }
 
 static void button_action(struct controls *c, int b)
@@ -610,6 +629,7 @@ static void stick_group(struct controls *c, int st)
 	lv_label_set_long_mode(text, LV_LABEL_LONG_MODE_DOTS);
 	lv_obj_set_height(text, lv_font_get_line_height(UI_FONT_SMALL));
 	lv_label_set_text(text, t);
+	LOGD(TAG, "group %s: %s", st ? "rstick" : "lstick", t);
 }
 
 static void *controls_init(lv_obj_t *parent, lv_obj_t **root)
@@ -660,8 +680,15 @@ static void *controls_init(lv_obj_t *parent, lv_obj_t **root)
 		c->pad = ui_padmap_create(scr, present ? present : GP_BIT(GP_COUNT) - 1,
 					  axes & (GP_BIT(GP_AXIS_LX) | GP_BIT(GP_AXIS_LY)),
 					  axes & (GP_BIT(GP_AXIS_RX) | GP_BIT(GP_AXIS_RY)));
+		char longest[CAPTION_TEXT_MAX] = "";
+		int need;
+
 		c->cap_w = col;
-		c->cap_lines = LV_MIN(caption_lines(c, col, UI_FONT_MID), most);
+		need = caption_lines(c, col, UI_FONT_MID, longest, sizeof(longest));
+		c->cap_lines = LV_MIN(need, most);
+		if (need > most)	/* said once for the game, whichever row has the focus */
+			LOGW("ui-check", "screen %d: the controls' caption would cut \"%s\" (%d lines, room for %d)",
+			     screens_shown(), longest, need, most);
 		cap_h = lh * (1 + c->cap_lines);
 		pad_h = h - cap_h - gap;
 		if (ui_padmap_height_for(c->pad, col) > 0)
