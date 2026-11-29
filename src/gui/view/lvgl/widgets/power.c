@@ -65,6 +65,15 @@ static void on_click(lv_event_t *e)
 		ui_note(LV_SYMBOL_WARNING, UI_NOTE_WARN, tr(S_POWER_CARD_AWAY));
 		return;
 	}
+	/* nor while a game's folder is deleted (the coordinator's answer to
+	 * round 2's review of run 2; holding the power key as before) */
+#if defined(CONFIG_SCREEN_FILES) && defined(CONFIG_SCREEN_SETTINGS)
+	if ((c == P_SLEEP || c == P_RESTART || c == P_OFF) && options_game_deleting()) {
+		LOGI("power", "refused: a game is deleted");
+		ui_note(LV_SYMBOL_WARNING, UI_NOTE_WARN, tr(S_POWER_DELETING));
+		return;
+	}
+#endif
 	switch (c) {
 	case P_LOCK:
 		view_lock();

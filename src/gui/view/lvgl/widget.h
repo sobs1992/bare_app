@@ -152,6 +152,8 @@ void options_open_data(void);
 /* ms since a game was deleted on it last (UINT32_MAX never): the list
  * back under it drops the presses of a burst meant for the question */
 uint32_t options_since_delete(void);
+/* A game's folder is deleted now (the options' delete) */
+bool options_game_deleting(void);
 
 /* widgets/padmap.c: the device drawn (B7) for the controls: its buttons
  * (GP_BIT), sticks; labels beside it or none (a small screen). A control:

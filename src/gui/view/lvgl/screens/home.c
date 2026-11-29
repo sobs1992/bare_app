@@ -725,18 +725,21 @@ static void away_box(lv_obj_t *row, int away)
 	lv_obj_set_style_text_color(b, lv_color_white(), 0);
 	lv_obj_set_scrollable(b, false);
 	lv_obj_set_clickable(b, false);
+	/* the icon over the words, both in the middle: one under the other, never
+	 * on each other (round 2's review of run 2: 480x320 in English) */
+	lv_obj_set_flex_flow(b, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_row(b, ui_px(4), 0);
 	o = lv_label_create(b);
 	lv_obj_set_style_text_font(o, UI_FONT_MID, 0);
 	lv_obj_set_style_text_color(o, UI_COLOR_ON, 0);
 	lv_label_set_text(o, LV_SYMBOL_USB);
-	lv_obj_align(o, LV_ALIGN_TOP_MID, 0, ui_cell());
 	o = lv_label_create(b);
 	lv_obj_set_width(o, home->tile - ui_cell());
 	lv_label_set_long_mode(o, LV_LABEL_LONG_MODE_WRAP);
 	lv_obj_set_style_text_align(o, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_set_style_text_font(o, UI_FONT_SMALL, 0);
 	lv_label_set_text(o, tr(away == 3 ? S_USB_DISK_AWAY_STUCK : away == 2 ? S_USB_DISK_AWAY_BACK : S_USB_DISK_AWAY));
-	lv_obj_align(o, LV_ALIGN_CENTER, 0, ui_cell() / 2);
 	LOGI("home", "the games card is %s", away == 3 ? "not back from the computer" :
 						   away == 2 ? "coming back" : "with the computer");
 }

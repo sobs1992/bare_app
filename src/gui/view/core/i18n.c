@@ -399,10 +399,14 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				     RU("Не удалось забрать карту с играми у компьютера: приставка не видит игры. "
 					"A — попробовать ещё раз; не выходит — перезагрузите приставку.") },
 	[S_USB_DISK_RETRY]       = { "Try again" RU("Повторить") },
-	[S_USB_DISK_AWAY_STUCK]  = { "The games card did not come back from the computer: USB disk, A"
+	[S_USB_DISK_AWAY_STUCK]  = { "The games card is not back from the computer: USB disk, A"
 				     RU("Карта с играми не вернулась от компьютера: «USB-диск», A") },
 	[S_GAME_CARD_AWAY]       = { "The games card is with the computer: disconnect the USB disk first"
 				     RU("Карта с играми у компьютера: сначала отключите USB-диск") },
+	[S_POWER_DELETING]       = { "A game is being deleted: wait" RU("Идёт удаление игры, подождите") },
+	[S_OPT_DEL_NO_FOLDER]    = { "This game cannot be deleted: it has no folder of its own"
+				     RU("Эту игру удалить нельзя: у неё нет своей папки") },
+	[S_GAMES_NOT_ALL_FMT]    = { "Not all games shown: the first %d" RU("Показаны не все игры: первые %d") },
 	[S_POWER_CARD_AWAY]      = { "The games card is with the computer: disconnect the disk first"
 				     RU("Карта с играми у компьютера: сначала отключите диск") },
 	[S_HOME_START]      = { "Play" RU("Играть") },
@@ -955,8 +959,7 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_GAMES_NONE]      = { "No games on the card" RU("Игр на карте нет") },
 	[S_GAMES_AWAY_DETAIL] = { "The list comes back once the disk is disconnected"
 				  RU("Список вернётся, когда диск отключат от компьютера") },
-	[S_GAMES_NO_FILES_HINT] = { "Built into the system: only its saves to delete"
-				    RU("Встроена в систему: удалить можно только сохранения") },
+	[S_GAMES_NO_FILES_HINT] = { "No folder of its own: saves only" RU("Своей папки нет: только сохранения") },
 	[S_OPT_DEL_RUNNING_FMT] = { "\"%s\" is running (minimised). Close it first: X on its tile on the home "
 				    "screen; then delete."
 				    RU("Игра «%s» запущена (свёрнута). Сначала закройте её: X на её плитке на "

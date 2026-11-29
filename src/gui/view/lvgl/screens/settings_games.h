@@ -6,6 +6,8 @@
  */
 #pragma once
 
+#include <stdint.h>
+
 #include "../widget.h"
 
 struct sgames;
@@ -17,4 +19,6 @@ void sgames_update(struct sgames *g, const struct gui_ctx *c, uint32_t changed);
 void sgames_free(struct sgames *g);
 /* A game's folder deleted by bare_app (the options): its size forgotten, the
  * others kept */
-void sgames_deleted(const char *path);
+void sgames_deleted(const char *path, uint64_t before);
+/* The card's writers' stamp now (taken before a delete: sgames_deleted()) */
+uint64_t sgames_card_stamp(void);

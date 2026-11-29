@@ -90,6 +90,18 @@ uint32_t options_since_delete(void)
 	return deleted_once ? lv_tick_elaps(deleted_at) : UINT32_MAX;
 }
 
+/* A game's folder deleted now (the power menu's restart, turn off and sleep
+ * wait for it: the coordinator's answer to round 2's review of run 2) */
+static bool folder_deleting;
+#if defined(CONFIG_SCREEN_FILES) && defined(CONFIG_SCREEN_SETTINGS)
+static uint64_t card_before;	/* the sizes' card stamp before the delete */
+#endif
+
+bool options_game_deleting(void)
+{
+	return folder_deleting;
+}
+
 /* What the screen counts or deletes: the game's files, its saved games,
  * its recipe's layer (deleted only, never counted) */
 enum part { PART_FILES, PART_DATA, PART_LAYER, PARTS };
@@ -338,8 +350,16 @@ static void post_job(struct options *o, enum part part, enum files_op op)
 	if (!j || !c)
 		return;
 	j->card_rw = true;	/* the player said yes (deleting); counting writes nothing */
-	/* the game's folder: not while an install or the site's delete runs */
+	/* the game's folder: not while an install or the site's delete runs;
+	 * the guard again in the job's thread, its description deleted last */
 	j->install_lock = part == PART_FILES && op == FILES_DELETE;
+	j->game_folder = j->install_lock;
+	if (j->game_folder) {
+		folder_deleting = true;
+#if defined(CONFIG_SCREEN_FILES) && defined(CONFIG_SCREEN_SETTINGS)
+		card_before = sgames_card_stamp();
+#endif
+	}
 	o->job_part = part;
 	o->job_op = op;
 	o->job_no = c->files.job + 1;
@@ -545,6 +565,8 @@ static void job_done(struct options *o, const struct files_progress *p)
 	/* deleted (or not all of it): the buttons back, but for a game deleted
 	 * whole (none until the screen has gone back: deinit) */
 	o->deleting = false;
+	if (part == PART_FILES)
+		folder_deleting = false;
 	if (!(part == PART_FILES && p->state == FILES_DONE))
 		view_input_release(o);
 	if (o->spinner)
@@ -569,7 +591,7 @@ static void job_done(struct options *o, const struct files_progress *p)
 		ui_note_ex(LV_SYMBOL_TRASH, UI_NOTE_OK, tr(S_OPT_GAME_DELETED_FMT), game_title(o->game), 0);
 		o->gone = true;
 #if defined(CONFIG_SCREEN_FILES) && defined(CONFIG_SCREEN_SETTINGS)
-		sgames_deleted(o->asked_path);	/* the list's other sizes stay */
+		sgames_deleted(o->asked_path, card_before);	/* the list's other sizes stay */
 #endif
 		deleted_once = true;
 		deleted_at = lv_tick_get();
@@ -579,6 +601,12 @@ static void job_done(struct options *o, const struct files_progress *p)
 	ui_set_text(o->delete_value[part], "");
 	if (part == PART_FILES && p->state == FILES_FAILED && p->err == EBUSY && !p->files_done) {
 		ui_note(LV_SYMBOL_WARNING, UI_NOTE_WARN, tr(S_OPT_DEL_BUSY));	/* game-install's lock: nothing deleted */
+		return;
+	}
+	if (part == PART_FILES && p->state == FILES_FAILED && p->err == FILES_ERR_NOT_GAME) {
+		/* the guard in the job's thread: nothing deleted */
+		ui_info(o->scr, tr(S_OPT_DEL_NO_FOLDER));
+		LOGW("options", "%s: not deleted: %s is not a folder of its own", game_title(o->game), p->failed);
 		return;
 	}
 	if (p->state == FILES_DONE) {
@@ -743,6 +771,7 @@ static void copies_show(struct options *o, const struct gui_ctx *c)
 			again = o->copy_row[i];
 	}
 	ui_set_text(o->restore_value, o->n_copies ? "" : tr(S_OPT_NO_COPIES));
+	LOGD("options", "%s: %d copies shown%s", o->folder, o->n_copies, o->fps_value ? "" : " (the data mode)");
 	/* the question about a copy the new list has not where it was: taken away */
 	if (o->copy_dialog && (o->picked < 0 || o->picked >= o->n_copies ||
 			       strcmp(o->copies[o->picked].path, o->picked_path)))
@@ -989,10 +1018,12 @@ static void options_update(void *self, const struct gui_ctx *ctx, uint32_t chang
 		delete_start(o, ctx);	/* first: a count waits for it */
 		count_more(o, ctx);
 	}
-	if (!o->fps_value)
-		return;	/* the data mode: no frame limit */
+	/* the saves' copies in both modes (round 2's review of run 2: the data
+	 * mode's "Restore saved games" waited for ever) */
 	if (changed & CTX_SAVES)
 		saves_follow(o, ctx);
+	if (!o->fps_value)
+		return;	/* the data mode: no frame limit (all below is the frame limit's) */
 	o->fps = ctx_fps_limit(ctx, o->key, o->fps_default);
 	own = ctx_fps_limit_own(ctx, o->key);
 	if (o->fps_shown == o->fps && o->own_shown == own)

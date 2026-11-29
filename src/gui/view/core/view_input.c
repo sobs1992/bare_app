@@ -554,7 +554,13 @@ static void on_auto_sleep_check(void *ud)
 	(void)ud;
 	if (minutes <= 0 || vcore.screen_off || vcore.asleep || vcore.locked || vcore.quit_sent)
 		return;
-	if (now_ms() - vcore.last_input_ms < (uint64_t)minutes * 60000 || view_sleep_held())
+	if (view_sleep_held()) {
+		/* held: the minutes counted again from when it lets go (not asleep
+		 * seconds after the card came back: round 2's review of run 2) */
+		vcore.last_input_ms = now_ms();
+		return;
+	}
+	if (now_ms() - vcore.last_input_ms < (uint64_t)minutes * 60000)
 		return;
 	if (view_video_shown() == VIDEO_GAME && g.def && !strcmp(g.def->id, "media"))
 		return;
