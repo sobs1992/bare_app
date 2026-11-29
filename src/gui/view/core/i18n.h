@@ -292,6 +292,11 @@ enum str_id {
 	S_NOTE_DISCONNECTED, S_NOTE_NO_ANSWER, S_NOTE_REFUSED, S_NOTE_PAIR_FAILED, S_NOTE_CONNECT_FAILED,
 	/* the controls' drawing: what bare_app keeps */
 	S_PAD_MINIMISE, S_PAD_QUICK, S_PAD_VOLUME,
+	/* the controls' caption under the drawing (round 3): the D-pad's
+	 * buttons by name, a kept one, a button given nothing, no action said */
+	S_CTL_DPAD_UP, S_CTL_DPAD_DOWN, S_CTL_DPAD_LEFT, S_CTL_DPAD_RIGHT,
+	S_CTL_KEPT_FMT,		/* "%s": what bare_app does with it */
+	S_CTL_NOTHING, S_CTL_NO_LABEL,
 	S_CTL_LSTICK_GROUP, S_CTL_RSTICK_GROUP, S_CTL_GYRO_GROUP, S_CTL_X_INVERTED, S_CTL_Y_INVERTED,
 	S_CTL_SPEED, S_CTL_AIM,
 	/* the settings' list of games (round 2's run 2) and their data */
