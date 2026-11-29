@@ -397,8 +397,9 @@ static void button_value(struct controls *c, int b, bool focused)
 		snprintf(text, sizeof(text), "%s", ui_button_name(to));
 	ui_set_value(c->values[b], text, mark);
 	lv_obj_set_hidden(c->values[b], !focused && !mark);
+	/* tests: as it is now on the screen */
 	LOGD(TAG, "value %s: %s%s, %s", gp_button_name(b), mark ? "changed " : "", ui_button_name(to),
-	     focused ? "in focus" : mark ? "shown" : "hidden");
+	     lv_obj_is_hidden(c->values[b]) ? "hidden" : strstr(text, LV_SYMBOL_LEFT) ? "in focus" : "shown");
 }
 
 static void button_action(struct controls *c, int b)
@@ -666,6 +667,7 @@ static void *controls_init(lv_obj_t *parent, lv_obj_t **root)
 		ui_list(c->list);
 		return c;
 	}
+	LOGD(TAG, "of %s: %s", c->game.def->id, game_title(c->game));	/* tests: whose rows follow */
 	{
 		/* the drawing and its caption at the left, the list at the right:
 		 * the drawing as large as the column's width and what the caption

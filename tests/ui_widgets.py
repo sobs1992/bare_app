@@ -693,8 +693,11 @@ def pad():
             f6 = [(t, l) for n, t, l, *_ in caps if n == "F6"]
             expect(name + ": F6's caption: kept by the console, grey", f6 and f6[0][0] == kept + " (grey)",
                    str(f6[:1]))
+            conf = os.path.join(WORK, "pad-%s-%s" % (pf, lang), "bare_app.conf")
+            controls = re.findall(r"(?m)^controls\.[^=]*=(.*)$", open(conf).read()) if os.path.exists(conf) else []
             expect(name + ": Right on F6 changes nothing", not [v for b, v in values if b in ("f5", "f6")] and
-                   [t for r, t in rows_seq if r == "f6"] == [quick], str([v for b, v in values if b == "f6"]))
+                   [t for r, t in rows_seq if r == "f6"] == [quick] and not any(re.search(r"\bf[56]=", c) for c in controls),
+                   "%s %s" % ([v for b, v in values if b == "f6"], controls))
             # a button without an action: said so, grey
             y_caps = [t for n, t, *_ in caps if n == "Y"]
             expect(name + ": no action given: said so", y_caps[:1] == [("действие не указано" if lang == "ru" else
@@ -912,10 +915,13 @@ def recipes():
         expect("recipes %s %s %s: the controls of every game opened" % (pf, lang, device or "own device"),
                opened >= len(folders) - 3, "%d of %d" % (opened, len(folders)))
         # the built-in ones: an action on each row of a button they use
-        opens = [m.start() for m in re.finditer(r"\] D padmap: \w+ \(.*\)$", log, re.M)] + [len(log)]
         for g in ("doom", "homm3", "halflife"):
-            i = folders.index(g)
-            part = log[opens[i]:opens[i + 1]] if len(opens) == len(folders) + 1 else ""
+            if "options %s: no such game" % g in log:
+                print("recipes %s %s %s: %s not in this build" % (pf, lang, device or "own", g), flush=True)
+                continue
+            at = log.find("] D controls: of %s: " % g)
+            end = log.find("] D controls: of ", at + 1)
+            part = log[at:end if end >= 0 else len(log)] if at >= 0 else ""
             rows = dict(re.findall(r"\] D controls: row (\w+): (.*)", part))
             empty = sorted(r for r, t in rows.items() if not t and r not in BUILTIN_NONE[g] and r in DEVICE_BUTTONS
                            and r not in ("f5", "f6"))
