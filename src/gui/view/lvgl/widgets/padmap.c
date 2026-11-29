@@ -1703,10 +1703,15 @@ static void layout(lv_obj_t *obj, struct padmap *pm, struct frame *f, struct sid
 
 				lv_area_t t = text_area(&pm->laid_sides[s], c);
 
+				/* a label cut: whether three lines of its width would hold it
+				 * (the rule: cut only when they would not) */
+				bool cut = is_cut(c->text, pm->label[c->ctl]);
+				bool three = cut && fits(pm->label[c->ctl], c->font, t.x2 - t.x1 + 1, LINES_MAX);
+
 				LOGD("padmap", "label %s: %s %d..%d, %d lines %d px apart%s%s%s; text %d,%d..%d,%d", ctl_name(c->ctl),
 				     edge_names[s], (int)r.y1, (int)r.y2, c->lines,
 				     (int)(lv_font_get_line_height(c->font) - label_tight(c->font)),
-				     is_cut(c->text, pm->label[c->ctl]) ? ", cut" : "", c->grp >= 0 ? ", a row of " : "",
+				     !cut ? "" : three ? ", cut, three lines would hold it" : ", cut", c->grp >= 0 ? ", a row of " : "",
 				     c->grp >= 0 ? pm->lay.groups[c->grp].name : "", (int)t.x1, (int)t.y1, (int)t.x2, (int)t.y2);
 				{
 					lv_point_t pt[4];

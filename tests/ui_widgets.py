@@ -569,11 +569,11 @@ def pad_spacing(log, name):
           "gap %s px)" % ((name,) + (worst or (None, None, None, None))))
     expect("controls drawing %s: labels apart more than the lines of one" % name,
            last and worst is not None and worst[0] >= 6, str(worst))
-    # a label cut only when three lines of its width do not hold it: every
-    # one cut has three lines (one word, never broken, in one)
-    texts = dict(re.findall(r"\] D padmap: (\w+) = (.*?)(?: \(kept\))?$", log, re.M))
-    early = [(k, v[3]) for k, v in last.items() if v[5] and v[3] < 3 and " " in texts.get(k, " ")]
-    expect("controls drawing %s: a label cut only in three lines" % name, last and not early, str(early))
+    # a label cut only when three lines of its width do not hold it (the
+    # drawing says so of each one cut: its width measured as it fits them)
+    early = re.findall(r"\] D padmap: label (\w+): \w+ -?\d+\.\.-?\d+, (\d) lines \d+ px apart, cut, three lines would "
+                       r"hold it", log[log.rfind("D padmap: the device "):])
+    expect("controls drawing %s: a label cut only when three lines do not hold it" % name, last and not early, str(early))
 
 
 def devices_drawn():
