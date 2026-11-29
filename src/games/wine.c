@@ -412,6 +412,23 @@ static const char *wine_label(int i, int c, const struct platform *pf)
 	return shown[c];
 }
 
+/* A label of [labels] / [labels.ru] (as wine_label() picks the section),
+ * not the keys' words it makes without one */
+static bool wine_labelled(int i, int c)
+{
+	const struct wine_game *g;
+	int ru = !strncmp(i18n_lang(), "ru", 2), k;
+
+	if (i < 0 || i >= count || c < 0 || c >= GAME_CONTROLS)
+		return false;
+	g = &found[i];
+	for (k = 0; ru && k < GAME_CONTROLS && !g->labels[1][k][0]; k++)
+		;
+	if (k == GAME_CONTROLS)
+		ru = 0;
+	return g->labels[ru][c][0] != '\0';
+}
+
 static const char *wine_missing(int i)
 {
 	static char path[PATH_MAX * 2];
@@ -556,6 +573,7 @@ const struct game_def game_wine = {
 	.watch = wine_games,
 	.start = wine_start,
 	.label = wine_label,
+	.labelled = wine_labelled,
 	.storage = wine_storage,
 	.layer = wine_layer,
 };

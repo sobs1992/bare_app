@@ -167,6 +167,10 @@ bool options_game_deleting(void);
 lv_obj_t *ui_padmap_create(lv_obj_t *parent, uint32_t buttons, bool left_stick, bool right_stick);
 void ui_padmap_focus(lv_obj_t *pm, int ctl);
 int32_t ui_padmap_height_for(lv_obj_t *pm, int32_t width);
+/* Whether control ctl is drawn (on a pad: one of its buttons presses it);
+ * whether the drawing is an external pad's */
+bool ui_padmap_shows(lv_obj_t *pm, int ctl);
+bool ui_padmap_is_pad(lv_obj_t *pm);
 
 /* widgets/covers.c: covers made for a tile once (B9): size x size, round
  * corners of radius, made again when the file changes (B-2's review 15).

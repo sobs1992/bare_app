@@ -296,7 +296,7 @@ enum str_id {
 	 * buttons by name, a kept one, a button given nothing, no action said */
 	S_CTL_DPAD_UP, S_CTL_DPAD_DOWN, S_CTL_DPAD_LEFT, S_CTL_DPAD_RIGHT, S_CTL_DPAD,
 	S_CTL_KEPT_FMT,		/* "%s": what bare_app does with it */
-	S_CTL_NOTHING, S_CTL_NO_LABEL,
+	S_CTL_NOTHING, S_CTL_NO_LABEL, S_CTL_NOT_ON_PAD,
 	S_CTL_LSTICK_GROUP, S_CTL_RSTICK_GROUP, S_CTL_GYRO_GROUP, S_CTL_X_INVERTED, S_CTL_Y_INVERTED,
 	S_CTL_SPEED, S_CTL_AIM,
 	/* the settings' list of games (round 2's run 2) and their data */

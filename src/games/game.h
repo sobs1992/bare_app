@@ -120,6 +120,10 @@ struct game_def {
 	 * may change with the next call.
 	 */
 	const char *(*label)(int entry, int c, const struct platform *pf);
+	/* Optional: whether label() of c is the game's own word for it (a
+	 * recipe's [labels]), not what bare_app makes of the keys it sends
+	 * ("Enter", "gamepad"); NULL: label() always is */
+	bool (*labelled)(int entry, int c);
 	/* Optional: where the entry's files and saved games are; NULL: not known
 	 * (its options offer no deleting) */
 	void (*storage)(int entry, struct game_storage *st);
@@ -172,6 +176,9 @@ const char *game_title(struct game_ref g);
 bool game_trigger_volume(struct game_ref g, const struct platform *pf);
 /* What control c (game_def.label()) does in the game; NULL if not known */
 const char *game_control_label(struct game_ref g, int c, const struct platform *pf);
+/* ...and that is what the game says it does (a label of its recipe), not
+ * the keys bare_app sends for it: game_def.labelled() */
+bool game_control_labelled(struct game_ref g, int c, const struct platform *pf);
 /* A control by its name in the games' ini files ("a", "l1", "up", "stick",
  * "rstick": bare_app_wine's [keys]), -1 if none */
 int game_control_by_name(const char *name);

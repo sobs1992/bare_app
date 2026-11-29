@@ -603,6 +603,13 @@ const char *game_control_label(struct game_ref g, int c, const struct platform *
 	return l && *l ? l : NULL;
 }
 
+bool game_control_labelled(struct game_ref g, int c, const struct platform *pf)
+{
+	if (!game_control_label(g, c, pf))
+		return false;
+	return !g.def->labelled || g.def->labelled(g.entry, c);
+}
+
 bool game_trigger_volume(struct game_ref g, const struct platform *pf)
 {
 	(void)pf;	/* alike on every board so far */

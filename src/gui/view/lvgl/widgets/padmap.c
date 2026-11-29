@@ -556,10 +556,15 @@ static void draw_grille(lv_layer_t *layer, const struct frame *f, const struct l
 		}
 }
 
+static bool lit_dpad(const struct spot *sp)
+{
+	return sp->ctl >= GP_UP && sp->ctl <= GP_RIGHT;
+}
+
 static bool lit(const struct padmap *pm, const struct spot *sp)
 {
 	if (pm->focus == UI_PADMAP_DPAD)	/* the whole D-pad */
-		return sp->ctl >= GP_UP && sp->ctl <= GP_RIGHT;
+		return lit_dpad(sp);
 	return sp->ctl >= 0 && pm->focus == sp->ctl;
 }
 
@@ -677,6 +682,29 @@ static void on_draw(lv_event_t *e)
 			draw_ring(layer, &f, &lk->spots[i]);
 }
 
+/* What a pad's button presses here: the pad driver's table (input_pad_as(),
+ * pad_keys_as()); BARE_APP_PAD_AS="start=f1,select=f2,menu=f6" in its stead
+ * (tests on a PC, which has no pad driver: the GO Ultra's table) */
+static int pad_as(int id)
+{
+	const char *env = getenv("BARE_APP_PAD_AS");
+	char buf[160], *save = NULL;
+
+	if (!env || !*env)
+		return input_pad_as(id);
+	snprintf(buf, sizeof(buf), "%s", env);
+	for (char *t = strtok_r(buf, ", ", &save); t; t = strtok_r(NULL, ", ", &save)) {
+		char *eq = strchr(t, '=');
+
+		if (!eq)
+			continue;
+		*eq = '\0';
+		if (gp_button_from_name(t) == id)
+			return gp_button_from_name(eq + 1);
+	}
+	return id;
+}
+
 static void on_delete(lv_event_t *e)
 {
 	lv_free(lv_obj_get_user_data(lv_event_get_current_target_obj(e)));
@@ -707,7 +735,7 @@ lv_obj_t *ui_padmap_create(lv_obj_t *parent, uint32_t buttons, bool left_stick, 
 			struct spot *sp = &pm->lay.spots[i];
 
 			if (sp->id >= 0 && sp->id < GP_COUNT)
-				sp->ctl = (int8_t)input_pad_as(sp->id);
+				sp->ctl = (int8_t)pad_as(sp->id);
 		}
 	lv_obj_set_user_data(obj, pm);
 	lv_obj_add_event_cb(obj, on_draw, LV_EVENT_DRAW_MAIN, NULL);
@@ -741,6 +769,27 @@ void ui_padmap_focus(lv_obj_t *obj, int ctl)
 	pm->focus = ctl;
 	lv_obj_invalidate(obj);
 	LOGD("padmap", "focus %s", ctl_name(ctl));
+}
+
+/* Whether control ctl is drawn (a pad's: one of its buttons presses it) */
+bool ui_padmap_shows(lv_obj_t *obj, int ctl)
+{
+	struct padmap *pm = lv_obj_get_user_data(obj);
+
+	if (!pm)
+		return true;	/* nothing drawn at all: not said of each control */
+	for (int i = 0; i < pm->lay.n; i++)
+		if (!is_decor(&pm->lay.spots[i]) && drawn(pm, &pm->lay.spots[i]) &&
+		    (pm->lay.spots[i].ctl == ctl || (ctl == UI_PADMAP_DPAD && lit_dpad(&pm->lay.spots[i]))))
+			return true;
+	return false;
+}
+
+bool ui_padmap_is_pad(lv_obj_t *obj)
+{
+	struct padmap *pm = lv_obj_get_user_data(obj);
+
+	return pm && pm->lay.pad;
 }
 
 /* The drawing's height for a width (all of it: the shoulders over the body
