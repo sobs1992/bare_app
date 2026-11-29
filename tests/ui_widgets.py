@@ -685,7 +685,82 @@ def pad_lit():
                "%s %s %s" % (focus[-1:], counts, caps[-1:]))
 
 
+# every button a row can give the game (the PC's rows: all of them), and none
+PC_TARGETS = len(PC_ROWS) + 1
+
+
+def pad_values():
+    """the review of round 3: in the list no name and no value is ever cut,
+    whatever the row shows (every button it can give the game, with the
+    arrows in focus and the dot of a change; on and off; every speed; what
+    the console keeps), on both grids, in both languages: Right through all
+    of a button row's values (back to its own), then down; a stick's axes
+    on and off, its speed up to 200 % and down to 50 %, then X. The check
+    (uicheck: "a text cut", the list's labels cut, not dotted) after each key"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(case):
+        pf, lang = case
+        steps = [("sleep", 2.5), "y wait:900 a wait:1200"]
+        for _ in PC_ROWS:
+            steps += ["right wait:20 " * PC_TARGETS, "down wait:60"]
+        for _ in range(2):	# a stick: X, Y inverted on and off, its speed
+            steps += ["right wait:20 down wait:40", "right wait:20 right wait:20 down wait:40",
+                      "right wait:20 " * 20 + "left wait:20 " * 30 + "x wait:60 down wait:60"]
+        tag = "values-%s-%s" % (pf, lang)
+        log, _ = run(pf, lang, steps, games={"pad": PAD_GAME}, tag=tag)
+        vals = re.findall(r"\] D controls: value (\w+): (.*)", log)
+        seen = {b for b, v in vals if "changed" in v and "in focus" in v}
+        expect("controls %s %s: every button row through its values" % (pf, lang),
+               len(seen) == len(PC_ROWS) - 2, "%d rows changed: %s" % (len(seen), sorted(seen)))
+        expect("controls %s %s: the speeds walked" % (pf, lang),
+               re.search(r"\] D value: \S+ 200%", log) and re.search(r"\] D value: \S+ 50%", log), "no 200 % / 50 %")
+        width = re.findall(r"the list (\d+) px", log)
+        print("controls %s %s: the list %s px" % (pf, lang, width[:1]), flush=True)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(one, [(pf, lang) for pf in PLATFORMS for lang in LANGS]))
+
+
+def pad_more():
+    """a wine.ini's control without a label (The Bard's Tale's D-pad: the
+    pad's own, "gamepad" its keys' word in every way): no action, grey, the
+    one D-pad arm lit, not the whole D-pad; an external pad as the GO Ultra
+    has it (Start F1, Select F2, Home F6): F1's row lights Start, F3's none
+    and its caption says the pad has none"""
+    for pf in PLATFORMS:
+        log, _ = run(pf, "ru", [("sleep", 2.5), ("ctl", "options Bare Pad", 1.2), "a wait:1200", "down wait:300",
+                                "up wait:500"], wine_ini={"bp": "name = Bare Pad\nexe = bp.exe\n[keys]\ndpad = pad\n"},
+                     tag="bare-%s" % pf)
+        caps = re.findall(r"\] D controls: caption (.*?): (.*) \(\d+ lines", log)
+        focus = re.findall(r"\] D padmap: focus (\w+)", log)
+        expect("controls %s: a control without a label: not an action, one arm lit" % pf,
+               caps[-1:] and caps[-1][0].endswith("  Крестовина вверх") and
+               caps[-1][1] == "действие не подписано (grey)" and focus[-1:] == ["up"],
+               "%s %s" % (caps[-1:], focus[-1:]))
+        tag = "padf-%s" % pf
+        log, _ = run(pf, "ru", [("sleep", 2.5), "y wait:900 a wait:1200", "down wait:120 " * 15 + "wait:500"],
+                     games={"pad": PAD_GAME}, tag=tag, shot=True,
+                     env_extra={"BARE_APP_DEVICE": "pad", "BARE_APP_PAD_AS": "start=f1,select=f2,menu=f6"})
+        at = drawn_at(log)
+        ppm = os.path.join(WORK, tag, "shot.ppm")
+        counts = {c: accent_in(ppm, box) for c, box in at.items()} if os.path.exists(ppm) else {}
+        focus = re.findall(r"\] D padmap: focus (\w+)", log)
+        expect("controls %s: an external pad: F1's row lights its Start" % pf,
+               focus[-1:] == ["f1"] and counts.get("f1", 0) >= 5 and "control start pill" in log and
+               re.search(r"control start \w+ .* as f1", log) and not any(n for c, n in counts.items() if c != "f1"),
+               "%s %s" % (focus[-1:], counts))
+        log, _ = run(pf, "ru", [("sleep", 2.5), "y wait:900 a wait:1200", "down wait:120 " * 17 + "wait:400"],
+                     games={"pad": PAD_GAME}, tag="padf3-%s" % pf,
+                     env_extra={"BARE_APP_DEVICE": "pad", "BARE_APP_PAD_AS": "start=f1,select=f2,menu=f6"})
+        caps = re.findall(r"\] D controls: caption (.*?): (.*) \(\d+ lines", log)
+        expect("controls %s: an external pad: F3 none of its buttons, said" % pf,
+               caps[-1:] == [("F3", "на этом геймпаде нет (grey)")], str(caps[-1:]))
+
+
 def pad():
+    pad_values()
+    pad_more()
     pad_lit()
     for pf in PLATFORMS:
         for lang in LANGS:
@@ -733,8 +808,8 @@ def pad():
                    "%s %s" % ([v for b, v in values if b == "f6"], controls))
             # a button without an action: said so, grey
             y_caps = [t for n, t, *_ in caps if n == "Y"]
-            expect(name + ": no action given: said so", y_caps[:1] == [("действие не указано" if lang == "ru" else
-                                                                       "no action given") + " (grey)"], str(y_caps))
+            expect(name + ": no action labelled: said so", y_caps[:1] == [("действие не подписано" if lang == "ru" else
+                                                                         "no action labelled") + " (grey)"], str(y_caps))
             focus = re.findall(r"\] D padmap: focus (\w+)", log)
             expect(name + ": the row in focus lit", "a" in focus and "up" in focus, str(focus[:8]))
             expect(name + ": a stick's rows light the stick", "lstick" in focus, str(focus[-6:]))
@@ -803,11 +878,38 @@ for _b in ("l1", "r1", "l2", "r2", "f3", "f4", "up", "down", "left", "right"):
 for _b in ("up", "down", "left", "right"):
     EXCEPT[("pop", _b)] = ("the arrow keys: the audit (6.14) found they do not move its menus; what they do in "
                            "play no source says")
+for _g in ("monkey1", "monkey2", "monkey3", "monkey4", "monkey5"):
+    EXCEPT[(_g, "x")] = "Enter: what it does in the game no source says (the audit's 6.13: \"Enter\")"
+EXCEPT[("nfsmw", "rstick")] = "the mouse: what the game does with it no source says"
 EXCEPT[("syberia", "rstick")] = ("the mouse wheel (bare_app_wine's default): whether the game uses it no source "
                                  "says (the audit's SYB-3: to be tried by hand)")
 # what a built-in game's button does (its game_def's label()): those it
 # leaves alone (Doom: ports/doom/doom_main.c key_for() has no key for X, L1)
 BUILTIN_NONE = {"doom": {"x", "l1"}, "homm3": set(), "halflife": set()}
+
+
+# a label that is a key's or a mouse button's name, not what it does (the
+# review of round 3: Monkey Island's "Enter", "Space")
+KEY_NAMES = {"enter", "esc", "escape", "space", "пробел", "tab", "backspace", "shift", "ctrl", "alt", "click", "клик",
+             "right click", "правый клик", "left click", "левый клик", "mouse", "мышь", "gamepad", "геймпад"} | \
+    {"f%d" % i for i in range(1, 25)}
+# ...where no source tells more than the click (the audit's tables)
+KEY_OK = {("hota", "a"): "a strategy played by the mouse: the click is its action (the audit's 6.11)",
+          ("daemonica", "a"): "played with the mouse: the click is its action (the audit's 6.17)",
+          ("pirates", "a"): "the audit's 6.10: the click", ("pirates", "y"): "the audit's 6.10: the right click",
+          ("neighbours", "y"): "the audit's 6.8: the right click", ("neighbours2", "y"): "the audit's 6.8: the right click"}
+for _g in ("monkey1", "monkey2", "monkey3", "monkey4", "monkey5"):
+    KEY_OK[(_g, "y")] = "the audit's 6.13: the right click"
+
+
+def key_named(t):
+    """t is a key's name, or starts with a keyboard key's ("Enter (save...)")"""
+    low = t.strip().lower()
+    if low in KEY_NAMES:
+        return True
+    # a keyboard key's name, then its explanation: "Enter (save...)", "Ctrl: one off"
+    m = re.match(r"([a-zа-я0-9]+)(\s*\(|:|\+)", low)
+    return bool(m) and m.group(1) in KEY_NAMES - {"клик", "click", "mouse", "мышь", "gamepad", "геймпад"}
 
 
 def ini_sections(text):
@@ -905,6 +1007,9 @@ def label_audit():
         expect("labels %s: every control with an action in both languages" % name, not missing, str(missing))
         expect("labels %s: none for a control that does nothing" % name, not stale, str(stale))
         expect("labels %s: no exception for a control labelled" % name, not unused, str(unused))
+        keys = sorted("%s=%s" % (c, t) for lab in (en, ru) for c, t in lab.items()
+                      if c in acts and key_named(t) and (game, c) not in KEY_OK)
+        expect("labels %s: an action, not a key's name" % name, not keys, str(keys))
     print("labels: game, labelled / with an action, left without (EXCEPT)")
     for name, n, m, ex in table:
         print("  %-28s %2d / %2d  %s" % (name, n, m, " ".join(ex)))
