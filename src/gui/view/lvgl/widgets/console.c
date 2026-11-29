@@ -169,6 +169,51 @@ void ui_value_one_line(lv_obj_t *value)
 	lv_obj_set_height(value, lv_font_get_line_height(lv_obj_get_style_text_font(value, 0)));
 }
 
+/*
+ * A slider on its row's one line (round 3: every row of a list one height,
+ * so a step down or up moves the window by a row): the name, the slider in
+ * the rest of the line, the value at the right as wide as "100%" at least
+ * (the slider keeps its length whatever the value). The knob reaches past
+ * the track's ends by its padding: the track's margins keep it off the
+ * texts and the focus frame.
+ */
+lv_obj_t *ui_row_slider(lv_obj_t *row, lv_obj_t *value)
+{
+	/* the track in a box taking the rest of the line (flex's grow leaves
+	 * a grown item's margins out: the box's padding instead) */
+	lv_obj_t *box = lv_obj_create(row), *sl;
+	int32_t knob = ui_px(6);
+	lv_point_t w;
+
+	lv_obj_remove_style_all(box);
+	lv_obj_set_size(box, 1, LV_SIZE_CONTENT);
+	lv_obj_set_flex_grow(box, 1);
+	lv_obj_set_style_pad_left(box, knob + ui_px(6), 0);
+	lv_obj_set_style_pad_right(box, knob + ui_px(2), 0);
+	lv_obj_set_style_pad_ver(box, knob, 0);
+	lv_obj_set_scrollable(box, false);
+	lv_obj_set_clickable(box, false);
+	lv_obj_move_to_index(box, lv_obj_get_index(value));	/* before the value */
+	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);	/* never under the name */
+
+	sl = lv_slider_create(box);
+	lv_group_remove_obj(sl);	/* the row moves it */
+	lv_obj_set_clickable(sl, false);
+	lv_obj_set_size(sl, LV_PCT(100), ui_px(6));
+	lv_obj_set_style_bg_color(sl, lv_color_lighten(UI_COLOR_LINE, LV_OPA_20), LV_PART_MAIN);
+	lv_obj_set_style_bg_color(sl, UI_COLOR_ACCENT, LV_PART_INDICATOR);
+	lv_obj_set_style_bg_color(sl, lv_color_white(), LV_PART_KNOB);
+	lv_obj_set_style_pad_all(sl, knob, LV_PART_KNOB);
+	lv_obj_set_style_shadow_width(sl, 0, LV_PART_KNOB);
+
+	lv_text_get_size(&w, "100%", lv_obj_get_style_text_font(value, 0), 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+	lv_obj_set_flex_grow(value, 0);
+	lv_obj_set_width(value, LV_SIZE_CONTENT);
+	lv_obj_set_style_min_width(value, w.x, 0);
+	lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
+	return sl;
+}
+
 int ui_audio_volume(const struct gui_ctx *c)
 {
 	return c->audio.available && c->audio.volume >= 0 ? c->audio.volume : -1;

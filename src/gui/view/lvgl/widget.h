@@ -237,6 +237,9 @@ lv_color_t ui_value_color(enum ui_row_kind kind);
  * dots if longer (B12: a value never goes under the name, except
  * information that must be read whole) */
 void ui_value_one_line(lv_obj_t *value);
+/* A slider on the row's line, between its name and value (the value given,
+ * already on the row): the row one line high as every other (round 3) */
+lv_obj_t *ui_row_slider(lv_obj_t *row, lv_obj_t *value);
 /* B4: Wi-Fi's and Bluetooth's state in words (settings, quick menu, their
  * screens): "Off", the network, "Connecting…"; "On", the device (its kind's
  * icon before its name), "connected: 2" */

@@ -34,6 +34,7 @@
 #include <stdlib.h>
 
 #include "../widget.h"
+#include "core/log.h"
 #include "gui/action.h"
 
 #define PANEL_CELLS 16	/* the panel's width, and the icons' column */
@@ -43,7 +44,7 @@
 enum row_id { Q_BRIGHTNESS, Q_VOLUME, Q_OUTPUT, Q_WIFI, Q_BT, Q_SYSMON, Q_BATTERY, Q_CLOSE, Q_POWER, Q_COUNT };
 
 struct qrow {
-	lv_obj_t *obj, *value, *slider, *arrow;
+	lv_obj_t *obj, *name, *value, *slider, *arrow;
 };
 
 struct quick {
@@ -226,7 +227,8 @@ static lv_obj_t *label_new(lv_obj_t *parent, lv_color_t color)
 	return l;
 }
 
-/* The symbol and the name on the left, the value on the right, a slider under them */
+/* The symbol and the name on the left, the value on the right, a slider
+ * between them: every row one line, one height */
 static void row_new(struct quick *q, lv_obj_t *parent, int id)
 {
 	struct qrow *r = &q->rows[id];
@@ -249,7 +251,7 @@ static void row_new(struct quick *q, lv_obj_t *parent, int id)
 	console_focus_box(o);
 
 	/* the icon in its slot and the name: one item, a long value goes under it */
-	ui_icon_line_create(o, UI_FONT_MID, rows[id].symbol, tr(rows[id].name), NULL);
+	r->name = ui_icon_line_create(o, UI_FONT_MID, rows[id].symbol, tr(rows[id].name), NULL);
 	r->value = label_new(o, UI_COLOR_ACCENT);	/* every row's value can be changed */
 	ui_value_one_line(r->value);	/* never under the name: cut with dots */
 	if (rows[id].link) {
@@ -258,26 +260,41 @@ static void row_new(struct quick *q, lv_obj_t *parent, int id)
 	}
 
 	if (rows[id].slider) {
-		lv_obj_t *sl = lv_slider_create(o);
-
-		lv_group_remove_obj(sl);	/* the row moves it */
-		lv_obj_set_clickable(sl, false);
-		/* the knob reaches past the track's ends: drawn that much shorter */
-		lv_obj_set_size(sl, LV_PCT(100), ui_px(6));
-		lv_obj_set_style_transform_width(sl, -(ui_px(6) / 2 + ui_px(6)), 0);
-		lv_obj_set_style_margin_bottom(sl, ui_px(6), 0);
-		lv_obj_set_style_bg_color(sl, lv_color_lighten(UI_COLOR_LINE, LV_OPA_20), LV_PART_MAIN);
-		lv_obj_set_style_bg_color(sl, UI_COLOR_ACCENT, LV_PART_INDICATOR);
-		lv_obj_set_style_bg_color(sl, lv_color_white(), LV_PART_KNOB);
-		lv_obj_set_style_pad_all(sl, ui_px(6), LV_PART_KNOB);
-		lv_obj_set_style_shadow_width(sl, 0, LV_PART_KNOB);
-		lv_slider_set_range(sl, id == Q_BRIGHTNESS ? BRIGHT_MIN / STEP : 0, 100 / STEP);
-		r->slider = sl;
+		/* on the name's line: every row one height (round 3) */
+		r->slider = ui_row_slider(o, r->value);
+		lv_slider_set_range(r->slider, id == Q_BRIGHTNESS ? BRIGHT_MIN / STEP : 0, 100 / STEP);
 	}
 	lv_group_add_obj(q->group, o);
 	lv_obj_add_event_cb(o, on_key, LV_EVENT_KEY, q);
 	lv_obj_add_event_cb(o, on_click, LV_EVENT_CLICKED, q);
 	lv_obj_add_event_cb(o, on_focused, LV_EVENT_FOCUSED, q);
+}
+
+/*
+ * Every row one height (round 3, the user's recording: the taller slider
+ * rows made a step jump the window or leave a gap): the window as many
+ * whole rows high as fit, the sliders starting at one x (the longer of the
+ * two names: they do not stand at two places).
+ */
+static void fit_rows(struct quick *q, lv_obj_t *list)
+{
+	int32_t avail = lv_obj_get_style_height(list, 0), row, name = 0;
+
+	lv_obj_update_layout(list);
+	for (int i = 0; i < Q_COUNT; i++)
+		if (rows[i].slider)
+			name = LV_MAX(name, lv_obj_get_width(q->rows[i].name));
+	for (int i = 0; i < Q_COUNT; i++)
+		if (rows[i].slider)
+			lv_obj_set_style_min_width(q->rows[i].name, name, 0);
+	row = lv_obj_get_height(q->rows[Q_POWER].obj);	/* always there, a row as any */
+	if (row > 0 && avail >= row)
+		lv_obj_set_height(list, avail / row * row);
+	for (int i = 0; i < Q_COUNT; i++)	/* the tests: one height */
+		if (lv_obj_get_height(q->rows[i].obj) != row)
+			LOGW("quick", "the row %d is %d px, the others %d", i, (int)lv_obj_get_height(q->rows[i].obj),
+			     (int)row);
+	LOGD("quick", "rows of %d px, the window %d px", (int)row, (int)lv_obj_get_style_height(list, 0));
 }
 
 /*
@@ -336,6 +353,7 @@ static void *quick_init(lv_obj_t *parent, lv_obj_t **root)
 	ui_list(list);
 	for (int i = 0; i < Q_COUNT; i++)
 		row_new(q, list, i);
+	fit_rows(q, list);
 	/* over a game in front only (it is closed from home otherwise) */
 	lv_obj_set_hidden(q->rows[Q_CLOSE].obj, !view_game_in_front());
 

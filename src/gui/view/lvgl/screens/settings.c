@@ -287,9 +287,9 @@ static void value_fit(struct row *r)
 	int32_t w = lv_obj_get_content_width(r->obj), rest;
 	lv_point_t name, value;
 
-	if (!r->obj || r->kind == ROW_LINK)
-		return;
-	if (r->kind == ROW_CHOICE || r->kind == ROW_SLIDER || r->kind == ROW_CLOCK) {
+	if (!r->obj || r->kind == ROW_LINK || r->kind == ROW_SLIDER)
+		return;		/* a slider's value: on its line, as wide as "100%" (ui_row_slider()) */
+	if (r->kind == ROW_CHOICE || r->kind == ROW_CLOCK) {
 		link_fit(r);
 		return;
 	}
@@ -624,7 +624,7 @@ static lv_obj_t *label_new(lv_obj_t *parent, lv_color_t color)
 	return l;
 }
 
-/* name on the left, the value on the right, a slider under them */
+/* name on the left, the value on the right, a slider between them */
 static struct row *row_new(struct settings *s, enum row_id id, enum row_kind kind,
 			   enum str_id name)
 {
@@ -669,23 +669,9 @@ static struct row *row_new(struct settings *s, enum row_id id, enum row_kind kin
 	}
 
 	if (kind == ROW_SLIDER) {
-		lv_obj_t *sl = lv_slider_create(o);
-
-		lv_group_remove_obj(sl);	/* the row moves it */
-		lv_obj_set_clickable(sl, false);
-		/* as wide as the text, drawn a knob's half shorter at each
-		 * end: the knob reaches past the track's ends by that, and
-		 * stays clear of the focus frame */
-		lv_obj_set_size(sl, LV_PCT(100), ui_px(6));
-		lv_obj_set_style_transform_width(sl, -(ui_px(6) / 2 + ui_px(6)), 0);
-		lv_obj_set_style_margin_bottom(sl, ui_px(6), 0);
-		lv_obj_set_style_bg_color(sl, lv_color_lighten(UI_COLOR_LINE, LV_OPA_20), LV_PART_MAIN);
-		lv_obj_set_style_bg_color(sl, UI_COLOR_ACCENT, LV_PART_INDICATOR);
-		lv_obj_set_style_bg_color(sl, lv_color_white(), LV_PART_KNOB);
-		lv_obj_set_style_pad_all(sl, ui_px(6), LV_PART_KNOB);
-		lv_obj_set_style_shadow_width(sl, 0, LV_PART_KNOB);
-		lv_slider_set_range(sl, 0, 100 / STEP);
-		r->slider = sl;
+		/* on the name's line, as the quick menu's: one height (round 3) */
+		r->slider = ui_row_slider(o, r->value);
+		lv_slider_set_range(r->slider, 0, 100 / STEP);
 	}
 	if (kind == ROW_INFO) {
 		/* a caption, not an item: in the small font too (a long one, a
