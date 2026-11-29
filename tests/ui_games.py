@@ -691,7 +691,9 @@ def saves_part():
     w_sw = r.where()
     r.key("b", 0.5)
     r.ctl("back", 0.6)
-    os.unlink(sw)
+    link_kept = os.path.islink(sw)
+    if os.path.lexists(sw):
+        os.unlink(sw)
     os.makedirs(sw)
     with open(os.path.join(sw, "s.sav"), "w") as f:
         f.write("sw" * 50)
@@ -705,8 +707,8 @@ def saves_part():
     expect("saves: wine, doom, logs, a link: no delete of them", all(locked.values()), locked)
     expect("saves: said in the log", log.count("its saves are not its own: no delete") >= 4 and
            "not this game's own saves" in log, re.findall(r"W games: .*own saves.*", log)[:3])
-    expect("saves: made a link after the question: refused in the job's thread, said", asked_sw and
-           "is not the game's own saves" in log and w_sw[2] > 0, (asked_sw, w_sw))
+    expect("saves: made a link after the question: refused in the job's thread, said, the link kept", asked_sw and
+           "is not the game's own saves" in log and w_sw[2] > 0 and link_kept, (asked_sw, w_sw, link_kept))
     gone = sorted(set(before[0]) - set(after[0]))
     expect("saves: a game of its own: exactly its saves gone", gone == ["saves/norm/", "saves/norm/s.sav"], gone)
     expect("saves: every other byte as it was (the Wine prefix, the others, the link's target)",
