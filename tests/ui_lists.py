@@ -197,6 +197,18 @@ def one(platform, lang, name, screen, steps, bar, env=None, cats_all=False):
         ranks = [rank(h.split(" ")[0]) for h in line.split(" | ") if h]
         if ranks != sorted(ranks):
             failures.append("%s %s: the hints out of order: %s" % (platform_lang, name, line))
+    # round 3: the quick menu's rows of one height, its window whole rows;
+    # the games' space over their list, not rows of it, the list whole games
+    if name.startswith("quick menu"):
+        q = re.findall(r"\] D quick: rows of (\d+) px, the window (\d+) px", log)
+        odd = re.findall(r"\] W quick: (.*)", log)
+        if not q or odd or any(int(w) % int(r) for r, w in q):
+            failures.append("%s %s: the quick menu's rows not of one height or its window not whole rows: %s %s"
+                            % (platform_lang, name, q[:1], odd[:2]))
+    if "games" in name and screen == "settings":
+        sp = re.findall(r"\] D settings-games: the space (\d+) px over the list, (\d+) games of (\d+) px", log)
+        if not sp or any(int(h) <= 0 or int(n) < 2 for h, n, _ in sp):
+            failures.append("%s %s: the space not over the list of whole games: %s" % (platform_lang, name, sp[:2]))
     checks = [m for m in CHECK.finditer(log) if int(m.group(1)) == SCREEN[screen]]
     problems = PROBLEM.findall(log)
     bars = max((int(m.group(4)) for m in checks), default=0)
@@ -286,6 +298,11 @@ for pf in PLATFORMS:
     scene(pf, "settings, the list of games", "settings",
           [("ctl", "open settings"), keys("down", 5), "right wait:300", keys("down", 44), ("sleep", 2.0),
            keys("up", 44)], True, GAMES40)
+    # round 3, the user's recording: down 4, up 4, down 4 near the list's
+    # start (the space over the list, not rows of it: no jumps)
+    scene(pf, "settings, the games, the user's path", "settings",
+          [("ctl", "open settings"), keys("down", 5), "right wait:300", ("sleep", 3.0), keys("down", 4),
+           keys("up", 4), keys("down", 4)], True, GAMES40)
     scene(pf, "a game's data", "options",
           [("ctl", "open settings"), keys("down", 5), "right wait:300", keys("down", 3), "a wait:900",
            keys("down", 6), keys("up", 6)], False, GAMES40)

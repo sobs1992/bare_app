@@ -9,9 +9,12 @@
  * any height count as they are. A row not seen whole is not drawn (opa 0:
  * the layout stays), a row seen whole always is: under the last row there
  * is never the room the next one needs. The focus brings its row in whole,
- * moving as little as it can (choose()); the first row to focus brings the
- * rows before it too (a note at the top), the last one as many of those
- * after it as fit with it (the information at the end). A list that some
+ * moving as little as it can towards the step (choose(): round 3, a step
+ * down puts the row last, a step up first with its caption); the first row
+ * to focus brings the rows before it too (a note at the top), the last one
+ * as many of those after it as fit with it (the information at the end).
+ * A step moves the window by a row when the list's rows are of one height:
+ * the screens keep them so (sliders on their row's line). A list that some
  * rows are out of has a thin bar at its right: where the window is in the
  * rows and how much of them it shows. The bar goes into the list's right
  * padding when there is room (a menu's box), else just right of it (into
@@ -33,7 +36,8 @@
  * the screen is measured in its window of rows (ui_list_check()): a row
  * drawn that is not inside it whole, a row inside it whole not drawn, room
  * under the last row drawn that the next one would fit in, a row the list
- * never shows whatever has the focus (reachable()), a bar missing or shown
+ * never shows whatever has the focus (reachable()), the window moved for a
+ * row seen whole or further than a step needs (check_step()), a bar missing or shown
  * for nothing, a scrolling container that is not a list (ui_list_exempt():
  * the library's tiles) is logged as "ui-check: ...". So is every text, on
  * the screen and over it (rows, headers, the footer, the hint line, the
@@ -287,20 +291,9 @@ static void set_drawn(lv_obj_t *row, bool drawn)
 		lv_obj_set_style_opa(row, LV_OPA_TRANSP, 0);
 }
 
-/* The room left under the last row seen whole from start k (round 2's R9:
- * rows of other heights leave some) */
-static int32_t room_under(const struct win *w, int k)
-{
-	int last = -1;
-
-	for (int i = 0; i < w->n; i++)
-		if (whole_at(w, i, k))
-			last = i;
-	return last < 0 ? w->h : start_of(w, k) + w->h + w->pb - w->rows[last].b;
-}
-
 /* The rows not to focus right above row f (a group's caption: Wi-Fi's
- * "Available", Bluetooth's "Devices nearby"): its first, f if none */
+ * "Available", Bluetooth's "Devices nearby"; information about the row
+ * under it): its first, f if none */
 static int caption_of(const struct win *w, int f)
 {
 	int top = f;
@@ -310,83 +303,68 @@ static int caption_of(const struct win *w, int f)
 	return top;
 }
 
-/* Of the starts that show row f whole (with its caption above it, where
- * one shows both: a caption is seen with its group's first row), the one
- * leaving the least room under its rows (the window as full as it can be:
- * round 2's R9, the quick menu's tall rows gone over the top left most of
- * a row empty while there was more to show); of those, the nearest to k.
- * Rows all of one height leave the same room from every start: the
- * nearest, as little moved as can be. -1: none shows it. */
-static int fullest(const struct win *w, int k, int f, int kmax)
+/* The focusable rows' first and last (-1: none) */
+static void ends_of(const struct win *w, int *first, int *last)
 {
-	int best = -1, top = caption_of(w, f);
-	int32_t best_room = 0;
-
-	for (int pass = 0; pass < 2 && best < 0; pass++)
-	for (int j = 0; j <= kmax; j++) {
-		int32_t room;
-
-		/* first with the caption, then (none shows both) the row alone */
-		if (!whole_at(w, f, j) || (pass == 0 && !whole_at(w, top, j)))
-			continue;
-		room = room_under(w, j);
-		if (best < 0 || room < best_room || (room == best_room && LV_ABS(j - k) < LV_ABS(best - k))) {
-			best = j;
-			best_room = room;
+	*first = *last = -1;
+	for (int i = 0; i < w->n; i++)
+		if (w->rows[i].focusable) {
+			if (*first < 0)
+				*first = i;
+			*last = i;
 		}
-	}
-	return best;
 }
 
 /*
  * Where the window starts (a row's index) with row f to show (-1: none),
- * the window at row k before. The first row to focus with as much as there
- * is above it, the last one with as much as there is under it (the
- * information at a list's ends is seen with them); any other: where the
- * window is if it shows it whole there, else of the starts that show it
- * whole the fullest (fullest(): moving as little as it can among the
- * fullest); never past kmax. A row taller than the window: its top.
+ * the window at row k before (round 3, the user's recording: a step moves
+ * the focus by a row, the window only when the row is not seen whole, and
+ * by as little as shows it):
+ *
+ *   - row f seen whole where the window is: the window stays;
+ *   - under the window (a step down): the nearest start that shows it
+ *     whole, so it comes in as the last row (rows of one height: the
+ *     window moves by one row);
+ *   - above it (a step up): the nearest start that shows it whole with its
+ *     caption (the rows not to focus right above it, which go with it),
+ *     else the nearest that shows it whole: it comes in as the first row;
+ *   - the first row to focus with as much as there is above it, the last
+ *     one with as much as there is under it (the information at a list's
+ *     ends is seen with them): the only moves by more than a row;
+ *   - never past kmax; a row taller than the window: its top.
  */
 static int choose(const struct win *w, int k, int f)
 {
-	int kmax = kmax_of(w), first = -1, last = -1, i, best;
+	int kmax = kmax_of(w), first, last, top, j;
 
 	k = LV_CLAMP(0, k, kmax);
 	if (f < 0 || f >= w->n)
 		return k;
 	if (w->rows[f].b - w->rows[f].t > w->h + w->pt + w->pb)
 		return LV_MIN(f, kmax);
-	for (i = 0; i < w->n; i++)
-		if (w->rows[i].focusable) {
-			if (first < 0)
-				first = i;
-			last = i;
-		}
+	ends_of(w, &first, &last);
 	if (f == last) {
 		/* as much as there is under it: the latest start showing it */
-		for (k = kmax; k > 0 && !whole_at(w, f, k); k--)
+		for (j = kmax; j > 0 && !whole_at(w, f, j); j--)
 			;
-		return k;
+		return j;
 	}
 	if (f == first && whole_at(w, f, 0))
 		return 0;
-	/* seen whole where it is: the window stays (round 2's review of run 1:
-	 * the fullest start taken first moved it for a row already in it) */
 	if (whole_at(w, f, k))
 		return k;
-	best = fullest(w, k, f, kmax);
-	if (best >= 0)
-		return best;
 	if (w->rows[f].t < start_of(w, k) - w->pt) {
-		/* above the window: up to the first start that shows it */
-		while (k > 0 && !whole_at(w, f, k))
-			k--;
-	} else {
-		/* under it: down to the first start that shows it */
-		while (k < kmax && !whole_at(w, f, k))
-			k++;
+		top = caption_of(w, f);
+		for (j = k - 1; j >= 0; j--)
+			if (whole_at(w, f, j) && whole_at(w, top, j))
+				return j;
+		for (j = LV_MAX(k - 1, 0); j > 0 && !whole_at(w, f, j); j--)
+			;
+		return j;
 	}
-	return k;
+	for (j = LV_MIN(k + 1, kmax); j < kmax && !whole_at(w, f, j); j++)
+		;
+	return j;
 }
 
 static void pad_under(struct list *l, int32_t pad)
@@ -810,6 +788,8 @@ static void reachable(const struct win *w, bool *seen)
 {
 	int k = 0, i, j, dir;
 
+	if (w->n <= 0)
+		return;
 	memset(seen, 0, sizeof(*seen) * (size_t)w->n);
 	for (i = 0; i < w->n && !w->rows[i].focusable; i++)
 		;
@@ -829,6 +809,63 @@ static void reachable(const struct win *w, bool *seen)
 				seen[j] |= whole_at(w, j, k) || (j == k && w->rows[j].b - w->rows[j].t >
 								     w->h + w->pt + w->pb);
 		}
+}
+
+/* No row to focus between rows p and f: a step of the arrows */
+static bool one_step(const struct win *w, int p, int f)
+{
+	int dir = f > p ? 1 : -1;
+
+	for (int i = p + dir; i != f; i += dir)
+		if (w->rows[i].focusable)
+			return false;
+	return p != f;
+}
+
+/*
+ * A step (dir +1 down, -1 up) to row f moved the window from start k0 to
+ * k: by no more than the row with its caption, or than the least move in
+ * that direction showing it whole (rows of other heights may leave more),
+ * the row then at the window's edge it went towards (a caption above it
+ * may be seen with it). The problems found.
+ */
+static int check_step(const struct win *w, int k0, int k, int dir, int f)
+{
+	int cap = caption_of(w, f), problems = 0, j, edge;
+	int32_t moved = LV_ABS(start_of(w, k) - start_of(w, k0)), row = w->rows[f].b - w->rows[cap].t, least = -1;
+
+	for (int pass = dir > 0; pass < 2 && least < 0; pass++)
+		for (j = k0 + dir; j >= 0 && j < w->n; j += dir)
+			if (whole_at(w, f, j) && (pass || whole_at(w, cap, j))) {
+				least = LV_ABS(start_of(w, j) - start_of(w, k0));
+				break;
+			}
+	if (moved > LV_MAX(row, least)) {
+		LOGW(TAG, "screen %d: list \"%s\": one step to \"%s\" moved the window %d px (the row with its caption "
+		     "%d px, the least move showing it %d)", screens_shown(), name_of(w->rows[0].obj),
+		     name_of(w->rows[f].obj), (int)moved, (int)row, (int)least);
+		problems++;
+	}
+	if (dir > 0 && f + 1 < w->n && whole_at(w, f + 1, k)) {
+		LOGW(TAG, "screen %d: list \"%s\": after a step down \"%s\" is not at the window's bottom (\"%s\" "
+		     "under it)", screens_shown(), name_of(w->rows[0].obj), name_of(w->rows[f].obj),
+		     name_of(w->rows[f + 1].obj));
+		problems++;
+	}
+	if (dir < 0 && cap < f && !whole_at(w, cap, k) && w->rows[f].b - w->rows[cap].t <= w->h + w->pt + w->pb) {
+		LOGW(TAG, "screen %d: list \"%s\": after a step up \"%s\" came without its caption \"%s\"",
+		     screens_shown(), name_of(w->rows[0].obj), name_of(w->rows[f].obj), name_of(w->rows[cap].obj));
+		problems++;
+	}
+	for (edge = 0; edge < w->n && !whole_at(w, edge, k); edge++)
+		;
+	if (dir < 0 && edge < cap) {
+		LOGW(TAG, "screen %d: list \"%s\": after a step up \"%s\" is not at the window's top (\"%s\" "
+		     "above it)", screens_shown(), name_of(w->rows[0].obj), name_of(w->rows[f].obj),
+		     name_of(w->rows[edge].obj));
+		problems++;
+	}
+	return problems;
 }
 
 /*
@@ -897,48 +934,36 @@ static void check_list(struct list *l)
 			problems++;
 		}
 	}
-	/* the window moved for the focus: a row already seen whole moves
-	 * nothing; one that was not is brought in as full as can be (R9:
-	 * another start showing the focused row leaves less room under its
-	 * rows; not the first or the last row to focus: they bring their ends) */
+	/* the window and the focus's step (round 3): a row already seen whole
+	 * moves nothing; a step to the next row to focus or the one before,
+	 * not seen whole, moves the window by as little as shows it (no more
+	 * than the row and its caption, or than the least move that brings it
+	 * in), and the row comes in at the edge it went towards (the first and
+	 * the last row to focus bring their ends: not measured) */
 	if (f >= 0 && n) {
-		int k = start_now(&w, lv_obj_get_scroll_y(l->obj)), firstf = -1, lastf = -1, best;
-		bool same = l->seen_n == n && l->seen_focus != rows[f].obj;	/* the same rows, the focus moved */
-		bool moved = same && k != l->seen_k;
+		int k = start_now(&w, lv_obj_get_scroll_y(l->obj)), p = -1, firstf, lastf;
+		bool moved;
 
-		if (moved && whole_at(&w, f, l->seen_k) && f != row_with(rows, n, l->seen_focus) &&
-		    row_with(rows, n, l->seen_focus) >= 0 && !(f == 0 && l->seen_k != 0)) {
-			int firsti = -1, lasti = -1;
+		/* the row focused before (a row's object kept: compared, never
+		 * read, it may be gone) */
+		for (int i = 0; i < n; i++)
+			if (rows[i].obj == l->seen_focus)
+				p = i;
+		moved = l->seen_n == n && l->seen_focus != rows[f].obj && p >= 0 && k != l->seen_k;
 
-			for (int i = 0; i < n; i++)
-				if (rows[i].focusable) {
-					if (firsti < 0)
-						firsti = i;
-					lasti = i;
-				}
-			if (f != firsti && f != lasti) {
+		ends_of(&w, &firstf, &lastf);
+		if (moved && f != firstf && f != lastf) {
+			if (whole_at(&w, f, l->seen_k)) {
 				LOGW(TAG, "screen %d: list \"%s\": the window moved (%d -> %d) though \"%s\" was seen whole",
 				     screens_shown(), name_of(rows[0].obj), l->seen_k, k, name_of(rows[f].obj));
 				problems++;
+			} else if (one_step(&w, p, f)) {
+				problems += check_step(&w, l->seen_k, k, f > p ? 1 : -1, f);
 			}
 		}
 		l->seen_k = k;
 		l->seen_n = n;
 		l->seen_focus = rows[f].obj;
-
-		for (int i = 0; i < n; i++)
-			if (rows[i].focusable) {
-				if (firstf < 0)
-					firstf = i;
-				lastf = i;
-			}
-		best = moved && f != firstf && f != lastf && whole_at(&w, f, k) ? fullest(&w, k, f, kmax_of(&w)) : -1;
-		if (best >= 0 && room_under(&w, best) < room_under(&w, k)) {
-			LOGW(TAG, "screen %d: list \"%s\": the window could show more with \"%s\" (%d px empty under "
-			     "its rows, %d from another start)", screens_shown(), name_of(rows[0].obj), name_of(rows[f].obj),
-			     (int)room_under(&w, k), (int)room_under(&w, best));
-			problems++;
-		}
 	}
 	if ((out > 0) != l->bar) {
 		LOGW(TAG, "screen %d: list \"%s\": %d rows out of it, the bar %s", screens_shown(),
