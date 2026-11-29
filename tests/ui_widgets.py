@@ -16,10 +16,15 @@ The components of the plan's stage B-2 (docs/ARCHITECTURE.md "Сетка
      the Wi-Fi key (done joins the network, a short key is refused, cancel
      joins nothing), a file's new name, a new folder, the editor's text
      (done saves, the file on disk is checked);
-  3. the controls' drawing (B7): each control's label is the game's action
-     of the button it gives ([labels] / [labels.ru]), a change of a row
-     changes its label at once and X puts it back, the control of the row
-     in focus is lit; one stick: the Go Advance's shape;
+  3. the controls (round 3): the device drawn without labels, as large as
+     its column; the control of the row in focus lit (on a shot: the
+     accent in it, in no other control); under the drawing the caption:
+     the button's name and the game's action whole ([labels] /
+     [labels.ru], a [labels]-only recipe in Russian too), what the console
+     keeps in grey; the list's rows the button and its action, the value
+     only in focus or changed; a change shows at once and X puts it back;
+     one stick: the Go Advance's shape; every recipe's every button with
+     an action labelled in both languages (part recipes);
   4. the library's covers (B9): each made once a size, never decoded again
      while the library scrolls down and up twice (the frame log's
      "decode:"; before, LVGL's 4 MB cache held 17 of 30 and decoded them
@@ -149,16 +154,16 @@ def run(platform, lang, steps, games=None, home_files=None, env_extra=None, tag=
     with open(logpath, errors="replace") as f:
         log = f.read()
     uicheck.verify("%s %s %s" % (tag, platform, lang), log, failures, allow)
-    # the device with labels as large as the user asked (round 2's c290:
-    # the drawing's parts never below 0.58 of its width, the GO Ultra's 299
-    # px of 515 as accepted; a pad, its grips, is as tall as the bands let
-    # it be: 0.56 of the width): 0.55 at least
-    narrow = [(int(b) - int(a) + 1, int(y) - int(x) + 1) for a, b, x, y in re.findall(
-        r"\] D padmap: the device (-?\d+)\.\.(-?\d+) x -?\d+\.\.-?\d+ in (-?\d+)\.\.(-?\d+), labels", log)
-        if int(b) - int(a) + 1 < 0.55 * (int(y) - int(x) + 1)]
-    if narrow:
-        failures.append("%s %s %s: the device narrower than 0.55 of the drawing: %s" % (tag, platform, lang, narrow[:3]))
-        print("%-72s FAIL: the device narrower than 0.55: %s" % (tag, narrow[:3]), flush=True)
+    # the controls' drawing as large as its object lets (round 3: no
+    # labels beside it): its whole width or its whole height
+    small = [(x1, x2, y1, y2, a1, a2, b1, b2) for x1, x2, y1, y2, a1, a2, b1, b2 in (
+        tuple(int(v) for v in m) for m in re.findall(
+            r"\] D padmap: the device (-?\d+)\.\.(-?\d+) x (-?\d+)\.\.(-?\d+) in (-?\d+)\.\.(-?\d+) x "
+            r"(-?\d+)\.\.(-?\d+)", log))
+        if abs((x2 - x1) - (a2 - a1)) > 2 and abs((y2 - y1) - (b2 - b1)) > 2]
+    if small:
+        failures.append("%s %s %s: the device smaller than its place: %s" % (tag, platform, lang, small[:2]))
+        print("%-72s FAIL: the device smaller than its place: %s" % (tag, small[:2]), flush=True)
     return log, listing
 
 
@@ -517,70 +522,43 @@ def kb():
             expect(name + ": no list or hint problems", not problems(log), "; ".join(problems(log)[:3]))
 
 
-# ---- 3. the controls' drawing ---------------------------------------------------
+# ---- 3. the controls ------------------------------------------------------------
 
 PAD_GAME = ("name = Pad Game\nexe = @FAKE@\n[labels]\na = jump\nb = run\nx = fire\nstick = walk\n"
             "[labels.ru]\na = прыжок\nb = бег\nx = огонь\nstick = ходьба\n")
 
 
-# every button labelled, long labels, a long word: the drawing on the big
-# screen keeps every label within its place, breaks lines between words only
-# (the check, uicheck: "a drawn text ..."); a game with [labels] only shows
-# them in Russian too (B-2's review 16)
+# every button labelled, long labels: each whole in the caption under the
+# drawing (broken between words, the check: "the controls' caption ..."); a
+# game with [labels] only shows them in Russian too (B-2's review 16)
 PAD_FULL = ("name = Full Pad\nexe = @FAKE@\n[labels.ru]\n" +
             "".join("%s = %s\n" % (b, t) for b, t in (
                 ("up", "вперёд"), ("down", "назад"), ("left", "шаг влево"), ("right", "шаг вправо"),
                 ("a", "открыть дверь"), ("b", "бег"), ("x", "огонь основным оружием"), ("y", "карта местности"),
                 ("l1", "стрейф и прицел"), ("r1", "огонь"), ("l2", "граната"), ("r2", "сменить оружие"),
                 ("select", "журнал заданий"), ("start", "главное меню игры"), ("f1", "меню"),
-                ("f2", "быстрая загрузка (в море)"), ("f3", "быстрая запись (в море)"), ("f4", "карта"),
+                ("f2", "быстрая загрузка (в море)"), ("f3", "быстрое сохранение (в море)"), ("f4", "карта"),
                 ("stick", "ходьба и бег"), ("rstick", "поворот камеры, обзор и прицеливание"),
-                ("menu", "суперкалифраджилистикэкспиалидоцио"))))
+                ("menu", "журнал заданий и карта местности"))))
+# an action the caption cannot hold whole: the check says so when the
+# screen opens (and again when its row has the focus)
+PAD_TOO_LONG = ("name = Long Pad\nexe = @FAKE@\n[labels.ru]\na = суперкалифраджилистикэкспиалидоцио\n"
+                "b = " + " ".join(["очень длинное действие"] * 12) + "\n")
 PAD_EN_ONLY = "name = English Pad\nexe = @FAKE@\n[labels]\na = jump high\nb = run fast\nstick = walk around\n"
 # a label of Doom's kind: LVGL would break it after the bracket (", назад"
-# starting a line); the drawing breaks it at a space (B-2's recheck)
+# starting a line); the caption breaks it at a space (B-2's recheck)
 PAD_BRACKET = ("name = Bracket Pad\nexe = @FAKE@\n[labels.ru]\na = открыть, выбор\n"
-               "b = бег (крестовиной), назад\nx = огонь\nstick = ходьба, шаг в сторону\n")
-
-
-def pad_spacing(log, name):
-    """the labels of a column as last drawn (the check's "label" lines): a
-    gap between two labels larger than between the lines of one (B-2's
-    recheck: "прошлое / оружие" reads as one label), and the longest label
-    whole in three lines when two do not hold it"""
-    last = {}
-    for ctl, side, y1, y2, lines, pitch, cut in re.findall(
-            r"\] D padmap: label (\w+): (left|right|top|bottom) (-?\d+)\.\.(-?\d+), (\d) lines (\d+) px apart(, cut)?",
-            log):
-        last[ctl] = (side, int(y1), int(y2), int(lines), int(pitch), bool(cut))
-    worst = None
-    for side in ("left", "right"):
-        col = sorted((v[1], v[2], v[3], v[4], k) for k, v in last.items() if v[0] == side)
-        for (a1, a2, al, ap, ak), (b1, b2, bl, bp, bk) in zip(col, col[1:]):
-            gap = b1 - a2 - 1
-            line_h = (a2 - a1 + 1) // al
-            # the drawn distance between two labels' lines against the
-            # pitch inside one: the gap plus what the tighter lines leave
-            between = gap + (line_h - ap) * (al - 1) // 2 + (line_h - bp) * (bl - 1) // 2 + line_h
-            inside = min([p for _, _, l, p, _ in col if l > 1] or [line_h])
-            if worst is None or between - inside < worst[0]:
-                worst = (between - inside, ak, bk, gap)
-    print("controls drawing %s: the nearest two labels %s px farther apart than the lines of one (%s, %s; "
-          "gap %s px)" % ((name,) + (worst or (None, None, None, None))))
-    expect("controls drawing %s: labels apart more than the lines of one" % name,
-           last and worst is not None and worst[0] >= 6, str(worst))
-    # a label cut only when three lines of its width do not hold it (the
-    # drawing says so of each one cut: its width measured as it fits them)
-    early = re.findall(r"\] D padmap: label (\w+): \w+ -?\d+\.\.-?\d+, (\d) lines \d+ px apart, cut, three lines would "
-                       r"hold it", log[log.rfind("D padmap: the device "):])
-    expect("controls drawing %s: a label cut only when three lines do not hold it" % name, last and not early, str(early))
+               "b = бег (крестовиной), назад, ещё слова\nx = огонь\n"
+               "stick = ходьба, шаг в сторону\n")
+# the PC's rows: every button but the power and volume keys, in this order
+PC_ROWS = ["up", "down", "left", "right", "a", "b", "x", "y", "l1", "r1", "l2", "r2", "select", "start", "menu",
+           "f1", "f2", "f3", "f4", "f5", "f6"]
 
 
 def devices_drawn():
     """each description as the drawing read it (the controls it logs) is the
     one tests/devices.py reads; the letters on the controls in their
-    middle (within a pixel), all of a shape or none; no leader across a
-    control, short of its own or across another (uicheck: every run)"""
+    middle (within a pixel), all of a shape or none"""
     import devices
     for look in ("ogu", "oga", "pad"):
         d, bad = devices.parse(os.path.join(devices.DEVICES, look + ".ini"))
@@ -604,13 +582,11 @@ def devices_drawn():
                 for cid, shape, x, y, w, h in re.findall(
                         r"\] D padmap: control (\S+) (\w+) (-?[\d.]+) (-?[\d.]+) ([\d.]+) ([\d.]+) as", log):
                     got[cid] = (shape, float(x), float(y), float(w), float(h))
-                # PC: every button there (the power key not drawn: hidden)
-                drawn_want = {k: v for k, v in want.items()}
-                same = set(got) == set(drawn_want) and all(
-                    got[k][0] == drawn_want[k][0] and max(abs(got[k][i] - drawn_want[k][i]) for i in range(1, 5)) < 0.06
+                same = set(got) == set(want) and all(
+                    got[k][0] == want[k][0] and max(abs(got[k][i] - want[k][i]) for i in range(1, 5)) < 0.06
                     for k in got)
                 expect(name + ": drawn as its description says", same and not bad,
-                       "%s / %s" % (sorted(set(got) ^ set(drawn_want)), bad[:2]))
+                       "%s / %s" % (sorted(set(got) ^ set(want)), bad[:2]))
                 texts = re.findall(r"\] D padmap: text (\S+) on (\S+): its middle ([\d.]+),([\d.]+), "
                                    r"the control's ([\d.]+),([\d.]+)", log)
                 off = [(t, c) for t, c, a, b, x, y in texts if abs(float(a) - float(x)) > 1 or abs(float(b) - float(y)) > 1]
@@ -625,161 +601,302 @@ def devices_drawn():
                     group = {c for c in with_text if shapes[c] == shape}
                     expect(name + ": the letters of its %ss all or none" % shape,
                            not (group & lettered) or group <= lettered, str(sorted(group - lettered)))
+                # no labels and no leaders any more (round 3)
+                expect(name + ": no labels, no leaders", not re.search(r"padmap: (label|leader) ", log),
+                       "a label or a leader logged")
 
 
-def last_layout(log):
-    """the drawing's last arrangement: {ctl: (side, y1, text box, group or
-    None)}, its leaders' names ("x", "of face")"""
-    at = log.rfind("D padmap: the device ")
-    part = log[at:] if at >= 0 else ""
-    labels = {}
-    for ctl, side, y1, group, x1, ty1, x2, ty2 in re.findall(
-            r"\] D padmap: label (\w+): (\w+) (-?\d+)\.\.-?\d+, .*?(?:, a row of (\w+))?; text (-?\d+),(-?\d+)\.\."
-            r"(-?\d+),(-?\d+)", part):
-        labels[ctl] = (side, int(y1), (int(x1), int(ty1), int(x2), int(ty2)), group or None)
-    leaders = re.findall(r"\] D padmap: leader ((?:of )?\w+): ", part)
-    return labels, leaders
-
-
-def accent_in(ppm, box):
+def accent_in(ppm, box, round_=False):
     """pixels of the accent colour (0x31c6ff, its anti-aliased edges) in box
-    of the screen's PPM"""
+    of the screen's PPM (round_: only in the circle the box holds)"""
     with open(ppm, "rb") as f:
         data = f.read()
     head = data.split(b"\n", 3)
     w, h = (int(v) for v in head[1].split())
     pix = head[3]
     x1, y1, x2, y2 = box
+    cx, cy, r = (x1 + x2) / 2, (y1 + y2) / 2, (x2 - x1 + 1) / 2
     n = 0
     for y in range(max(y1, 0), min(y2 + 1, h)):
         for x in range(max(x1, 0), min(x2 + 1, w)):
-            r, g, b = pix[(y * w + x) * 3:(y * w + x) * 3 + 3]
-            n += b > 170 and g > 120 and r < 110
+            if round_ and (x - cx) ** 2 + (y - cy) ** 2 > r * r:
+                continue
+            r_, g, b = pix[(y * w + x) * 3:(y * w + x) * 3 + 3]
+            n += b > 170 and g > 120 and r_ < 110
     return n
 
 
-def pad_groups():
-    """the D-pad and the face buttons labelled as blocks (round 2's console,
-    run 3: "group = NAME: ID... side=..." of the description): a block at
-    its side, a row a control with an action in the description's order (X
-    Y A B), none for one without; one leader a block, none of a row's own;
-    the row in focus lit with its control (the screen at the exit: the
-    accent in that row's text, in no other row's)"""
-    for lang in LANGS:
-        name = "controls blocks pc-wide %s" % lang
-        log, _ = run("pc-wide", lang, [("sleep", 2.5), "y wait:900 a wait:1200", "down wait:150 " * 4 + "wait:400"],
-                     games={"pad": PAD_GAME}, tag="groups-%s" % lang, shot=True)
-        labels, leaders = last_layout(log)
-        face = [k for k, v in sorted(labels.items(), key=lambda kv: kv[1][1]) if v[3] == "face"]
-        expect(name + ": the face buttons' rows those with an action, X Y A B", face == ["x", "a", "b"], str(face))
-        expect(name + ": no D-pad's block (no action)", not any(v[3] == "dpad" for v in labels.values()),
-               str(labels))
-        expect(name + ": one leader a block", leaders.count("of face") == 1 and
-               not any(l in ("x", "y", "a", "b") for l in leaders), str(leaders))
-        focus = re.findall(r"\] D padmap: focus (\w+)", log)
-        lit = focus[-1] if focus else None
-        ppm = os.path.join(WORK, "groups-%s" % lang, "shot.ppm")
-        ok = lit in face and os.path.exists(ppm)
-        counts = {k: accent_in(ppm, labels[k][2]) for k in face} if ok else {}
-        expect(name + ": the row in focus lit, no other", ok and counts[lit] >= 5 and
-               all(v == 0 for k, v in counts.items() if k != lit), "%s %s" % (lit, counts))
-    # the built-in Doom's long labels (round 2's c290: the device large all
-    # the same; run() checks its width)
-    log, _ = run("pc-wide", "ru", [("sleep", 2.5), ("ctl", "options doom", 1.2), "a wait:1200"], tag="groups-doom")
-    expect("controls blocks doom: the device drawn with labels", re.search(r"padmap: the device .*, labels$", log, re.M),
-           "no drawing")
-    log, _ = run("pc-wide", "ru", [("sleep", 2.5), ("ctl", "options Full Pad", 1.2), "a wait:1200"],
-                 games={"full": PAD_FULL}, tag="groups-pad", env_extra={"BARE_APP_DEVICE": "pad"})
-    labels, leaders = last_layout(log)
-    for group, side, want in (("dpad", "left", ["up", "down", "left", "right"]), ("face", "right", ["x", "y", "a", "b"])):
-        rows = [k for k, v in sorted(labels.items(), key=lambda kv: kv[1][1]) if v[3] == group]
-        expect("controls blocks pad: %s's rows in its order at the %s" % (group, side),
-               rows == want and all(labels[k][0] == side for k in rows), str(rows))
-        expect("controls blocks pad: %s's one leader" % group, leaders.count("of " + group) == 1, str(leaders))
+def drawn_at(log):
+    """{control: (x1, y1, x2, y2)} as last laid out"""
+    return {c: tuple(int(v) for v in xy) for c, *xy in re.findall(
+        r"\] D padmap: drawn (\S+) at (-?\d+),(-?\d+)\.\.(-?\d+),(-?\d+)", log)}
+
+
+def pad_lit():
+    """the control of the row in focus lit on the screen (the shot at the
+    exit): the accent in it, in no other control"""
+    import devices
+    rounds = {}
+    for look in ("ogu", "oga"):
+        d, _ = devices.parse(os.path.join(devices.DEVICES, look + ".ini"))
+        rounds.update({("lstick" if c[0] == "stick" else c[0]): c[1] in ("circle", "stick") for c in d["controls"]})
+    for pf in PLATFORMS:
+        for rows, lit in ((4, "a"), (1, "down"), (22, "lstick")):
+            tag = "lit-%s-%s" % (pf, lit)
+            log, _ = run(pf, "ru", [("sleep", 2.5), "y wait:900 a wait:1200", "down wait:150 " * rows + "wait:500"],
+                         games={"pad": PAD_GAME}, tag=tag, shot=True)
+            at = drawn_at(log)
+            focus = re.findall(r"\] D padmap: focus (\w+)", log)
+            ppm = os.path.join(WORK, tag, "shot.ppm")
+            ok = focus[-1:] == [lit] and lit in at and os.path.exists(ppm)
+            counts = {c: accent_in(ppm, box, rounds.get(c, False)) for c, box in at.items()} if ok else {}
+            others = {c: n for c, n in counts.items() if c != lit and n}
+            expect("controls %s: %s lit, no other control" % (pf, lit),
+                   ok and counts[lit] >= 5 and not others, "%s %s %s" % (focus[-1:], counts.get(lit), others))
 
 
 def pad():
-    pad_groups()
+    pad_lit()
     for pf in PLATFORMS:
         for lang in LANGS:
-            log, _ = run(pf, lang, [("sleep", 2.5), ("ctl", "options Full Pad", 1.2), "a wait:1000",
-                                    "down wait:120 " * 30], games={"full": PAD_FULL}, tag="padfull-%s-%s" % (pf, lang))
-            labels = [l for l in re.findall(r"\] D padmap: (.*)", log) if re.match(r"\w+ = \S", l)]
-            if lang == "ru":	# its labels are Russian ones only
-                expect("controls drawing %s ru: every control labelled" % pf, len(set(labels)) >= 20,
-                       str(len(set(labels))))
-            if pf == "pc-wide" and lang == "ru":	# labels on the big screen; its labels are Russian
-                pad_spacing(log, "%s %s" % (pf, lang))
-        log, _ = run(pf, "ru", [("sleep", 2.5), ("ctl", "options Bracket Pad", 1.2), "a wait:1000", "down wait:300"],
-                     games={"br": PAD_BRACKET}, tag="padbr-%s" % pf)
-        if pf == "pc-wide":	# the check: no line of a label starts with ","
-            shown = re.findall(r"\] D padmap: label b: \w+ -?\d+\.\.-?\d+, (\d) lines \d+ px apart(, cut)?", log)
-            expect("controls drawing %s ru: a label broken at spaces, whole" % pf,
-                   shown and int(shown[-1][0]) >= 2 and not shown[-1][1], str(shown[-1:]))
-        log, _ = run(pf, "ru", [("sleep", 2.5), ("ctl", "options English Pad", 1.2), "a wait:1000"],
-                     games={"en": PAD_EN_ONLY}, tag="paden-%s" % pf)
-        labels = re.findall(r"\] D padmap: (.*)", log)
-        expect("controls drawing %s ru: [labels] only: shown in Russian" % pf,
-               "a = jump high" in labels and "lstick = walk around" in labels, str(labels[:6]))
-    for pf in PLATFORMS:
-        for lang in LANGS:
-            name = "controls drawing %s %s" % (pf, lang)
-            a, b = ("прыжок", "бег") if lang == "ru" else ("jump", "run")
+            name = "controls %s %s" % (pf, lang)
+            jump, run_, walk, fire = (("прыжок", "бег", "ходьба", "огонь") if lang == "ru" else
+                                      ("jump", "run", "walk", "fire"))
+            quick = "быстрое меню" if lang == "ru" else "quick menu"
+            kept = ("держит приставка: " if lang == "ru" else "kept by the console: ") + quick
+            # A (the 5th row): Right gives it B's, X back; down to F6 (kept:
+            # Right does nothing there); down to the stick's rows
             steps = [("sleep", 2.5), "y wait:900 a wait:900", "down wait:150 " * 4, "right wait:400",
-                     "x wait:400", "down wait:150 " * 20]
+                     "x wait:400", "down wait:150 " * 16, "right wait:400", "down wait:150 " * 6]
             log, _ = run(pf, lang, steps, games={"pad": PAD_GAME}, tag="pad-%s-%s" % (pf, lang))
-            labels = re.findall(r"\] D padmap: (.*)", log)
-            expect(name + ": labels of the game's", "a = " + a in labels and "b = " + b in labels and
-                   "lstick = " + ("ходьба" if lang == "ru" else "walk") in labels, str(labels[:12]))
-            i = labels.index("focus a") if "focus a" in labels else -1
-            after = labels[i:] if i >= 0 else []
-            expect(name + ": the row in focus lit", i >= 0 and "focus up" in labels, str(labels[:8]))
-            expect(name + ": a change shows at once, X puts it back",
-                   "a = " + b in after and after.index("a = " + b) < len(after) - 1 and
-                   "a = " + a in after[after.index("a = " + b):], str(after[:10]))
-            expect(name + ": a stick's rows light the stick", "focus lstick" in labels, "no stick focus")
-            # the platform's device (pc-wide: the GO Ultra's, pc-mem: the Go Advance's, one stick)
+            rows = dict(re.findall(r"\] D controls: row (\w+): (.*)", log))
+            rows_seq = re.findall(r"\] D controls: row (\w+): (.*)", log)
+            caps = re.findall(r"\] D controls: caption (.*?): (.*) \((\d+) lines of (\d+): (.*)\)$", log, re.M)
+            values = re.findall(r"\] D controls: value (\w+): (.*)", log)
+            expect(name + ": the rows' actions the game's", ("a", jump) in rows_seq and ("b", run_) in rows_seq and
+                   ("x", fire) in rows_seq, str(rows_seq[:8]))
+            expect(name + ": a stick's group says its action", re.search(r"controls: group lstick: .*" + walk, log),
+                   "no group with the stick's action")
+            # a change at once in the row and in the caption, X back
+            a_rows = [t for r, t in rows_seq if r == "a"]
+            expect(name + ": a change shows at once in the row, X puts it back", a_rows[:3] == [jump, run_, jump],
+                   str(a_rows))
+            a_caps = [t for n, t, *_ in caps if n == "A"]
+            expect(name + ": ...and in the caption", a_caps[:3] == [jump, run_, jump], str(a_caps))
+            # the value: hidden, shown in focus, marked when changed, hidden again
+            a_vals = [v for b, v in values if b == "a"]
+            want = ["A, hidden", "A, in focus", "changed B, in focus", "A, in focus", "A, hidden"]
+            expect(name + ": the value only in focus or changed", a_vals[:5] == want, str(a_vals[:6]))
+            # bare_app's own: grey rows, nothing changes them, the caption says so
+            expect(name + ": F5 and F6 rows of the console's", "f6" in rows and rows["f6"] == quick and "f5" in rows,
+                   str({k: rows.get(k) for k in ("f5", "f6")}))
+            f6 = [(t, l) for n, t, l, *_ in caps if n == "F6"]
+            expect(name + ": F6's caption: kept by the console, grey", f6 and f6[0][0] == kept + " (grey)",
+                   str(f6[:1]))
+            expect(name + ": Right on F6 changes nothing", not [v for b, v in values if b in ("f5", "f6")] and
+                   [t for r, t in rows_seq if r == "f6"] == [quick], str([v for b, v in values if b == "f6"]))
+            # a button without an action: said so, grey
+            y_caps = [t for n, t, *_ in caps if n == "Y"]
+            expect(name + ": no action given: said so", y_caps[:1] == [("действие не указано" if lang == "ru" else
+                                                                       "no action given") + " (grey)"], str(y_caps))
+            focus = re.findall(r"\] D padmap: focus (\w+)", log)
+            expect(name + ": the row in focus lit", "a" in focus and "up" in focus, str(focus[:8]))
+            expect(name + ": a stick's rows light the stick", "lstick" in focus, str(focus[-6:]))
             look = "ogu" if pf == "pc-wide" else "oga"
-            expect(name + ": the platform's device", any(l.startswith(look + " (") for l in labels), str(labels[:2]))
+            expect(name + ": the platform's device", re.search(r"padmap: %s \(" % look, log), look)
             expect(name + ": its sticks drawn", ("control rstick" in log) == (look == "ogu") and
                    "padmap: control lstick " in log, look)
-            expect(name + ": labels beside it on the big screen only",
-                   any(("labels" if pf == "pc-wide" else "no labels") == l.split(", ")[-1] for l in labels
-                       if l.startswith(look + " (")), str(labels[:2]))
             # one stick on the GO Ultra's: the right one not drawn
             log, _ = run(pf, lang, ["lx=0 ly=0", ("sleep", 2.5), "y wait:900 a wait:900"],
                          games={"pad": PAD_GAME}, tag="pad1-%s-%s" % (pf, lang), env_extra={"BARE_APP_DEVICE": "ogu"})
             expect(name + ": one stick: the right one not drawn", "control lstick " in log and
                    "control rstick" not in log, "rstick drawn")
+        # every row of long labels whole in the caption (the check), broken at
+        # spaces; [labels] alone in Russian; one too long: said
+        log, _ = run(pf, "ru", [("sleep", 2.5), ("ctl", "options Full Pad", 1.2), "a wait:1000",
+                                "down wait:120 " * 30], games={"full": PAD_FULL}, tag="padfull-%s" % pf)
+        caps = re.findall(r"\] D controls: caption (.*?): (.*) \((\d+) lines of (\d+): (.*)\)$", log, re.M)
+        expect("controls %s: every long action whole in the caption" % pf,
+               len(caps) >= 20 and all(0 < int(n) <= int(m) for _, _, n, m, _ in caps if _),
+               str([c for c in caps if not 0 < int(c[2]) <= int(c[3])][:3]))
+        log, _ = run(pf, "ru", [("sleep", 2.5), ("ctl", "options Bracket Pad", 1.2), "a wait:1000", "down wait:150 " * 5],
+                     games={"br": PAD_BRACKET}, tag="padbr-%s" % pf)
+        b = [ls for n, t, k, m, ls in re.findall(
+            r"\] D controls: caption (.*?): (.*) \((\d+) lines of (\d+): (.*)\)$", log, re.M) if n == "B"]
+        expect("controls %s: a caption broken at spaces, whole" % pf,
+               b and " | " in b[-1] and not re.search(r"\| [,)]", b[-1]) and "назад" in b[-1], str(b[-1:]))
+        log, _ = run(pf, "ru", [("sleep", 2.5), ("ctl", "options English Pad", 1.2), "a wait:1000", "down wait:150 " * 4],
+                     games={"en": PAD_EN_ONLY}, tag="paden-%s" % pf)
+        expect("controls %s ru: [labels] only: shown in Russian" % pf,
+               "a: jump high" in re.findall(r"\] D controls: row (a: .*)", log) and
+               re.search(r"group lstick: .*walk around", log), str(re.findall(r"\] D controls: row (.*)", log)[:6]))
+        log, _ = run(pf, "ru", [("sleep", 2.5), ("ctl", "options Long Pad", 1.2), "a wait:1000", "down wait:150 " * 5],
+                     games={"long": PAD_TOO_LONG}, tag="padlong-%s" % pf,
+                     allow=("the controls' caption", "a text cut"))
+        said = re.findall(r"\] W ui-check: (.*the controls' caption.*)", log)
+        expect("controls %s: an action too long for the caption said" % pf,
+               any("would cut" in s for s in said) and any("caption cut" in s for s in said), str(said[:2]))
     devices_drawn()
 
 
 # ---- 3b. the controls of every game of the repository ---------------------------
 #
-# Each recipe of the SDK's games (wine.ini, game.ini) and the port's Pirates!
-# as a game of its own, and the built-in ones: its controls opened, every row
-# walked down, on both grids and in both languages; the check (uicheck) fails
-# on a row's name cut, a drawn label out of its place or broken in a word
-# (B-2's review 4: the list's names are never cut, a label is in two lines
-# before its dots)
+# Each recipe of the SDK's games (wine.ini, game.ini; the GO Advance's
+# overlay-oga ones too) and the port's Pirates!, and the built-in ones:
+#   - read here: every button of the GO Ultra and the GO Advance that does
+#     something in the game (by its recipe: [keys] and bare_app_wine's
+#     defaults, game.ini's gamepad/keys; F5 and F6, L2 and R2 of "volume =
+#     triggers" are bare_app's) has an action in [labels] and [labels.ru],
+#     a button that does nothing has none, a stick says what it does
+#     (EXCEPT: the ones no source says, each with why);
+#   - run: its controls opened, every row walked down, on both grids, both
+#     languages, its own device and an external pad's: the check (uicheck)
+#     fails on a caption that would cut an action, a row's name cut; the
+#     built-in ones show an action on every row of a button they use.
 
 SDK_GAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "games")
+SRC_GAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "games")
+DEVICE_BUTTONS = ["up", "down", "left", "right", "a", "b", "x", "y", "l1", "r1", "l2", "r2",
+                  "f1", "f2", "f3", "f4", "f5", "f6"]
+# a button whose action no source tells (games/*/README.md, the recipe's
+# comments, docs/game-controls-audit-2026-11-20.md): left without one
+EXCEPT = {}
+for _b in ("l1", "r1", "l2", "r2", "f3", "f4", "up", "down", "left", "right"):
+    EXCEPT[("bardstale", _b)] = ("the game's own pad (LB RB LT RT, L3 R3, its D-pad): what the game does with "
+                                 "them no source says")
+for _b in ("up", "down", "left", "right"):
+    EXCEPT[("pop", _b)] = ("the arrow keys: the audit (6.14) found they do not move its menus; what they do in "
+                           "play no source says")
+EXCEPT[("syberia", "rstick")] = ("the mouse wheel (bare_app_wine's default): whether the game uses it no source "
+                                 "says (the audit's SYB-3: to be tried by hand)")
+# what a built-in game's button does (its game_def's label()): those it
+# leaves alone (Doom: ports/doom/doom_main.c key_for() has no key for X, L1)
+BUILTIN_NONE = {"doom": {"x", "l1"}, "homm3": set(), "halflife": set()}
+
+
+def ini_sections(text):
+    """{section: {key: value}}: comments at a line's start or after a blank"""
+    out, sec = {}, ""
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s[0] in ";#":
+            continue
+        if s.startswith("["):
+            sec = s.strip("[]").strip().lower()
+            continue
+        if "=" in s:
+            k, v = s.split("=", 1)
+            v = re.split(r"\s[;#]", v)[0].strip()
+            out.setdefault(sec, {})[k.strip().lower()] = v
+    return out
+
+
+def wine_defaults():
+    with open(os.path.join(SRC_GAMES, "wine_defaults.h")) as f:
+        return dict(re.findall(r'\{ "(\w+)", "(\w+)" \}', f.read()))
+
+
+def pairs(v):
+    return {k.strip().lower(): x.strip() for k, x in (p.split("=", 1) for p in v.split(",") if "=" in p)}
+
+
+def recipe_actions(path, text):
+    """the controls of a recipe that do something in the game, the ones
+    bare_app keeps"""
+    d = ini_sections(text)
+    top = d.get("", {})
+    wine = path.endswith("wine.ini")
+    keys = d.get("keys", {}) if wine else {}
+    minimize = (top.get("minimize") or "f5").lower()
+    trig = top.get("volume", "").lower() == "triggers" or top.get("volume_triggers", "").lower() in ("yes", "1", "true")
+    kept = {minimize, "f6"} | ({"l2", "r2"} if trig else set())
+    acts = set()
+    if wine:
+        dflt = wine_defaults()
+        dpad = keys.get("dpad", "arrows").lower()
+        for b in DEVICE_BUTTONS:
+            if b in kept:
+                continue
+            if b in ("up", "down", "left", "right") and b not in keys and dpad in ("mouse", "scroll", "pad"):
+                acts.add(b)
+                continue
+            if b in ("up", "down", "left", "right") and dpad == "none" and b not in keys:
+                continue
+            v = keys.get(b, dflt.get(b, "none")).lower()
+            if v and v != "none":
+                acts.add(b)
+        for s in ("stick", "rstick"):
+            if keys.get(s, dflt.get(s, "none")).lower() != "none":
+                acts.add(s)
+    else:
+        pad, kb = pairs(top.get("gamepad", "")), pairs(top.get("keys", ""))
+        for b in DEVICE_BUTTONS:
+            if b in kept:
+                continue
+            if pad.get(b, "").lower() != "none" or b in kb:
+                acts.add(b)
+        acts |= {"stick", "rstick"}
+    return acts, kept, d.get("labels", {}), d.get("labels.ru", {})
+
+
+def recipe_files():
+    import glob
+    out = []
+    for ini in sorted(glob.glob(os.path.join(SDK_GAMES, "*", "overlay*", "*.ini"))):
+        game = os.path.basename(os.path.dirname(os.path.dirname(ini)))
+        oga = os.path.basename(os.path.dirname(ini)) == "overlay-oga"
+        out.append((game, oga, ini))
+    out.append(("pirates", False, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ports", "wine",
+                                               "wine.ini")))
+    return out
+
+
+def label_audit():
+    """every recipe's buttons against its labels: a line a recipe"""
+    table = []
+    for game, oga, ini in recipe_files():
+        with open(ini, encoding="utf-8", errors="replace") as f:
+            acts, kept, en, ru = recipe_actions(ini, f.read())
+        if oga:
+            acts.discard("rstick")	# the GO Advance has one stick
+        name = game + (" (GO Advance)" if oga else "")
+        missing = sorted(c for c in acts if not (en.get(c) and ru.get(c)) and (game, c) not in EXCEPT)
+        excused = sorted(c for c in acts if not (en.get(c) and ru.get(c)) and (game, c) in EXCEPT)
+        stale = sorted(c for c in set(en) | set(ru) if c in DEVICE_BUTTONS + ["stick", "rstick"] and c not in acts)
+        unused = sorted((game, c) for (g, c) in EXCEPT if g == game and c in acts and en.get(c) and ru.get(c))
+        labelled = sum(1 for c in acts if en.get(c) and ru.get(c))
+        table.append((name, labelled, len(acts), excused))
+        expect("labels %s: every control with an action in both languages" % name, not missing, str(missing))
+        expect("labels %s: none for a control that does nothing" % name, not stale, str(stale))
+        expect("labels %s: no exception for a control labelled" % name, not unused, str(unused))
+    print("labels: game, labelled / with an action, left without (EXCEPT)")
+    for name, n, m, ex in table:
+        print("  %-28s %2d / %2d  %s" % (name, n, m, " ".join(ex)))
+    # Half-Life's presets: every command they bind is one bare_app names
+    with open(os.path.join(SRC_GAMES, "halflife.c"), encoding="utf-8") as f:
+        named = {c.lower() for c in re.findall(r'\{ "([^"]+)", S_HL_\w+ \}', f.read())}
+    import glob
+    for cfg in sorted(glob.glob(os.path.join(SDK_GAMES, "..", "board", "common", "buildroot", "package", "xash3d-fwgs",
+                                             "gamepad", "*.cfg"))):
+        with open(cfg) as f:
+            cmds = re.findall(r'^bind "[^"]+" "([^"]+)"', f.read(), re.M)
+        unnamed = sorted({c for c in cmds if c.lower() not in named})
+        expect("labels halflife %s: every command named" % os.path.basename(cfg), cmds and not unnamed, str(unnamed))
 
 
 def recipes():
-    import glob
+    label_audit()
     wine, native = {}, {}
-    for ini in sorted(glob.glob(os.path.join(SDK_GAMES, "*", "overlay", "*.ini")) +
-                      [os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ports", "wine", "wine.ini")]):
-        folder = os.path.basename(os.path.dirname(os.path.dirname(ini))) if "/overlay/" in ini else "pirates"
+    for game, oga, ini in recipe_files():
         text = open(ini, encoding="utf-8", errors="replace").read()
+        folder = game + ("-oga" if oga else "")
+        if oga:	# a menu entry of its own
+            text = re.sub(r"(?m)^name\s*=\s*(.*)$", r"name = \1 (OGA)", text, count=1)
         (wine if ini.endswith("wine.ini") else native)[folder] = text
     if not wine:
         expect("recipes: the SDK's games found", False, SDK_GAMES)
         return
     folders = sorted(wine) + sorted(native) + ["doom", "homm3", "halflife"]
-    # the platform's device and an external pad's, both grids, both
-    # languages: eight runs, four at a time (each its own work directory)
     from concurrent.futures import ThreadPoolExecutor
 
     def one(case):
@@ -788,11 +905,23 @@ def recipes():
         for f in folders:
             steps += [("ctl", "options %s" % f, 1.0), "a wait:900", "down wait:50 " * 32,
                       ("ctl", "back", 0.4), ("ctl", "back", 0.6)]
-        log, _ = run(pf, lang, steps, tag="recipes-%s-%s-%s" % (pf, lang, device or "own"), wine_ini=wine,
-                     native_ini=native, env_extra={"BARE_APP_DEVICE": device} if device else None)
-        opened = len(re.findall(r"\] D padmap: \w+ \(.*\), (?:no )?labels", log))
+        tag = "recipes-%s-%s-%s" % (pf, lang, device or "own")
+        log, _ = run(pf, lang, steps, tag=tag, wine_ini=wine, native_ini=native,
+                     env_extra={"BARE_APP_DEVICE": device} if device else None)
+        opened = len(re.findall(r"\] D padmap: \w+ \(.*\)$", log, re.M))
         expect("recipes %s %s %s: the controls of every game opened" % (pf, lang, device or "own device"),
                opened >= len(folders) - 3, "%d of %d" % (opened, len(folders)))
+        # the built-in ones: an action on each row of a button they use
+        opens = [m.start() for m in re.finditer(r"\] D padmap: \w+ \(.*\)$", log, re.M)] + [len(log)]
+        for g in ("doom", "homm3", "halflife"):
+            i = folders.index(g)
+            part = log[opens[i]:opens[i + 1]] if len(opens) == len(folders) + 1 else ""
+            rows = dict(re.findall(r"\] D controls: row (\w+): (.*)", part))
+            empty = sorted(r for r, t in rows.items() if not t and r not in BUILTIN_NONE[g] and r in DEVICE_BUTTONS
+                           and r not in ("f5", "f6"))
+            extra = sorted(r for r, t in rows.items() if t and r in BUILTIN_NONE[g])
+            expect("recipes %s %s %s: %s's rows each with its action" % (pf, lang, device or "own", g),
+                   rows and not empty and not extra, "%d rows, none: %s, unwanted: %s" % (len(rows), empty, extra))
     cases = [(pf, lang, device) for pf in PLATFORMS for lang in LANGS for device in (None, "pad")]
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(one, cases))
