@@ -109,6 +109,22 @@ static void *worker(void *arg)
 				return NULL;
 			}
 		}
+	/* a game's saves: their guard again, here (the second review of round
+	 * 2's run 2: a game.ini in a folder "wine" had the Wine prefix) */
+	if (j->op == FILES_DELETE && j->game_saves)
+		for (int i = 0; i < j->n; i++) {
+			char why[96];
+
+			if (!game_saves_ok(files_job_src(j, i), game_def_by_id(j->name), why, sizeof(why))) {
+				struct files_progress p = { .state = FILES_FAILED, .op = j->op, .err = FILES_ERR_NOT_GAME };
+
+				snprintf(p.failed, sizeof(p.failed), "%s", files_job_src(j, i));
+				LOGW(TAG, "delete refused: %s is not the game's own saves (%s): nothing deleted",
+				     files_job_src(j, i), why);
+				progress(&p, NULL);
+				return NULL;
+			}
+		}
 	files_run(arg, progress, NULL, &cf.cancel);
 	return NULL;
 }

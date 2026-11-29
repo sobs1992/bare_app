@@ -136,6 +136,7 @@ struct options {
 	char asked_path[PATH_MAX];	/* ...about this folder (its first path) */
 	bool delete_wait;		/* yes said: the delete waits for another job */
 	bool deleting;			/* a delete of the screen runs: no button taken */
+	bool saves_locked;		/* its saves not its own (game_storage(): n_refused): no delete */
 	lv_obj_t *spinner;		/* in the row deleted */
 	bool data_mode;			/* the settings' list of games opened it */
 	lv_timer_t *watch;		/* the game's folder still there */
@@ -253,6 +254,9 @@ static void hints(struct options *o, lv_obj_t *focused)
 	} else if (focused == o->delete_row[PART_LAYER]) {
 		footer_set(o->footer, "B", tr(S_BACK), "A", tr(S_OPT_RESET), NULL);
 		ui_hint_set(o->hint, tr(S_OPT_LAYER_HINT));
+	} else if (focused == o->delete_row[PART_DATA] && o->saves_locked) {
+		footer_set(o->footer, "B", tr(S_BACK), NULL);
+		ui_hint_set(o->hint, tr(S_OPT_SAVES_SHARED_HINT));
 	} else {
 		footer_set(o->footer, "B", tr(S_BACK), "A", tr(S_FILES_DELETE), NULL);
 		ui_hint_set(o->hint, tr(focused == o->delete_row[PART_FILES] ? S_OPT_DEL_GAME_HINT
@@ -354,6 +358,11 @@ static void post_job(struct options *o, enum part part, enum files_op op)
 	 * the guard again in the job's thread, its description deleted last */
 	j->install_lock = part == PART_FILES && op == FILES_DELETE;
 	j->game_folder = j->install_lock;
+	/* its saves: their guard again in the job's thread */
+	if (part == PART_DATA && op == FILES_DELETE && o->game.def) {
+		j->game_saves = true;
+		snprintf(j->name, sizeof(j->name), "%s", o->game.def->id);
+	}
 	if (j->game_folder) {
 		folder_deleting = true;
 #if defined(CONFIG_SCREEN_FILES) && defined(CONFIG_SCREEN_SETTINGS)
@@ -515,7 +524,17 @@ static void data_rows(struct options *o)
 		o->count_next[PART_DATA] = true;
 	else
 		ui_set_text(o->size_value[PART_DATA], tr(S_OPT_NONE));
-	if (o->n_paths[PART_DATA]) {
+	if (o->st && o->st->n_refused) {
+		/* saves not its own (shared, the system's): no delete; the row
+		 * there, grey, its hint says why (the second review of run 2) */
+		o->saves_locked = true;
+		o->n_paths[PART_DATA] = 0;
+		o->count_next[PART_DATA] = false;
+		ui_set_text(o->size_value[PART_DATA], tr(S_OPT_SAVES_SHARED));
+		o->delete_value[PART_DATA] = row(o, tr(S_OPT_DEL_DATA), true, &o->delete_row[PART_DATA]);
+		console_row_disabled(o->delete_row[PART_DATA], true);
+		LOGI("options", "%s: its saves are not its own: no delete", game_title(o->game));
+	} else if (o->n_paths[PART_DATA]) {
 		o->delete_value[PART_DATA] = row(o, tr(S_OPT_DEL_DATA), true, &o->delete_row[PART_DATA]);
 		lv_obj_add_event_cb(o->delete_row[PART_DATA], on_delete, LV_EVENT_CLICKED, o);
 	}
@@ -601,6 +620,13 @@ static void job_done(struct options *o, const struct files_progress *p)
 	ui_set_text(o->delete_value[part], "");
 	if (part == PART_FILES && p->state == FILES_FAILED && p->err == EBUSY && !p->files_done) {
 		ui_note(LV_SYMBOL_WARNING, UI_NOTE_WARN, tr(S_OPT_DEL_BUSY));	/* game-install's lock: nothing deleted */
+		return;
+	}
+	if (part == PART_DATA && p->state == FILES_FAILED && p->err == FILES_ERR_NOT_GAME) {
+		/* the saves' guard in the job's thread: nothing deleted */
+		ui_info(o->scr, tr(S_OPT_DATA_NOT_OWN));
+		LOGW("options", "%s: saves not deleted: %s is not its own", game_title(o->game), p->failed);
+		find_paths(o);
 		return;
 	}
 	if (part == PART_FILES && p->state == FILES_FAILED && p->err == FILES_ERR_NOT_GAME) {
@@ -906,8 +932,12 @@ static void more_rows(struct options *o, const struct gui_ctx *c)
 			saves_other(o, c);
 		}
 	}
+	/* the recipe's layer: a folder right inside the recipes (its folder's
+	 * name: no "/", not "." or "..", none: no layer) */
 	if (game_recipes() && (size_t)snprintf(o->layer, sizeof(o->layer), "%s/%s", game_recipes(), o->folder) >=
 	    sizeof(o->layer))
+		o->layer[0] = '\0';
+	if (!o->folder[0] || strchr(o->folder, '/') || !strcmp(o->folder, ".") || !strcmp(o->folder, ".."))
 		o->layer[0] = '\0';
 	find_paths(o);
 	if (o->n_paths[PART_LAYER] && c && c->files.available) {

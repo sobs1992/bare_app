@@ -59,6 +59,9 @@ struct game_storage {
 	char files[PATH_MAX];			/* "" none: its files are in the image */
 	char data[GAME_DATA_MAX][PATH_MAX];
 	int n_data;
+	int n_refused;				/* data directories not its own (game_saves_ok(),
+						 * shared with another game): left out of data[];
+						 * its saves may not be deleted then */
 };
 
 struct game_def {
@@ -223,6 +226,26 @@ bool game_folder_ok(const char *path, char *why, size_t size);
 /* A directory of the games' directories that is the card's own, never a
  * game (backups, recipes, install, redist, updates) */
 bool game_dir_reserved(const char *name);
+/*
+ * The one guard of a game's own saves directory (counted, deleted, backed up
+ * and restored by bare-backup through games.json; the files job checks it
+ * again in its thread right before it deletes): path (made real as far as
+ * it is there) must not be, nor be above, a directory of the system's data
+ * or of another kind of game: "/", /data, /games, the data root
+ * (BARE_APP_NATIVE_DATA) and in it backups, logs, reports, recipes, updates,
+ * battery, hibernate, swap, lost+found, sdk-backup; the Wine prefix
+ * (BARE_APP_WINE_PREFIX), its directory and the Wine games' tree beside it;
+ * the data directories of the built-in games (game_def.storage of every
+ * game of games[] but the native and the Wine ones; not self's own) and
+ * the first directory of each of those under the data root (the name a
+ * folder of a card's game.ini would take: wine, doom, vcmi, halflife...).
+ * Inside the Wine prefix: deeper than drive_c/users/<user>/<one folder>
+ * (never the profile, drive_c, Documents whole). Not a link, not a mount
+ * point. self: the game_def it is of (NULL: none of the built-in ones).
+ */
+bool game_saves_ok(const char *path, const struct game_def *self, char *why, size_t size);
+/* The game_def of games[] of that id, NULL if none */
+const struct game_def *game_def_by_id(const char *id);
 /* One more data directory into st (the game's storage callback), cut ones
  * and those past GAME_DATA_MAX left out */
 void game_storage_add(struct game_storage *st, const char *fmt, ...) __attribute__((format(printf, 2, 3)));

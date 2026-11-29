@@ -42,7 +42,7 @@ import time
 import uicheck
 
 BARE_APP, FAKE, WORK = (os.path.abspath(a) for a in sys.argv[1:4])
-PARTS = sys.argv[4:] or ["list", "cache", "delete", "usb", "guard", "restore", "partial", "stale", "power", "many"]
+PARTS = sys.argv[4:] or ["list", "cache", "delete", "usb", "guard", "restore", "partial", "stale", "power", "many", "saves"]
 HERE = os.path.dirname(os.path.abspath(__file__))
 failures = []
 
@@ -438,6 +438,7 @@ def guard_part():
         with open(os.path.join(target, "data.bin"), "wb") as f:
             f.write(b"\1" * 500000)
         os.symlink("../../elsewhere", os.path.join(r.gdir, "link"))
+        os.symlink("alpha", os.path.join(r.gdir, "twin"))	# a link to a game inside: Альфа twice
         before = snapshot(r.work + "/card"), snapshot(target)
         r2 = Run.__new__(Run)
         r2.__dict__.update(r.__dict__)
@@ -461,7 +462,10 @@ def guard_part():
         after = snapshot(r.work + "/card"), snapshot(target)
         shown = titles(o[-1][1]) if o else []
         expect("guard %s: the card's own directories no games" % tag, sorted(shown) == sorted(
-            ["Альфа", "Бета", "Пакет", "Ссылка"]), shown)
+            ["Альфа", "Альфа", "Бета", "Пакет", "Ссылка"]), shown)
+        expect("guard %s: the link inside (twin) no folder of its own" % tag, o and
+               sorted(x.rsplit("=", 1)[1] for x in o[-1][1].split(" | ") if x.startswith("Альфа="))[-1] == "\u2014",
+               o[-1:])
         expect("guard %s: Пакет and Ссылка have no folder of their own: —" % tag, o and
                dict(x.rsplit("=", 1) for x in o[-1][1].split(" | ")).get("Пакет") == "\u2014" and
                dict(x.rsplit("=", 1) for x in o[-1][1].split(" | ")).get("Ссылка") == "\u2014", o[-1:])
@@ -619,6 +623,127 @@ def many_part():
     expect("many: the games left out said", "more than 64 games" in log, re.findall(r"W .*more than.*", log))
 
 
+def to_saves_delete(r, title):
+    """the game's options by the FIFO, the focus on "Delete saved games and
+    settings"; True if there"""
+    r.ctl("options %s" % title, 1.5)
+    for _ in range(14):
+        if r.where()[1] in ("Удалить сохранения и настройки", "Delete saved games and settings"):
+            return True
+        r.key("down", 0.25)
+    return False
+
+
+def saves_part():
+    """a game's own saves only (the second review of round 2's run 2,
+    critical: a game.ini in a folder "wine" deleted the Wine prefix, every
+    Windows game's saves): a game whose saves would be a directory of the
+    system's data or another game's (wine, doom, logs; the built-in Doom's)
+    has no delete of them (the row grey, said); its saves a link: none; the
+    saves made a link between the question and Delete: refused in the job's
+    thread; a game of its own: exactly its saves go"""
+    def build(r):
+        saves = os.path.join(r.data, "saves")
+        pre = os.path.join(saves, "wine", "prefix", "drive_c", "users", "me", "Documents", "OtherGame")
+        os.makedirs(pre)
+        with open(os.path.join(pre, "save.sav"), "w") as f:
+            f.write("precious" * 100)
+        os.makedirs(os.path.join(saves, "wine", "games", "nfsmw"))
+        open(os.path.join(saves, "wine", "games", "nfsmw", "x"), "w").write("y")
+        for d in ("doom", "logs", "norm", "other", "sw"):
+            os.makedirs(os.path.join(saves, d))
+            with open(os.path.join(saves, d, "s.sav"), "w") as f:
+                f.write(d * 50)
+        os.makedirs(os.path.join(r.work, "elsewhere"))
+        with open(os.path.join(r.work, "elsewhere", "keep.sav"), "w") as f:
+            f.write("keep" * 50)
+        os.symlink("../../elsewhere", os.path.join(saves, "lnk"))
+    games = {"wine": ("Игра wine", 1000), "doom": ("Игра doom", 1000), "logs": ("Игра logs", 1000),
+             "lnk": ("Игра lnk", 1000), "norm": ("Игра norm", 1000), "sw": ("Игра sw", 1000)}
+    r = Run("saves", games)
+    r.p.send_signal(signal.SIGTERM)
+    r.p.wait(10)
+    build(r)
+    r.p = subprocess.Popen([BARE_APP, "--platform", "pc-wide", "-v"], stdin=subprocess.PIPE,
+                           stdout=open(r.log_path, "w"), stderr=subprocess.STDOUT, env=r.env)
+    time.sleep(2.0)
+    before = snapshot(r.data), snapshot(os.path.join(r.work, "elsewhere"))
+    locked = {}
+    for name in ("Игра wine", "Игра doom", "Игра logs", "Игра lnk"):
+        there = to_saves_delete(r, name)
+        n = len(re.findall(r"D dialog: ", r.log()))
+        r.key("a", 0.8)			# on the grey row: nothing
+        asked = len(re.findall(r"D dialog: ", r.log())) > n
+        if asked:			# a mutant: its Delete pressed
+            r.key("down", 0.3)
+            r.key("a", 2.0)
+        locked[name] = there and not asked
+        r.ctl("back", 0.6)
+    # the saves made a link between the question and Delete
+    to_saves_delete(r, "Игра sw")
+    r.key("a", 0.8)
+    asked_sw = r.where()[2] > 0
+    sw = os.path.join(r.data, "saves", "sw")
+    shutil.rmtree(sw)		# the test's own copy
+    os.symlink("../../elsewhere", sw)
+    r.key("down", 0.3)
+    r.key("a", 2.0)
+    w_sw = r.where()
+    r.key("b", 0.5)
+    r.ctl("back", 0.6)
+    os.unlink(sw)
+    os.makedirs(sw)
+    with open(os.path.join(sw, "s.sav"), "w") as f:
+        f.write("sw" * 50)
+    # a game of its own: its saves go, nothing else
+    to_saves_delete(r, "Игра norm")
+    r.key("a", 0.8)
+    r.key("down", 0.3)
+    r.key("a", 2.0)
+    log = r.stop()
+    after = snapshot(r.data), snapshot(os.path.join(r.work, "elsewhere"))
+    expect("saves: wine, doom, logs, a link: no delete of them", all(locked.values()), locked)
+    expect("saves: said in the log", log.count("its saves are not its own: no delete") >= 4 and
+           "not this game's own saves" in log, re.findall(r"W games: .*own saves.*", log)[:3])
+    expect("saves: made a link after the question: refused in the job's thread, said", asked_sw and
+           "is not the game's own saves" in log and w_sw[2] > 0, (asked_sw, w_sw))
+    gone = sorted(set(before[0]) - set(after[0]))
+    expect("saves: a game of its own: exactly its saves gone", gone == ["saves/norm/", "saves/norm/s.sav"], gone)
+    expect("saves: every other byte as it was (the Wine prefix, the others, the link's target)",
+           all(after[0].get(k) == v for k, v in before[0].items() if not k.startswith("saves/norm")) and
+           before[1] == after[1], [k for k, v in before[0].items() if after[0].get(k) != v][:6])
+    # the built-in Doom and a card's game.ini of the same saves (HOME's
+    # Doom directory as the native games' data root): the card's has none,
+    # the built-in one keeps its own
+    r = Run("saves-doom", {"doom": ("Игра doom", 1000)})
+    r.p.send_signal(signal.SIGTERM)
+    r.p.wait(10)
+    root = os.path.join(r.work, "home", ".local", "share", "bare_app")
+    os.makedirs(os.path.join(root, "doom"))
+    with open(os.path.join(root, "doom", "doom.cfg"), "w") as f:
+        f.write("cfg" * 30)
+    r.env["BARE_APP_NATIVE_DATA"] = root
+    r.p = subprocess.Popen([BARE_APP, "--platform", "pc-wide", "-v"], stdin=subprocess.PIPE,
+                           stdout=open(r.log_path, "w"), stderr=subprocess.STDOUT, env=r.env)
+    time.sleep(2.0)
+    card = to_saves_delete(r, "Игра doom")
+    n = len(re.findall(r"D dialog: ", r.log()))
+    r.key("a", 0.8)
+    card_asked = len(re.findall(r"D dialog: ", r.log())) > n
+    if card_asked:
+        r.key("b", 0.5)
+    r.ctl("back", 0.6)
+    builtin = to_saves_delete(r, "doom")
+    r.key("a", 0.8)
+    builtin_asked = r.where()[2] > 0
+    r.key("b", 0.5)		# Cancel: nothing deleted
+    log = r.stop()
+    expect("saves: a card's game.ini of the built-in Doom's saves: no delete", card and not card_asked,
+           (card, card_asked))
+    expect("saves: the built-in Doom keeps the delete of its own", builtin and builtin_asked, (builtin, builtin_asked))
+    expect("saves: the built-in Doom's saves there", os.path.exists(os.path.join(root, "doom", "doom.cfg")), "gone")
+
+
 # ---- the card with the computer ------------------------------------------------------
 
 def usb_part():
@@ -638,7 +763,7 @@ def usb_part():
 for part in PARTS:
     {"list": list_part, "cache": cache_part, "delete": delete_part, "usb": usb_part, "guard": guard_part,
      "restore": restore_part, "partial": partial_part, "stale": stale_part, "power": deleting_power_part,
-     "many": many_part}[part]()
+     "many": many_part, "saves": saves_part}[part]()
 
 if failures:
     print("\n%d failed:\n  %s" % (len(failures), "\n  ".join(failures)))

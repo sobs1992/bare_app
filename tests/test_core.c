@@ -4216,6 +4216,44 @@ static void test_game_folder(void)
 	CHECK(game_folder_ok(p, why, sizeof(why)));
 	CHECK(game_dir_reserved("install") && game_dir_reserved("redist") && game_dir_reserved("updates") &&
 	      !game_dir_reserved("alpha"));
+	/* the saves' guard (the second review of round 2's run 2: a game.ini in
+	 * a folder "wine" had the Wine prefix as its saves) */
+	{
+		extern const struct game_def game_native;
+		char data[PATH_MAX + 16], q[PATH_MAX + 128];
+		const char *bad[] = { "", "wine", "wine/prefix", "wine/games", "backups", "logs", "reports", "recipes",
+				      "doom", "lost+found", "wine/prefix/drive_c",
+				      "wine/prefix/drive_c/users", "wine/prefix/drive_c/users/me",
+				      "wine/prefix/drive_c/users/me/Documents", "wine/prefix/drive_c/users/me/AppData/Roaming" };
+
+		snprintf(data, sizeof(data), "%s/data", root);
+		mkdir(data, 0755);
+		setenv("BARE_APP_NATIVE_DATA", data, 1);
+		snprintf(q, sizeof(q), "%s/wine/prefix", data);
+		setenv("BARE_APP_WINE_PREFIX", q, 1);
+		for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+			snprintf(q, sizeof(q), "%s%s%s", data, bad[i][0] ? "/" : "", bad[i]);
+			if (game_saves_ok(q, &game_native, why, sizeof(why)))
+				fprintf(stderr, "saves guard took %s\n", q);
+			CHECK(!game_saves_ok(q, &game_native, why, sizeof(why)));
+		}
+		CHECK(!game_saves_ok("/", &game_native, why, sizeof(why)));
+		CHECK(!game_saves_ok(root, &game_native, why, sizeof(why)));	/* above the data */
+		snprintf(q, sizeof(q), "%s/alpha", data);			/* a game's own, not made yet */
+		CHECK(game_saves_ok(q, &game_native, why, sizeof(why)));
+		mkdir(q, 0755);
+		CHECK(game_saves_ok(q, &game_native, why, sizeof(why)));
+		snprintf(q, sizeof(q), "%s/wine/prefix/drive_c/users/me/Documents/Game", data);
+		CHECK(game_saves_ok(q, &game_native, why, sizeof(why)));
+		snprintf(q, sizeof(q), "%s/wine/games/monkey1", data);
+		CHECK(game_saves_ok(q, &game_native, why, sizeof(why)));
+		snprintf(p, sizeof(p), "%s/alpha-link", data);			/* a link */
+		snprintf(q, sizeof(q), "%s/alpha", data);
+		CHECK(symlink(q, p) == 0);
+		CHECK(!game_saves_ok(p, &game_native, why, sizeof(why)));
+		unsetenv("BARE_APP_NATIVE_DATA");
+		unsetenv("BARE_APP_WINE_PREFIX");
+	}
 
 	if (saved)
 		setenv("BARE_APP_NATIVE_DIRS", saved, 1);

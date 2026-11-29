@@ -206,9 +206,276 @@ bool game_folder_ok(const char *path, char *why, size_t size)
 	return true;
 }
 
+const struct game_def *game_def_by_id(const char *id)
+{
+	for (const struct game_def *const *g = games; id && *g; g++)
+		if (!strcmp((*g)->id, id))
+			return *g;
+	return NULL;
+}
+
+/* A built-in game: one of its own (not the native ones', not Wine's) */
+static bool builtin(const struct game_def *d)
+{
+#ifdef CONFIG_GAME_NATIVE
+	if (d == &game_native)
+		return false;
+#endif
+#ifdef CONFIG_GAME_WINE
+	if (d == &game_wine)
+		return false;
+#endif
+	return d != NULL;
+}
+
+/* path made real as far as it is there, the rest as it is (a directory not
+ * made yet: its place) into out; false if not absolute */
+static bool real_as_far(const char *path, char *out, size_t size)
+{
+	char head[PATH_MAX], tail[PATH_MAX] = "";
+
+	if (!path || path[0] != '/' || strlen(path) >= sizeof(head))
+		return false;
+	snprintf(head, sizeof(head), "%s", path);
+	for (;;) {
+		char r[PATH_MAX], *slash;
+
+		if (realpath(head, r)) {
+			int n = snprintf(out, size, "%s%s%s", strcmp(r, "/") || !tail[0] ? r : "", tail[0] ? "/" : "", tail);
+
+			return n > 0 && (size_t)n < size;
+		}
+		slash = strrchr(head, '/');
+		if (!slash || slash == head) {
+			snprintf(out, size, "/%s", tail);
+			return true;
+		}
+		{
+			char t[PATH_MAX];
+
+			snprintf(t, sizeof(t), "%s%s%s", slash + 1, tail[0] ? "/" : "", tail);
+			snprintf(tail, sizeof(tail), "%s", t);
+		}
+		*slash = '\0';
+	}
+}
+
+#define SYS_MAX 192
+struct sys_dirs {
+	char p[SYS_MAX][PATH_MAX];
+	int n;
+};
+
+static void sys_add(struct sys_dirs *s, const char *path)
+{
+	if (s->n < SYS_MAX && path && *path && real_as_far(path, s->p[s->n], sizeof(s->p[0])))
+		s->n++;
+}
+
+/* The first directory of path under root ("/data/wine/prefix" under "/data":
+ * "wine") into name; false if not under it */
+static bool first_under(const char *path, const char *root, char *name, size_t size)
+{
+	size_t n = strlen(root);
+	const char *rest;
+
+	if (strncmp(path, root, n) || path[n] != '/')
+		return false;
+	rest = path + n + 1;
+	snprintf(name, size, "%.*s", (int)strcspn(rest, "/"), rest);
+	return *name;
+}
+
+/* The system's data directories and the other kinds of games' (see
+ * game_saves_ok()) */
+static void saves_system(struct sys_dirs *s, const struct game_def *self, char *prefix, size_t psize)
+{
+	static const char *const names[] = { "backups", "logs", "reports", "recipes", "updates", "battery", "hibernate",
+					     "swap", "lost+found", "sdk-backup" };
+	static const char *const top[] = { "/", "/data", "/games", "/usr", "/run", "/tmp", "/home", "/media", "/mnt" };
+	char root[PATH_MAX] = "", dflt[PATH_MAX] = "", name[NAME_MAX + 1];
+	int first;
+
+	s->n = 0;
+	prefix[0] = '\0';
+	for (size_t i = 0; i < sizeof(top) / sizeof(top[0]); i++)
+		sys_add(s, top[i]);
+#ifdef CONFIG_GAME_NATIVE
+	real_as_far(game_setting("BARE_APP_NATIVE_DATA", CONFIG_GAME_NATIVE_DATA), root, sizeof(root));
+	real_as_far(CONFIG_GAME_NATIVE_DATA, dflt, sizeof(dflt));
+#else
+	snprintf(dflt, sizeof(dflt), "/data");
+#endif
+	sys_add(s, root);
+#ifdef CONFIG_GAME_WINE
+	{
+		char parent[PATH_MAX], *slash;
+
+		real_as_far(game_setting("BARE_APP_WINE_PREFIX", CONFIG_GAME_WINE_PREFIX), prefix, psize);
+		sys_add(s, prefix);
+		snprintf(parent, sizeof(parent), "%s", prefix);
+		if ((slash = strrchr(parent, '/')) && slash != parent) {
+			*slash = '\0';
+			sys_add(s, parent);
+			snprintf(slash, sizeof(parent) - (size_t)(slash - parent), "/games");
+			sys_add(s, parent);
+		}
+	}
+#endif
+	/* the built-in games' data (their game_def says where) */
+	for (const struct game_def *const *g = games; *g; g++) {
+		struct game_storage st;
+
+		if (!builtin(*g) || *g == self || !(*g)->storage)
+			continue;
+		memset(&st, 0, sizeof(st));
+		(*g)->storage(0, &st);
+		for (int i = 0; i < st.n_data; i++)
+			sys_add(s, st.data[i]);
+	}
+	/* in the data root: the names of the system's and of those, under the
+	 * running root and the default one (a card game.ini's folder of such a
+	 * name gets <root>/<name>) */
+	first = s->n;
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		char p[PATH_MAX + NAME_MAX + 2];
+
+		if (root[0]) {
+			snprintf(p, sizeof(p), "%s/%s", root, names[i]);
+			sys_add(s, p);
+		}
+		snprintf(p, sizeof(p), "%s/%s", dflt, names[i]);
+		sys_add(s, p);
+	}
+	/* ...and each kind of game's own name (game_def.id: doom, homm3,
+	 * halflife, wine, native) */
+	for (const struct game_def *const *g = games; *g; g++) {
+		char p[PATH_MAX + 64];
+
+		if (*g == self)
+			continue;
+		if (root[0]) {
+			snprintf(p, sizeof(p), "%s/%s", root, (*g)->id);
+			sys_add(s, p);
+		}
+		snprintf(p, sizeof(p), "%s/%s", dflt, (*g)->id);
+		sys_add(s, p);
+	}
+	for (int i = 0, n = first; i < n; i++)
+		for (int k = 0; k < 2; k++)
+			if (first_under(s->p[i], k ? dflt : root, name, sizeof(name))) {
+				char p[PATH_MAX + NAME_MAX + 2];
+
+				if (root[0]) {
+					snprintf(p, sizeof(p), "%s/%s", root, name);
+					sys_add(s, p);
+				}
+				snprintf(p, sizeof(p), "%s/%s", dflt, name);
+				sys_add(s, p);
+			}
+}
+
+bool game_saves_ok(const char *path, const struct game_def *self, char *why, size_t size)
+{
+	char real[PATH_MAX], prefix[PATH_MAX];
+	struct sys_dirs *s;
+	struct stat st, up;
+	bool ok = true;
+
+	if (!path || !*path)
+		return refuse(path, "no path", why, size);
+	if (lstat(path, &st) == 0) {
+		char parent[PATH_MAX], *slash;
+
+		if (S_ISLNK(st.st_mode))
+			return refuse(path, "a link", why, size);
+		if (!S_ISDIR(st.st_mode))
+			return refuse(path, "not a folder", why, size);
+		snprintf(parent, sizeof(parent), "%s/..", path);
+		if (stat(parent, &up) == 0 && up.st_dev != st.st_dev)
+			return refuse(path, "a mount point", why, size);
+		(void)slash;
+	}
+	if (!real_as_far(path, real, sizeof(real)))
+		return refuse(path, "not absolute", why, size);
+	s = malloc(sizeof(*s));
+	if (!s)
+		return refuse(path, "no memory", why, size);
+	saves_system(s, self, prefix, sizeof(prefix));
+	for (int i = 0; i < s->n && ok; i++)
+		if (at_or_above(real, s->p[i]))
+			ok = refuse(path, "a directory of the system's data or of another game's", why, size);
+	/* in the Wine prefix: in a user's profile, not the profile, drive_c, nor
+	 * one of the profile's folders all games share (bare-backup's
+	 * PROFILE_SHARED: Documents, AppData...) */
+	if (ok && prefix[0] && !strncmp(real, prefix, strlen(prefix)) && real[strlen(prefix)] == '/') {
+		static const char *const shared[] = { "appdata", "appdata/local", "appdata/roaming", "appdata/locallow",
+						      "documents", "documents/my games", "saved games",
+						      "application data", "local settings", "local settings/application data",
+						      "my documents", "temp", "desktop", "downloads" };
+		const char *rel = real + strlen(prefix), *rest = rel;
+		int depth = 0;
+
+		for (const char *c = rel; *c; c++)
+			if (*c == '/' && ++depth == 4)
+				rest = c + 1;
+		if (depth < 4 || strncmp(rel, "/drive_c/users/", 15))
+			ok = refuse(path, "the Wine prefix's own folder (drive_c, the profile)", why, size);
+		for (size_t i = 0; ok && i < sizeof(shared) / sizeof(shared[0]); i++)
+			if (!strcasecmp(rest, shared[i]))
+				ok = refuse(path, "a folder of the Wine profile all games share", why, size);
+	}
+	free(s);
+	return ok;
+}
+
+/* Another game (not g; a built-in one too) has a data directory the same as
+ * path, in it or around it: their saves are shared (none of them deletes
+ * them); its name in who */
+static bool saves_shared(struct game_ref g, const char *path, char *who, size_t size)
+{
+	struct game_storage *st = malloc(sizeof(*st));
+	bool shared = false;
+
+	if (!st)
+		return true;
+	for (const struct game_def *const *d = games; *d && !shared; d++) {
+		int n = game_entries(*d, false);
+
+		for (int k = 0; k < n && !shared; k++) {
+			if ((*d == g.def && k == g.entry) || !(*d)->storage)
+				continue;
+			memset(st, 0, sizeof(*st));
+			(*d)->storage(k, st);
+			for (int i = 0; i < st->n_data && !shared; i++)
+				if (at_or_above(path, st->data[i]) || at_or_above(st->data[i], path)) {
+					shared = true;
+					snprintf(who, size, "%s", (*d)->id);
+				}
+		}
+	}
+	free(st);
+	return shared;
+}
+
+/* Said once a directory (the list is built often) */
+static void warn_once(const char *path, const char *why)
+{
+	static char said[32][PATH_MAX];
+	static int next;
+
+	for (int i = 0; i < 32; i++)
+		if (!strcmp(said[i], path))
+			return;
+	snprintf(said[next], sizeof(said[0]), "%s", path);
+	next = (next + 1) % 32;
+	LOGW(TAG, "%s: not this game's own saves (%s): its saves are not deleted", path, why);
+}
+
 bool game_storage(struct game_ref g, struct game_storage *st)
 {
-	char why[64];
+	char why[96];
+	int k = 0;
 
 	memset(st, 0, sizeof(*st));
 	if (!g.def || !g.def->storage)
@@ -219,6 +486,26 @@ bool game_storage(struct game_ref g, struct game_storage *st)
 	quiet_check = true;
 	if (st->files[0] && !game_folder_ok(st->files, why, sizeof(why)))
 		st->files[0] = '\0';
+	/* its saves only those of its own (the second review of run 2: a card
+	 * game.ini in a folder "wine" had the Wine prefix as its saves); a
+	 * built-in game's own are its: no other game's checked against them */
+	for (int i = 0; i < st->n_data; i++) {
+		char who[32];
+
+		if (!game_saves_ok(st->data[i], g.def, why, sizeof(why))) {
+			warn_once(st->data[i], why);
+			st->n_refused++;
+		} else if (!builtin(g.def) && saves_shared(g, st->data[i], who, sizeof(who))) {
+			snprintf(why, sizeof(why), "shared with a game of %s", who);
+			warn_once(st->data[i], why);
+			st->n_refused++;
+		} else if (k != i) {
+			memcpy(st->data[k++], st->data[i], sizeof(st->data[0]));
+		} else {
+			k++;
+		}
+	}
+	st->n_data = k;
 	quiet_check = false;
 	return true;
 }

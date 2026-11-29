@@ -88,6 +88,9 @@ struct files_job {
 	bool card_rw;		/* may write onto the games card (files_job_on_card()) */
 	bool install_lock;	/* under game-install's lock (ctl_files): a game's folder
 				 * deleted, not while an install or the site's delete runs */
+	bool game_saves;	/* DELETE of a game's saves: each source checked by the saves'
+				 * guard (ctl_files, game_saves_ok(), name: the game_def's id)
+				 * in the job's thread right before */
 	bool game_folder;	/* DELETE of a game's own folder: each source checked by
 				 * the guard (ctl_files, game_folder_ok()) in the job's
 				 * thread right before; its description (game.ini, wine.ini)

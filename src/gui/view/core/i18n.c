@@ -403,6 +403,10 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 				     RU("Карта с играми не вернулась от компьютера: «USB-диск», A") },
 	[S_GAME_CARD_AWAY]       = { "The games card is with the computer: disconnect the USB disk first"
 				     RU("Карта с играми у компьютера: сначала отключите USB-диск") },
+	[S_OPT_DATA_NOT_OWN]     = { "These saves cannot be deleted: their folder is not this game's alone"
+				     RU("Эти сохранения удалить нельзя: их каталог не только этой игры") },
+	[S_OPT_SAVES_SHARED]     = { "not its own" RU("не только её") },
+	[S_OPT_SAVES_SHARED_HINT] = { "Its saves' folder is shared: not deleted here" RU("Каталог сохранений общий: не удаляется") },
 	[S_POWER_DELETING]       = { "A game is being deleted: wait" RU("Идёт удаление игры, подождите") },
 	[S_OPT_DEL_NO_FOLDER]    = { "This game cannot be deleted: it has no folder of its own"
 				     RU("Эту игру удалить нельзя: у неё нет своей папки") },
