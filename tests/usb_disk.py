@@ -420,7 +420,8 @@ def sleep_held():
            "no sleep: the games card is with the computer" in log, re.findall(r"view: .*sleep.*", log)[:3])
     # held 80 s, then given back (B): the minute counted again from then,
     # not asleep seconds after (round 2's review of run 2)
-    log, _, _ = run("auto-sleep-held", [OPEN, ("sleep", 80.0), "b", ("sleep", 8.0)], env, conf="auto_sleep=1\n")
+    log, _, _ = run("auto-sleep-held", [OPEN, ("sleep", 80.0), ("ctl", "back", 0.5), ("sleep", 8.0)], env,
+                    conf="auto_sleep=1\n")
     expect("auto sleep: not while the card is at the computer", "auto sleep after" not in log.split(
         "the games partition is back")[0] and "going to sleep" not in log.split("the games partition is back")[0],
         re.findall(r"view: auto sleep.*", log))
