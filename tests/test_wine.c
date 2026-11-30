@@ -11,6 +11,7 @@
 
 #include "edge_back.h"
 #include "ini_set.h"
+#include "nudge.h"
 #include "wine_view.h"
 
 static int failed;
@@ -500,11 +501,33 @@ static void test_edge_back(void)
 	}
 }
 
+/* The first-input nudge: a move and back with mouse = relative (places were
+ * dropped there: Swashbucklers kept Windows' arrow in its menu), a place and
+ * back otherwise */
+static void test_nudge(void)
+{
+	struct nudge_step s[2];
+	int n;
+
+	n = nudge_steps(true, 427, 240, s);
+	CHECK(n == 2 && s[0].relative && s[1].relative && (s[0].x || s[0].y) &&
+	      s[0].x + s[1].x == 0 && s[0].y + s[1].y == 0, "relative: a move and back (%d,%d %d,%d)", s[0].x,
+	      s[0].y, s[1].x, s[1].y);
+	n = nudge_steps(true, 0, 0, s);
+	CHECK(n == 2 && s[0].x == 1 && s[1].x == -1, "relative at the left edge: right and back");
+	n = nudge_steps(false, 427, 240, s);
+	CHECK(n == 2 && !s[0].relative && s[0].x == 426 && s[0].y == 240 && s[1].x == 427 && s[1].y == 240,
+	      "absolute: a pixel aside and back");
+	n = nudge_steps(false, 0, 10, s);
+	CHECK(n == 2 && s[0].x == 1 && s[1].x == 0, "absolute at the left edge: right and back");
+}
+
 int main(void)
 {
 	test_ini_set();
 	test_zoom();
 	test_edge_back();
+	test_nudge();
 	if (failed) {
 		printf("%d failed\n", failed);
 		return 1;

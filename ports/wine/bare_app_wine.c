@@ -54,6 +54,7 @@
 #include "games/wine_defaults.h"
 #include "edge_back.h"
 #include "ini_set.h"
+#include "nudge.h"
 #include "wine_view.h"
 #include "winebare_proto.h"
 
@@ -3413,7 +3414,8 @@ static void ctl_move_tick(void)
  * pointer is, and hides it, only from a mouse message: until then the
  * screen showed Windows' arrow in the middle and the game's cursor at its
  * 0,0 (Tales of Monkey Island). Until the first input, the pointer is
- * nudged a pixel and back every second, for at most SYNC_MAX_NS.
+ * nudged a pixel and back every second, for at most SYNC_MAX_NS; with mouse
+ * = relative as two moves (nudge.h).
  */
 #define SYNC_EVERY_MS 1000
 #define SYNC_MAX_NS (120ULL * 1000000000ULL)
@@ -3434,14 +3436,30 @@ static int sync_timeout(int timeout)
 static void sync_tick(void)
 {
 	uint64_t now = mono_ns();
-	int px, py;
+	struct nudge_step step[2];
+	int px, py, n, i;
 
 	if (input_seen || now - sync_start > SYNC_MAX_NS || now < sync_next || !client_count)
 		return;
 	sync_next = now + SYNC_EVERY_MS * 1000000ULL;
 	pointer_at(&px, &py);
-	send_mouse_at(px > 0 ? px - 1 : px + 1, py, 0, 0);
-	send_mouse_at(px, py, 0, 0);
+	n = nudge_steps(cfg.relative, px, py, step);
+	for (i = 0; i < n; i++) {
+		if (step[i].relative) {
+			struct client *c = input_client();
+			struct wb_msg m = { .type = WB_INPUT_MOUSE };
+
+			if (!c)
+				return;
+			m.mouse.flags = WB_MOUSE_MOVE | WB_MOUSE_RELATIVE;
+			m.mouse.x = step[i].x;
+			m.mouse.y = step[i].y;
+			client_send(c, &m);
+			edge_back_sent(&edge_held, step[i].x, step[i].y);
+		} else {
+			send_mouse_at(step[i].x, step[i].y, 0, 0);
+		}
+	}
 }
 
 /* ---- main ------------------------------------------------------------------ */
