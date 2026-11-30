@@ -64,6 +64,8 @@ bool game_proc_hid(const struct game_proc *g, bool mouse);
  * buttons and axes it was sent as held; resume continues it */
 void game_proc_pause(struct game_proc *g);
 void game_proc_resume(struct game_proc *g);
+/* bare_app's quick menu came over the game (GAME_MSG_MENU) */
+void game_proc_menu(struct game_proc *g);
 /* The game's own part of the frames' memory (GAME_SHM_USER, game_ipc.h),
  * written by the game: what its game_def knows how to read */
 const void *game_proc_user(const struct game_proc *g);

@@ -29,6 +29,7 @@ foreach(want "fake: started, frames 480x320" "view: game native, entry 0" "fake:
 endforeach()
 
 # The quick menu over the game (a tap of F6): the game's sticks are let go,
+# it is told the menu came (GAME_MSG_MENU: bare_app_wine's magnifier goes),
 # A and Down go to the menu, not to the game; B closes it (on its release:
 # the game does not get it either), then X reaches the game again (status 3)
 file(WRITE ${script} "wait:500 a wait:700 f6 wait:300 a wait:100 down wait:100 b wait:300 x wait:700 "
@@ -43,7 +44,7 @@ message("${log}")
 if(NOT rc EQUAL 0)
 	message(FATAL_ERROR "bare_app exited with ${rc}")
 endif()
-foreach(want "fake: axis 0 0" "fake: axis 3 0" "fake: button 6 down" "exit status 3" "bye")
+foreach(want "fake: axis 0 0" "fake: axis 3 0" "fake: menu" "fake: button 6 down" "exit status 3" "bye")
 	if(NOT log MATCHES "${want}")
 		message(FATAL_ERROR "missing in the log: ${want}")
 	endif()

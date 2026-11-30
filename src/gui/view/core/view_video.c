@@ -552,6 +552,14 @@ void view_video_minimize(void)
 #endif
 }
 
+void view_video_menu(void)
+{
+#ifdef HAVE_GAMES
+	if (view_game_in_front())
+		game_proc_menu(vcore.video_game);
+#endif
+}
+
 void view_video_hold(bool hold)
 {
 #ifdef HAVE_GAMES

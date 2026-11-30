@@ -743,8 +743,10 @@ static void quick_toggle(void)
 
 	if (!vcore.be->quick_show)
 		return;
-	if (show)
+	if (show) {
 		let_go(input_buttons() & ~vcore.pf->quit_combo);
+		view_video_menu();
+	}
 	vcore.be->quick_show(show);
 }
 

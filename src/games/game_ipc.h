@@ -158,6 +158,10 @@ enum game_msg_type {
 	GAME_MSG_KEY,		/* value: Linux key code (KEY_*), pressed */
 	GAME_MSG_MOUSE_BUTTON,	/* code: GAME_MOUSE_LEFT..., pressed */
 	GAME_MSG_MOUSE_MOVE,	/* code: GAME_MOUSE_X/Y/WHEEL, value: counts (wheel: clicks, up +) */
+	GAME_MSG_MENU,		/* bare_app's quick menu came over the game, which goes on
+				 * under it: what the game shows of its own over its
+				 * picture (bare_app_wine's magnifier) may go; a game
+				 * with nothing of that kind takes no notice */
 };
 
 #define GAME_MOUSE_LEFT 0

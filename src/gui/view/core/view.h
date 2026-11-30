@@ -130,6 +130,8 @@ void view_video_input(const struct gp_event *ev);
  * it.
  */
 void view_video_minimize(void);
+/* The quick menu came over the game in front: it is told (game_proc_menu()) */
+void view_video_menu(void);
 /* How many times a game was minimised since the start (home focuses the
  * tile of one minimised since it looked last) */
 unsigned view_video_minimize_count(void);

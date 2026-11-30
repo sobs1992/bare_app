@@ -53,6 +53,7 @@
 #include "games/game_ipc_client.h"
 #include "games/wine_defaults.h"
 #include "ini_set.h"
+#include "wine_view.h"
 #include "winebare_proto.h"
 
 extern char **environ;
@@ -134,6 +135,8 @@ static struct {
 	int rows;			/* rows = N [TOP [WxH]]: only N of the display mode's rows */
 	int rows_top;			/* shown, from row TOP (0: the top ones), */
 	uint32_t rows_w, rows_h;	/* in display mode WxH only (0: in any) */
+	float zoom;			/* zoom = Z: the magnifier Z times the usual show (0: 1:1) */
+	bool zoom_nearest;		/* zoom = Z nearest: its pixels not blended */
 	struct action button[GP_COUNT];
 	struct action stick_dir[2][4];	/* stick, rstick = arrows: up, down, left, right pushed */
 } cfg;
@@ -392,7 +395,7 @@ static void print_defaults(void)
 	printf("mode = %ux%u\n", cfg.mode.width, cfg.mode.height);
 	for (i = 0; i < cfg.mode_count; i++)
 		printf("modes = %ux%u\n", cfg.modes[i].width, cfg.modes[i].height);
-	printf("scale = %s\nmouse = %s\ncursor = %s\ngamma = %.1f\nesc_delay = 0\n",
+	printf("zoom = 1:1\nscale = %s\nmouse = %s\ncursor = %s\ngamma = %.1f\nesc_delay = 0\n",
 	       cfg.fill ? "fill" : "aspect", cfg.relative ? "relative" : "absolute",
 	       cfg.park_cursor ? "corner" : cfg.no_cursor ? "hidden" : "shown", cfg.gamma);
 	printf("\n[keys]\nstick = %s\nrstick = %s\ndpad = %s\narrows = %s\n", stick_use_name(cfg.lstick),
@@ -519,6 +522,20 @@ static int read_ini(const char *path)
 				msg("%s:%d: rows %s?", path, lineno, value);
 			if (n < 4)
 				cfg.rows_w = cfg.rows_h = 0;
+		} else if (!strcmp(key, "zoom")) {
+			char how[16] = "";
+			int n = sscanf(value, "%f %15s", &cfg.zoom, how);
+
+			if (!strncmp(value, "1:1", 3)) {
+				cfg.zoom = 0;	/* the screen's own pixels, as without the key */
+				n = sscanf(value, "%*s %15s", how) + 1;
+			}
+			if (n < 1 || (cfg.zoom && (cfg.zoom < 1 || cfg.zoom > 8)) ||
+			    (n == 2 && strcmp(how, "nearest") && strcmp(how, "linear"))) {
+				msg("%s:%d: zoom %s?", path, lineno, value);
+				cfg.zoom = 0;
+			}
+			cfg.zoom_nearest = n == 2 && !strcmp(how, "nearest");
 		} else if (!strcmp(key, "esc_delay")) {
 			cfg.esc_delay_ms = (int)(strtof(value, NULL) * 1000);
 		} else if (!strcmp(key, "mouse")) {
@@ -1136,6 +1153,9 @@ static int dst_x, dst_y, dst_w, dst_h;	/* the screen in the frame */
 static bool magnify;			/* "magnify": the screen at 1:1 around the cursor */
 static int view_x, view_y;		/* the magnifier's top left pixel on the screen */
 static bool view_detached;		/* moved by the right stick, off the cursor */
+static float view_fx, view_fy;		/* the same to the sub-pixel: "zoom" and the detached one */
+static struct zoom_view zview;		/* "zoom": the magnifier's part of the screen and of the frame */
+#define ZOOM_MARGIN 0.25f		/* the share of the view the cursor keeps out of on each side */
 
 /*
  * The screen to the frame, on each axis by itself, in linear light. Taken
@@ -1266,6 +1286,9 @@ static const uint32_t *shown_row(int y)
 	return screen + (size_t)(shown_top(&mode) + y) * mode.width;
 }
 
+static void zoom_update(void);
+static void follow_cursor(bool centre);
+
 static void set_mode(struct wb_mode m)
 {
 	uint32_t mh = shown_rows(&m);
@@ -1314,6 +1337,13 @@ static void set_mode(struct wb_mode m)
 		cur_x = m.width - 1;
 	if (cur_y >= mh)
 		cur_y = mh - 1;
+	if (cfg.zoom > 0) {
+		zoom_update();
+		if (magnify) {
+			view_detached = false;
+			follow_cursor(true);
+		}
+	}
 	dirty = true;
 	msg("display mode %ux%u, shown %dx%d%s", m.width, m.height, dst_w, dst_h,
 	    cfg.fill ? " (fill)" : mh < m.height ? " (some of its rows)" : "");
@@ -1544,8 +1574,30 @@ static void take_down(void)
 /* The magnifier's part of the screen: at most the frame's size */
 static void magnifier_size(int *w, int *h)
 {
+	if (cfg.zoom > 0) {
+		*w = (int)zview.w;
+		*h = (int)zview.h;
+		return;
+	}
 	*w = (int)app.shm->width < (int)mode.width ? (int)app.shm->width : (int)mode.width;
 	*h = (int)app.shm->height < (int)shown_rows(&mode) ? (int)app.shm->height : (int)shown_rows(&mode);
+}
+
+/* "zoom": where its view is drawn from, at whole screen pixels: at the
+ * screen's own pixels (1.25 times the usual show of 800x600 on the GO
+ * Ultra) every frame pixel is a screen pixel, never a blend of two; the
+ * view moves on by a whole one at a time */
+static void zoom_at(float *vx, float *vy)
+{
+	*vx = floorf(view_fx + 0.5f);
+	*vy = floorf(view_fy + 0.5f);
+}
+
+/* "zoom": its view of the screen as it is shown now */
+static void zoom_update(void)
+{
+	zoom_size(cfg.zoom, (int)mode.width, (int)shown_rows(&mode), (int)app.shm->width, (int)app.shm->height,
+		  dst_w, dst_h, &zview);
 }
 
 /* The magnifier around the cursor: it moves only when the cursor would
@@ -1554,6 +1606,15 @@ static void follow_cursor(bool centre)
 {
 	int w, h, cx = (int)cur_x, cy = (int)cur_y;
 
+	if (cfg.zoom > 0) {
+		/* the cursor kept out of the view's outer quarters: the view goes
+		 * with it smoothly, to the sub-pixel */
+		zoom_follow(&zview, (float)cx, (float)cy, (int)mode.width, (int)shown_rows(&mode), ZOOM_MARGIN, centre,
+			    &view_fx, &view_fy);
+		view_x = (int)view_fx;
+		view_y = (int)view_fy;
+		return;
+	}
 	magnifier_size(&w, &h);
 	if (centre) {
 		view_x = cx - w / 2;
@@ -1621,14 +1682,100 @@ static void draw_cursor(uint8_t *pic, int pw, int ph, size_t stride, int fx, int
 	}
 }
 
-/* The frame: the screen taken down (or the magnifier's part of it at 1:1),
- * black around, the cursor over it */
+/* Two pixels A, B (XRGB) blended, F/256 of B: two channels at a time */
+static inline uint32_t blend(uint32_t a, uint32_t b, uint32_t f)
+{
+	uint32_t g = 256 - f;
+
+	return ((((a & 0xff00ff) * g + (b & 0xff00ff) * f) >> 8) & 0xff00ff) |
+	       ((((a & 0x00ff00) * g + (b & 0x00ff00) * f) >> 8) & 0x00ff00);
+}
+
+/*
+ * "zoom": the magnifier's part of the screen up to the frame, each frame
+ * pixel the screen at its centre, blended from the four pixels around it
+ * (bilinear) or the nearest one ("zoom = Z nearest"). Only while the
+ * magnifier is on; its view to the sub-pixel, so it glides.
+ */
+#define ZOOM_MAX_W 4096
+static void put_zoomed(uint8_t *frame, int fw, int fh)
+{
+	static int xa[ZOOM_MAX_W], xb[ZOOM_MAX_W];
+	static uint16_t xf[ZOOM_MAX_W];
+	int y, x, ow = zview.out_w < ZOOM_MAX_W ? zview.out_w : ZOOM_MAX_W, rows = (int)shown_rows(&mode);
+	float vx, vy;
+
+	zoom_at(&vx, &vy);
+	if (zview.sx == 1.0f && zview.sy == 1.0f) {
+		/* the screen's own pixels: its rows as they are */
+		for (y = 0; y < fh; y++) {
+			uint32_t *out = (uint32_t *)(frame + (size_t)y * app.shm->stride);
+
+			if (y < zview.out_y || y >= zview.out_y + zview.out_h) {
+				memset(out, 0, (size_t)fw * 4);
+				continue;
+			}
+			memset(out, 0, (size_t)zview.out_x * 4);
+			memcpy(out + zview.out_x, shown_row((int)vy + y - zview.out_y) + (int)vx, (size_t)ow * 4);
+			memset(out + zview.out_x + ow, 0, (size_t)(fw - zview.out_x - ow) * 4);
+		}
+		return;
+	}
+	for (x = 0; x < ow; x++) {
+		int a, b, f;
+
+		zoom_tap(vx, zview.sx, x, (int)mode.width, &a, &b, &f);
+		if (cfg.zoom_nearest) {
+			a = b = f >= 128 ? b : a;
+			f = 0;
+		}
+		xa[x] = a;
+		xb[x] = b;
+		xf[x] = (uint16_t)f;
+	}
+	for (y = 0; y < fh; y++) {
+		uint32_t *out = (uint32_t *)(frame + (size_t)y * app.shm->stride);
+		const uint32_t *r0, *r1;
+		int a, b, f;
+
+		if (y < zview.out_y || y >= zview.out_y + zview.out_h) {
+			memset(out, 0, (size_t)fw * 4);
+			continue;
+		}
+		memset(out, 0, (size_t)zview.out_x * 4);
+		memset(out + zview.out_x + ow, 0, (size_t)(fw - zview.out_x - ow) * 4);
+		out += zview.out_x;
+		zoom_tap(vy, zview.sy, y - zview.out_y, rows, &a, &b, &f);
+		if (cfg.zoom_nearest) {
+			r0 = shown_row(f >= 128 ? b : a);
+			for (x = 0; x < ow; x++)
+				out[x] = r0[xa[x]];
+			continue;
+		}
+		r0 = shown_row(a);
+		r1 = shown_row(b);
+		for (x = 0; x < ow; x++) {
+			uint32_t top = blend(r0[xa[x]], r0[xb[x]], xf[x]), bottom = blend(r1[xa[x]], r1[xb[x]], xf[x]);
+
+			out[x] = blend(top, bottom, (uint32_t)f);
+		}
+	}
+}
+
+/* The frame: the screen taken down (or the magnifier's part of it at 1:1,
+ * or at "zoom"), black around, the cursor over it */
 static void put_frame(void)
 {
 	uint8_t *frame = game_link_frame(&app);
 	int fw = (int)app.shm->width, fh = (int)app.shm->height, y, fx, fy;
 
-	if (magnify) {
+	if (magnify && cfg.zoom > 0) {
+		float vx, vy;
+
+		put_zoomed(frame, fw, fh);
+		zoom_at(&vx, &vy);
+		zoom_to_frame(&zview, vx, vy, (int)cur_x, (int)cur_y, &fx, &fy);
+	} else if (magnify) {
 		int w, h, mx, my;
 
 		magnifier_size(&w, &h);
@@ -1903,6 +2050,7 @@ static int scroll_push[2];		/* where the stick or D-pad pushes: -1, 0, 1 */
 static int stick_push[2];		/* where the right stick is pushed (hysteresis) */
 
 static void scroll_update(bool settle);
+static void set_magnifier(bool on);
 static void scroll_input(void);
 
 static bool scrolling(void)
@@ -2273,24 +2421,50 @@ static void do_action(const struct action *a, bool pressed)
 		pad_send();
 		break;
 	case ACT_MAGNIFY:
-		if (!pressed)
-			break;
-		magnify = !magnify;
-		view_detached = false;
-		if (magnify)
-			follow_cursor(true);
-		if (cfg.rstick == STICK_SCROLL) {
-			/* the stick scrolls the map at once again, or first moves the magnifier */
-			scroll_want[0] = magnify ? 0 : scroll_push[0];
-			scroll_want[1] = magnify ? 0 : scroll_push[1];
-			scroll_update(false);
-		}
-		dirty = true;
+		if (pressed)
+			set_magnifier(!magnify);
 		break;
 	}
 }
 
 static struct timespec started;	/* main() began */
+
+static void set_magnifier(bool on);
+
+/*
+ * The magnifier of a "zoom" off when the game goes on after bare_app
+ * stopped it (SIGCONT: minimised, the screen off) and when bare_app's quick
+ * menu comes over it (GAME_MSG_MENU): the game comes back as usually
+ * shown. The 1:1 one without "zoom" (Heroes III) stays as it was.
+ */
+static void magnifier_away(void)
+{
+	if (cfg.zoom > 0)
+		set_magnifier(false);
+}
+
+/*
+ * The magnifier on or off: on, around the cursor
+ */
+static void set_magnifier(bool on)
+{
+	if (on == magnify)
+		return;
+	magnify = on;
+	view_detached = false;
+	if (magnify && cfg.zoom > 0)
+		zoom_update();
+	if (magnify)
+		follow_cursor(true);
+	msg("magnifier %s", magnify ? "on" : "off");
+	if (cfg.rstick == STICK_SCROLL) {
+		/* the stick scrolls the map at once again, or first moves the magnifier */
+		scroll_want[0] = magnify ? 0 : scroll_push[0];
+		scroll_want[1] = magnify ? 0 : scroll_push[1];
+		scroll_update(false);
+	}
+	dirty = true;
+}
 
 /*
  * "esc_delay = S": a button that sends Esc does nothing for S seconds
@@ -2550,7 +2724,6 @@ static void scroll_input(void)
 #define MAGNIFIER_SPEED 900.0f	/* screen pixels a second, full out */
 #define DPAD_MAGNIFIER 0.6f	/* the D-pad's share of it */
 
-static float view_fx, view_fy;		/* the detached magnifier, to the sub-pixel */
 
 static void magnifier_tick(float dt)
 {
@@ -2570,7 +2743,7 @@ static void magnifier_tick(float dt)
 	magnifier_size(&w, &h);
 	max[0] = (int)mode.width - w;
 	max[1] = (int)shown_rows(&mode) - h;
-	if (!view_detached) {
+	if (!view_detached && cfg.zoom <= 0) {
 		view_fx = view_x;
 		view_fy = view_y;
 	}
@@ -2964,6 +3137,8 @@ static bool read_app(void)
 			on_real_mouse_button(m.code, m.pressed);
 		else if (m.type == GAME_MSG_MOUSE_MOVE)
 			on_real_mouse_move(m.code, m.value);
+		else if (m.type == GAME_MSG_MENU)
+			magnifier_away();	/* bare_app's quick menu over the game */
 	}
 }
 
@@ -2975,10 +3150,14 @@ static bool read_app(void)
  * stick from outside):
  *   move X Y        the cursor to X,Y of the Windows screen
  *   fmove X Y       the cursor to the pixel X,Y of bare_app's frame, as a
- *                   screenshot of the device shows it (not while magnified)
+ *                   screenshot of the device shows it (the magnifier's
+ *                   while it is on)
  *   click [right]   a click where the cursor is (pressed for 0.1 s)
  *   key NAME        a key or button as wine.ini's [keys] names it (enter,
- *                   esc, f1, ctrl+s, lbutton...), pressed for 0.1 s
+ *                   esc, f1, ctrl+s, lbutton, magnify...), pressed for 0.1 s
+ *   zoom Z [nearest|linear]  the magnifier's zoom as wine.ini's "zoom" (1:1
+ *                   for 0), at once if it is on: one document seen at
+ *                   several, to choose a game's
  */
 #define CTL_PATH "/tmp/bare_app_wine.ctl"
 #define CTL_PRESS_US 100000
@@ -3053,7 +3232,23 @@ static void ctl_line(char *line)
 	input_seen = true;
 	if (!strcmp(cmd, "move") && n == 3) {
 		ctl_cursor(x, y - (long)shown_top(&mode));
-	} else if (!strcmp(cmd, "fmove") && n == 3 && dst_w > 0 && dst_h > 0 && !magnify) {
+	} else if (!strcmp(cmd, "fmove") && n == 3 && dst_w > 0 && dst_h > 0 && magnify) {
+		/* the screen's pixel the magnifier shows there */
+		int sx, sy, w, h;
+
+		if (cfg.zoom > 0) {
+			float vx, vy;
+
+			zoom_at(&vx, &vy);
+			zoom_to_screen(&zview, vx, vy, (int)x, (int)y, (int)mode.width, (int)shown_rows(&mode), &sx,
+				       &sy);
+		} else {
+			magnifier_size(&w, &h);
+			sx = view_x + (int)x - ((int)app.shm->width - w) / 2;
+			sy = view_y + (int)y - ((int)app.shm->height - h) / 2;
+		}
+		ctl_cursor(sx, sy);
+	} else if (!strcmp(cmd, "fmove") && n == 3 && dst_w > 0 && dst_h > 0) {
 		ctl_cursor((x - dst_x) * (long)mode.width / dst_w,
 			   (y - dst_y) * (long)shown_rows(&mode) / dst_h);
 	} else if (!strcmp(cmd, "click")) {
@@ -3063,6 +3258,20 @@ static void ctl_line(char *line)
 		do_action(&a, true);
 		usleep(CTL_PRESS_US);	/* a game polling its input sees it down */
 		do_action(&a, false);
+	} else if (!strcmp(cmd, "zoom") && sscanf(line, "%*s %63s", arg) == 1) {
+		char how[16] = "";
+
+		cfg.zoom = strncmp(arg, "1:1", 3) ? strtof(arg, NULL) : 0;
+		cfg.zoom = cfg.zoom < 1 ? 0 : cfg.zoom > 8 ? 8 : cfg.zoom;
+		cfg.zoom_nearest = sscanf(line, "%*s %*s %15s", how) == 1 && !strcmp(how, "nearest");
+		msg("ctl: zoom %g%s", cfg.zoom, cfg.zoom_nearest ? " nearest" : "");
+		if (magnify) {
+			view_detached = false;
+			if (cfg.zoom > 0)
+				zoom_update();
+			follow_cursor(true);
+			dirty = true;
+		}
 	} else if (!strcmp(cmd, "key") && sscanf(line, "%*s %63s", arg) == 1) {
 		struct action a = { 0 };
 
@@ -3304,6 +3513,7 @@ int main(int argc, char **argv)
 	sigaddset(&mask, SIGCHLD);
 	sigaddset(&mask, SIGTERM);
 	sigaddset(&mask, SIGINT);
+	sigaddset(&mask, SIGCONT);	/* bare_app let it go on (set_magnifier()) */
 	sigprocmask(SIG_BLOCK, &mask, NULL);
 	sig_fd = signalfd(-1, &mask, SFD_CLOEXEC | SFD_NONBLOCK);
 	tick_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
@@ -3419,7 +3629,9 @@ int main(int argc, char **argv)
 			bool quit = false;
 
 			while (read(sig_fd, &si, sizeof(si)) == sizeof(si))
-				if (si.ssi_signo != SIGCHLD)
+				if (si.ssi_signo == SIGCONT)
+					magnifier_away();
+				else if (si.ssi_signo != SIGCHLD)
 					quit = true;
 			if (quit)
 				break;

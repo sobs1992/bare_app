@@ -459,6 +459,13 @@ const void *game_proc_user(const struct game_proc *g)
 	return game_shm_user(g->shm);
 }
 
+void game_proc_menu(struct game_proc *g)
+{
+	if (g->ended || g->paused)
+		return;
+	send_msg(g, &(struct game_msg){ .type = GAME_MSG_MENU });
+}
+
 void game_proc_resume(struct game_proc *g)
 {
 	if (!g->paused)

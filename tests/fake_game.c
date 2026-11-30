@@ -114,6 +114,10 @@ int main(void)
 				fprintf(stderr, "fake: axis %d %d\n", m.code, m.value);
 				continue;
 			}
+			if (m.type == GAME_MSG_MENU) {
+				fprintf(stderr, "fake: menu\n");	/* bare_app's quick menu over it */
+				continue;
+			}
 			if (m.type != GAME_MSG_BUTTON)
 				continue;
 			fprintf(stderr, "fake: button %d %s\n", m.code, m.pressed ? "down" : "up");
