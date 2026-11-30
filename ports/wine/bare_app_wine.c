@@ -126,6 +126,7 @@ static struct {
 	bool fill;			/* scale = fill: the whole frame, the aspect not kept */
 	bool relative;			/* mouse = relative: moves sent as moves, see move_cursor() */
 	bool no_cursor;			/* cursor = hidden: the Windows cursor never drawn */
+	bool park_cursor;		/* cursor = corner: hidden and kept in the bottom-right corner */
 	bool pad;			/* a gamepad for the game ("stick = pad", "a = pad_a"...) */
 	float gamma;			/* gamma = G: the screen's values to the power 1/G */
 	int rows;			/* rows = N [TOP [WxH]]: only N of the display mode's rows */
@@ -391,7 +392,7 @@ static void print_defaults(void)
 		printf("modes = %ux%u\n", cfg.modes[i].width, cfg.modes[i].height);
 	printf("scale = %s\nmouse = %s\ncursor = %s\ngamma = %.1f\nesc_delay = 0\n",
 	       cfg.fill ? "fill" : "aspect", cfg.relative ? "relative" : "absolute",
-	       cfg.no_cursor ? "hidden" : "shown", cfg.gamma);
+	       cfg.park_cursor ? "corner" : cfg.no_cursor ? "hidden" : "shown", cfg.gamma);
 	printf("\n[keys]\nstick = %s\nrstick = %s\ndpad = %s\narrows = %s\n", stick_use_name(cfg.lstick),
 	       stick_use_name(cfg.rstick), stick_use_name(cfg.dpad), cfg.cursor_keys ? "cursor" : "keypad");
 	printf("cursor_speed = %.1f\nmouse_speed = %.1f\nedge_zone = %d\n", cfg.cursor_speed,
@@ -519,9 +520,10 @@ static int read_ini(const char *path)
 		} else if (!strcmp(key, "mouse")) {
 			cfg.relative = !strcmp(value, "relative");
 		} else if (!strcmp(key, "cursor")) {
-			if (strcmp(value, "hidden") && strcmp(value, "shown"))
+			if (strcmp(value, "hidden") && strcmp(value, "shown") && strcmp(value, "corner"))
 				msg("%s:%d: cursor %s?", path, lineno, value);
-			cfg.no_cursor = !strcmp(value, "hidden");
+			cfg.park_cursor = !strcmp(value, "corner");
+			cfg.no_cursor = cfg.park_cursor || !strcmp(value, "hidden");
 		} else if (!strcmp(key, "scale")) {
 			if (strcmp(value, "fill") && strcmp(value, "aspect"))
 				msg("%s:%d: scale %s?", path, lineno, value);
@@ -2721,6 +2723,28 @@ static void real_mouse_flush(void)
 	mouse_dx = mouse_dy = 0;
 }
 
+/* cursor = corner: the Windows cursor kept in the screen's bottom-right
+ * corner, where a game that draws its own pointer at the mouse shows
+ * nothing of it (Cold Fear's menus, played by the D-pad). Put back there
+ * half a second after anything else moved it; a USB mouse or the control
+ * FIFO's moves keep it where they put it. */
+static void park_tick(void)
+{
+	static struct timespec last;
+	const int x = (int)mode.width - 1, y = (int)shown_rows(&mode) - 1;
+
+	if (!cfg.park_cursor || real_mouse_used || ctl_move.on || !input_client())
+		return;
+	if ((int)cur_x == x && (int)cur_y == y && pointer_x == x && pointer_y == y)
+		return;
+	if (last.tv_sec && ms_since(&last) < 500)
+		return;
+	clock_gettime(CLOCK_MONOTONIC, &last);
+	cur_x = (float)x;
+	cur_y = (float)y;
+	send_mouse_at(x, y, 0, 0);
+}
+
 /* The cursor and the wheel follow the sticks, once a tick */
 static void move_tick(void)
 {
@@ -2732,6 +2756,7 @@ static void move_tick(void)
 	last_move = now;
 	if (dt > 0.05f)
 		dt = 0.05f;	/* after a pause */
+	park_tick();
 	if (numpad.release && ms_since(&numpad.since) >= NUMPAD_MIN_MS &&
 	    ms_since(&numpad.rest) >= NUMPAD_REST_MS)
 		numpad_set(-1);
