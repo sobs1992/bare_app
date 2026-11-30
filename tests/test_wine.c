@@ -214,143 +214,289 @@ static void test_zoom(void)
 
 /*
  * Swashbucklers at sea, as its code does it (PiratesLib.dll, ICannonAim2D):
- * each frame the cursor is read; past an edge of the aim's frame (here
- * 212..640 x 120..360 of 854x480) the camera turns that way and the game
- * sets the cursor 7 pixels past that edge. bare_app_wine's stick moves the
- * cursor every 4 ms by its speed (the right stick at full: 0.8 * 854 * 0.3
- * px/s), the game runs at 30 frames a second.
+ * each frame (here every 22 ms, ~45 fps as at sea on OGU1) the game reads
+ * the cursor; past an edge of the aim's frame (212..640 x 120..360 of
+ * 854x480) the camera turns that way and the game sets the cursor 7 pixels
+ * past that edge on that axis and where it read it on the other one. Every
+ * LATE-th frame it read the cursor before the last move came, and its
+ * SetCursorPos undoes that move (a move and the game's frame racing).
+ * bare_app_wine moves the cursor every 4 ms by the stick (the right stick at
+ * full: cursor_speed 1.0 * 854 * 0.3 px/s, in whole pixels, the fraction
+ * kept, as move_cursor() does).
  */
+#define SEA_FRAME_MS 22
+#define SEA_LATE 3
+
 struct sea {
 	struct edge_back e;
-	float x, y;		/* the Windows cursor */
-	int turn_x, turn_y;	/* the camera turning this frame: -1, 0, 1 */
+	int x, y;		/* Wine's cursor */
+	int px, py;		/* where it was before this tick's moves */
+	float rx, ry;		/* move_cursor()'s fractions */
+	int turn_x, turn_y;	/* the camera turning the last frame */
+	int jumps[2];		/* edge_back's moves, per axis */
+	uint64_t ms;
 	int frames;
 };
 
-static void sea_frame(struct sea *s)
+static void sea_start(struct sea *s, int x, int y)
 {
-	const int size[2] = { 854, 480 };
-	int cur[2] = { (int)s->x, (int)s->y }, w[2] = { cur[0], cur[1] };
-
-	s->turn_x = s->x < 212 ? -1 : s->x > 640 ? 1 : 0;
-	s->turn_y = s->y < 120 ? -1 : s->y > 360 ? 1 : 0;
-	if (s->turn_x)
-		w[0] = s->turn_x < 0 ? 212 - 7 : 640 + 7;
-	if (s->turn_y)
-		w[1] = s->turn_y < 0 ? 120 - 7 : 360 + 7;
-	if (s->turn_x || s->turn_y) {
-		edge_back_put(&s->e, cur, w, size);	/* SetCursorPos */
-		s->x = (float)w[0];
-		s->y = (float)w[1];
-	}
-	s->frames++;
+	*s = (struct sea){ .x = x, .y = y, .px = x, .py = y };
+	edge_back_init(&s->e, 16, 854, 480);
 }
 
-/* MS milliseconds of the stick at SX, SY (-1..1, already curved) */
-static void sea_run(struct sea *s, float sx, float sy, int ms)
+static void sea_frame(struct sea *s)
 {
-	const float speed = 0.8f * 854 * 0.3f, dt = 0.004f;
+	int rx = s->x, ry = s->y, w[2];
+
+	if (++s->frames % SEA_LATE == 0) {
+		rx = s->px;	/* read before the last move */
+		ry = s->py;
+	}
+	s->turn_x = rx < 212 ? -1 : rx > 640 ? 1 : 0;
+	s->turn_y = ry < 120 ? -1 : ry > 360 ? 1 : 0;
+	if (!s->turn_x && !s->turn_y)
+		return;
+	w[0] = s->turn_x < 0 ? 212 - 7 : s->turn_x > 0 ? 640 + 7 : rx;
+	w[1] = s->turn_y < 0 ? 120 - 7 : s->turn_y > 0 ? 360 + 7 : ry;
+	s->x = s->px = w[0];
+	s->y = s->py = w[1];
+	edge_back_put(&s->e, w, s->ms);
+}
+
+static int sea_clamp(int v, int size)
+{
+	return v < 0 ? 0 : v > size - 1 ? size - 1 : v;
+}
+
+/* MS milliseconds of the stick at SX, SY (-1..1, already curved; WOBBLE: a
+ * live stick's X noise around 0, that much at most) */
+static void sea_run_wobble(struct sea *s, float sx, float sy, int ms, float wobble)
+{
+	const float speed = 1.0f * 854 * 0.3f, dt = 0.004f;
 	int t;
 
 	for (t = 0; t < ms; t += 4) {
-		const float push[2] = { sx, sy };
-		int move[2];
+		float vx = sx, vy = sy, push[2];
+		int dx, dy, move[2];
 
-		s->x += sx * speed * dt;
-		s->y += sy * speed * dt;
-		if (edge_back_tick(&s->e, push, move)) {
-			s->x += (float)move[0];
-			s->y += (float)move[1];
+		s->px = s->x;	/* a late frame reads this: before this tick's moves */
+		s->py = s->y;
+
+		if (wobble != 0)	/* around 0, both signs, a few pixels either way */
+			vx += wobble * sinf((float)s->ms * 6.2832f / 180) *
+			      ((s->ms / 4) % 3 ? 1.0f : -0.5f);
+		s->rx += vx * speed * dt;
+		s->ry += vy * speed * dt;
+		dx = (int)s->rx;
+		dy = (int)s->ry;
+		if (dx || dy) {
+			s->rx -= (float)dx;
+			s->ry -= (float)dy;
+			s->x = sea_clamp(s->x + dx, 854);
+			s->y = sea_clamp(s->y + dy, 480);
+			edge_back_sent(&s->e, dx, dy);
 		}
-		s->x = s->x < 0 ? 0 : s->x > 853 ? 853 : s->x;
-		s->y = s->y < 0 ? 0 : s->y > 479 ? 479 : s->y;
-		if ((t / 4) % 8 == 7)	/* ~ every 32 ms */
+		push[0] = vx;
+		push[1] = vy;
+		if (edge_back_tick(&s->e, push, move)) {
+			s->jumps[0] += move[0] != 0;
+			s->jumps[1] += move[1] != 0;
+			s->x = sea_clamp(s->x + move[0], 854);
+			s->y = sea_clamp(s->y + move[1], 480);
+		}
+		s->ms += 4;
+		if (s->ms % SEA_FRAME_MS < 4)
 			sea_frame(s);
 	}
 }
 
-/* frames of the next MS at rest in which the camera turned */
-static int sea_turning(struct sea *s, int ms)
+static void sea_run(struct sea *s, float sx, float sy, int ms)
 {
-	int n = 0, t;
+	sea_run_wobble(s, sx, sy, ms, 0);
+}
 
-	for (t = 0; t < ms; t += 32) {
-		sea_run(s, 0, 0, 32);
-		n += s->turn_x || s->turn_y;
+/* Let go: ms until the camera stood (-1: not within 300 ms), then 3 s with
+ * it turning counted in *AFTER */
+static int sea_letgo(struct sea *s, int *after)
+{
+	int t, stood = -1;
+
+	for (t = 0; t <= 300; t += 4) {
+		sea_run(s, 0, 0, 4);
+		if (!s->turn_x && !s->turn_y && s->x >= 212 && s->x <= 640 && s->y >= 120 && s->y <= 360) {
+			stood = t;
+			break;
+		}
 	}
-	return n;
+	*after = 0;
+	for (t = 0; t < 3000; t += SEA_FRAME_MS) {
+		sea_run(s, 0, 0, SEA_FRAME_MS);
+		*after += s->turn_x || s->turn_y;
+	}
+	return stood;
 }
 
 static void test_edge_back(void)
 {
-	static const struct { float sx, sy; int ms; const char *what; } push[] = {
-		{ 1, 0, 3000, "right" }, { -1, 0, 3000, "left" }, { 0, -1, 2000, "up" },
-		{ 0, 1, 2000, "down" }, { 1, 1, 3000, "down right" }, { 1, 0, 5000, "right, 5 s" },
+	/* each edge with the stick at its stop and the other axis wobbling, 5 s */
+	static const struct { float sx, sy; int x, y; const char *what; } edge[] = {
+		{ 0, -1, 430, 240, "up" }, { 0, 1, 430, 240, "down" },
+		{ -1, 0, 430, 240, "left" }, { 1, 0, 430, 240, "right" },
 	};
 	struct sea s;
 	size_t i;
+	int after, stood, cross;
 
 	/* without it: the stick let go, the camera turns for ever (the bug) */
-	s = (struct sea){ .e = { .n = 0 }, .x = 427, .y = 240 };
+	sea_start(&s, 430, 240);
+	s.e.n = 0;
 	sea_run(&s, 1, 0, 3000);
 	CHECK(s.turn_x == 1, "no edge_back: turning right at the edge");
-	CHECK(sea_turning(&s, 3000) > 80, "no edge_back: the model turns for ever let go");
-	sea_run(&s, -1, 0, 1000);
-	CHECK(s.turn_x == 1, "no edge_back: even pushed back the camera turns on");
+	stood = sea_letgo(&s, &after);
+	CHECK(stood < 0 && after > 100, "no edge_back: the model turns for ever let go (%d, %d)", stood, after);
 
-	for (i = 0; i < sizeof(push) / sizeof(push[0]); i++) {
-		int stop;
+	for (i = 0; i < sizeof(edge) / sizeof(edge[0]); i++) {
+		int along = edge[i].sx != 0 ? 0 : 1;
 
-		s = (struct sea){ .e = { .n = 16 }, .x = 427, .y = 240 };
-		sea_run(&s, push[i].sx, push[i].sy, push[i].ms);
-		CHECK((push[i].sx == 0 || s.turn_x == (push[i].sx > 0 ? 1 : -1)) &&
-		      (push[i].sy == 0 || s.turn_y == (push[i].sy > 0 ? 1 : -1)),
-		      "%s: turning that way while pushed (%d,%d)", push[i].what, s.turn_x, s.turn_y);
-		/* let go: stops within 0.3 s, then stands 3 s */
-		for (stop = 0; stop < 300 && (s.turn_x || s.turn_y); stop += 32)
-			sea_run(&s, 0, 0, 32);
-		CHECK(!s.turn_x && !s.turn_y, "%s: still turning 0.3 s after letting go", push[i].what);
-		CHECK(sea_turning(&s, 3000) == 0, "%s: turned again at rest", push[i].what);
-		CHECK(s.x > 212 + 4 && s.x < 640 - 4 && s.y > 120 + 4 && s.y < 360 - 4,
-		      "%s: the aim back near the edge it was at: %.0f,%.0f", push[i].what, s.x, s.y);
-		CHECK(!s.e.held[0] && !s.e.held[1], "%s: still held", push[i].what);
+		sea_start(&s, edge[i].x, edge[i].y);
+		sea_run_wobble(&s, edge[i].sx, edge[i].sy, 5000, 0.3f);
+		CHECK((along == 0 ? s.turn_x : s.turn_y) == (edge[i].sx + edge[i].sy > 0 ? 1 : -1),
+		      "%s: turning that way at its stop", edge[i].what);
+		CHECK(!s.jumps[0] && !s.jumps[1], "%s: jumps while pushed: %d,%d", edge[i].what,
+		      s.jumps[0], s.jumps[1]);
+		stood = sea_letgo(&s, &after);
+		CHECK(stood >= 0 && after == 0, "%s: let go, stood after %d ms, turned %d frames after",
+		      edge[i].what, stood, after);
+		CHECK(!s.jumps[1 - along], "%s: the wobbling axis jumped %d times", edge[i].what,
+		      s.jumps[1 - along]);
 	}
 
-	/* pushed back without letting go: the turn stops, the aim comes back */
-	s = (struct sea){ .e = { .n = 16 }, .x = 427, .y = 240 };
-	sea_run(&s, 1, 0, 3000);
-	sea_run(&s, -1, 0, 200);
-	CHECK(s.turn_x == 0 && s.x < 640 - 16, "pushed back: %d at %.0f", s.turn_x, s.x);
-	sea_run(&s, -1, 0, 3000);
-	CHECK(s.turn_x == -1, "pushed on the other way: turning left");
+	/* into the top right corner: both axes held, both come back */
+	sea_start(&s, 430, 240);
+	sea_run(&s, 1, -1, 3000);
+	CHECK(s.turn_x == 1 && s.turn_y == -1, "corner: turning both ways");
+	stood = sea_letgo(&s, &after);
+	CHECK(stood >= 0 && after == 0 && s.jumps[0] == 1 && s.jumps[1] == 1,
+	      "corner: stood after %d ms, %d after, jumps %d,%d", stood, after, s.jumps[0], s.jumps[1]);
 
-	/* pushed on: it stays held, the camera turns, nothing sent */
+	/* slow: a pixel a frame up over the top edge, 2 s */
+	sea_start(&s, 430, 130);
+	sea_run(&s, 0, -1.0f / (0.022f * 1.0f * 854 * 0.3f), 2000);
+	CHECK(s.turn_y == -1 && !s.jumps[0] && !s.jumps[1], "slow: turning up, jumps %d,%d", s.jumps[0],
+	      s.jumps[1]);
+	stood = sea_letgo(&s, &after);
+	CHECK(stood >= 0 && after == 0 && !s.jumps[0], "slow: stood after %d ms, %d after, x jumps %d", stood,
+	      after, s.jumps[0]);
+
+	/* touched the edge and let go in the same frame: 1..10 pixels past it,
+	 * straight up and with more across than up last */
+	for (cross = 1; cross <= 10; cross++) {
+		int k;
+
+		for (k = 0; k < 2; k++) {
+			sea_start(&s, 430, 121);
+			edge_back_sent(&s.e, k ? 12 : 0, -(cross + 1));	/* one move, as a ctl step */
+			s.x += k ? 12 : 0;
+			s.y -= cross + 1;
+			s.px = s.x;
+			s.py = s.y;
+			sea_frame(&s);
+			CHECK(s.turn_y == -1, "touch %d/%d: turning", cross, k);
+			stood = sea_letgo(&s, &after);
+			CHECK(stood >= 0 && after == 0, "touch %d px%s: stood after %d ms, %d after", cross,
+			      k ? " (more across)" : "", stood, after);
+		}
+	}
+
+	/* pushed back without letting go: the turn stops at once */
+	sea_start(&s, 430, 240);
+	sea_run_wobble(&s, 0, -1, 2000, 0.3f);
+	sea_run(&s, 0, 1, 60);
+	CHECK(s.turn_y == 0 && !s.jumps[0] && s.jumps[1] == 1, "pushed back: turn %d, jumps %d,%d", s.turn_y,
+	      s.jumps[0], s.jumps[1]);
+
+	/* the rules one by one */
 	{
-		struct edge_back e = { .n = 16, .held = { 1, 0 } };
-		const float out[2] = { 0.5f, 0 }, back[2] = { -0.2f, 0 }, rest[2] = { 0, 0 };
+		struct edge_back e;
+		const int top[2] = { 437, 113 }, moved[2] = { 440, 113 };
+		const float rest[2] = { 0, 0 }, up[2] = { 0, -0.5f }, back[2] = { 0, 0.2f };
 		int move[2];
 
-		CHECK(!edge_back_tick(&e, out, move) && e.held[0] == 1, "pushed on: nothing sent");
-		CHECK(edge_back_tick(&e, back, move) && move[0] == -16 && move[1] == 0,
-		      "pushed back: -16,0 (%d,%d)", move[0], move[1]);
+		/* eaten: 4 pixels in a row hold the axis, 3 do not */
+		edge_back_init(&e, 16, 854, 480);
+		edge_back_put(&e, top, 1000);
+		edge_back_sent(&e, 0, -3);
+		edge_back_put(&e, top, 1022);
+		CHECK(!e.held[1], "3 px eaten: not held");
+		edge_back_sent(&e, 0, -1);
+		edge_back_put(&e, top, 1044);
+		CHECK(e.held[1] == -1 && !e.held[0], "4 px eaten: held up only (%d,%d)", e.held[0], e.held[1]);
+		CHECK(!edge_back_tick(&e, up, move) && e.held[1] == -1, "pushed on: nothing sent");
+		CHECK(edge_back_tick(&e, back, move) && move[0] == 0 && move[1] == 16,
+		      "pushed back: 0,16 (%d,%d)", move[0], move[1]);
 		CHECK(!edge_back_tick(&e, rest, move), "once only");
-	}
-	/* what is not a hold */
-	{
-		const int size[2] = { 854, 480 }, cur[2] = { 300, 200 }, mid[2] = { 427, 240 },
-			  same[2] = { 300, 200 }, left[2] = { 205, 200 };
-		struct edge_back e = { .n = 16 }, off = { .n = 0 };
 
-		edge_back_put(&e, cur, mid, size);
-		CHECK(!e.held[0] && !e.held[1], "a cursor put in the middle (Wine's DirectInput) is not held");
-		edge_back_put(&e, cur, same, size);
-		CHECK(!e.held[0] && !e.held[1], "a cursor put where it was is not held");
-		edge_back_put(&off, cur, left, size);
-		CHECK(!off.held[0], "edge_back 0: nothing held");
-		edge_back_put(&e, cur, left, size);
-		CHECK(e.held[0] == -1 && !e.held[1], "held left, not down: %d,%d", e.held[0], e.held[1]);
-		edge_back_forget(&e);
-		CHECK(!e.held[0], "a real mouse: forgotten");
+		/* going on along an axis: not held there, its eaten forgotten */
+		edge_back_init(&e, 16, 854, 480);
+		edge_back_put(&e, top, 1000);
+		edge_back_sent(&e, 3, 0);
+		edge_back_put(&e, top, 1022);		/* 3 across eaten (a late move) */
+		edge_back_sent(&e, 3, 0);
+		edge_back_put(&e, moved, 1044);		/* went on */
+		edge_back_sent(&e, 1, 0);
+		edge_back_put(&e, moved, 1066);		/* 1 eaten: 1, not 4 */
+		CHECK(!e.held[0], "across went on between: not held (eaten %d)", e.eaten[0]);
+
+		/* the first put after a pause only syncs */
+		edge_back_init(&e, 16, 854, 480);
+		edge_back_put(&e, top, 1000);
+		edge_back_sent(&e, 0, -40);
+		edge_back_sent(&e, 0, 40);
+		edge_back_sent(&e, 0, -6);
+		edge_back_put(&e, top, 1000 + EDGE_BACK_PAUSE_MS + 1);
+		CHECK(!e.held[0] && !e.held[1], "after a pause: only synced (%d,%d)", e.held[0], e.held[1]);
+
+		/* nothing sent, the same put 3 times: the last moves' axis, then the other */
+		edge_back_init(&e, 16, 854, 480);
+		edge_back_sent(&e, 9, -2);
+		edge_back_put(&e, top, 1000);
+		edge_back_put(&e, top, 1022);
+		edge_back_put(&e, top, 1044);
+		CHECK(!e.held[0], "2 idle puts: nothing");
+		edge_back_put(&e, top, 1066);
+		CHECK(e.held[0] == 1 && !e.held[1], "3 idle puts: across held (%d,%d)", e.held[0], e.held[1]);
+		CHECK(edge_back_tick(&e, rest, move) && move[0] == -16, "across back");
+		{
+			const int after_jump[2] = { 421, 113 };
+
+			edge_back_put(&e, after_jump, 1088);
+			edge_back_put(&e, after_jump, 1110);
+			edge_back_put(&e, after_jump, 1132);
+			edge_back_put(&e, after_jump, 1154);
+			CHECK(e.held[1] == -1 && !e.held[0], "still put: now down held (%d,%d)", e.held[0], e.held[1]);
+		}
+
+		/* what is not a hold */
+		{
+			const int mid[2] = { 427, 240 };
+
+			edge_back_init(&e, 16, 854, 480);
+			edge_back_put(&e, mid, 1000);
+			edge_back_sent(&e, 0, 30);
+			edge_back_put(&e, mid, 1022);
+			CHECK(!e.held[0] && !e.held[1], "a cursor put in the middle (Wine's DirectInput) is not held");
+			edge_back_init(&e, 0, 854, 480);
+			edge_back_put(&e, top, 1000);
+			edge_back_sent(&e, 0, -30);
+			edge_back_put(&e, top, 1022);
+			CHECK(!e.held[1], "edge_back 0: nothing held");
+			edge_back_init(&e, 16, 854, 480);
+			edge_back_put(&e, top, 1000);
+			edge_back_sent(&e, 0, -30);
+			edge_back_put(&e, top, 1022);
+			edge_back_forget(&e);
+			CHECK(!e.held[1], "a real mouse: forgotten");
+		}
 	}
 }
 

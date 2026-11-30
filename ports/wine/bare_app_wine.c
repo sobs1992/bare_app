@@ -2287,14 +2287,15 @@ static void on_client_msg(struct client *c, const struct wb_msg *m, int fd)
 	case WB_CURSOR_POS:
 		if (trace)
 			msg("pid %d: cursor moved to %d,%d", (int)c->pid, m->cursor_pos.x, m->cursor_pos.y);
-		edge_held.n = cfg.relative && !real_mouse_used ? cfg.edge_back : 0;
 		{
-			const int was[2] = { (int)cur_x, (int)cur_y },
-				  at[2] = { m->cursor_pos.x, m->cursor_pos.y - (int32_t)shown_top(&mode) },
-				  size[2] = { (int)mode.width, (int)shown_rows(&mode) };
+			const int at[2] = { m->cursor_pos.x, m->cursor_pos.y - (int32_t)shown_top(&mode) },
+				  n = cfg.relative && !real_mouse_used ? cfg.edge_back : 0;
 
-			edge_back_put(&edge_held, was, at, size);
-			if (trace && (edge_held.held[0] || edge_held.held[1]))
+			if (edge_held.n != n || edge_held.size[0] != (int)mode.width ||
+			    edge_held.size[1] != (int)shown_rows(&mode))
+				edge_back_init(&edge_held, n, (int)mode.width, (int)shown_rows(&mode));
+			edge_back_put(&edge_held, at, mono_ns() / 1000000);
+			if (trace && edge_back_holding(&edge_held))
 				msg("edge_back: held %d,%d", edge_held.held[0], edge_held.held[1]);
 		}
 		cur_x = m->cursor_pos.x < 0 ? 0 : m->cursor_pos.x >= mode.width ? mode.width - 1 : m->cursor_pos.x;
@@ -2812,7 +2813,7 @@ static bool moving(void)
 {
 	if (numpad.release || turn.key || scroll_waiting || ctl_move.on)
 		return true;
-	if (edge_held.held[0] || edge_held.held[1])
+	if (edge_back_holding(&edge_held))
 		return true;	/* move_tick() lets it go once the stick does */
 	if (cfg.rstick == STICK_SCROLL && magnify && (curve(axis[GP_AXIS_RX]) || curve(axis[GP_AXIS_RY])))
 		return true;
@@ -2880,6 +2881,7 @@ static void move_cursor(float nx, float ny)
 			rel_y -= m.mouse.y;
 			m.mouse.flags = WB_MOUSE_MOVE | WB_MOUSE_RELATIVE;
 			client_send(c, &m);
+			edge_back_sent(&edge_held, m.mouse.x, m.mouse.y);
 		}
 		if (((int)cur_x != ox || (int)cur_y != oy) && (cursor_shown || magnify))
 			dirty = true;
@@ -3402,6 +3404,7 @@ static void ctl_move_tick(void)
 	ctl_move.dx -= m.mouse.x;
 	ctl_move.dy -= m.mouse.y;
 	client_send(c, &m);
+	edge_back_sent(&edge_held, m.mouse.x, m.mouse.y);
 	ctl_move.next_ns = now + CTL_STEP_US * 1000ULL;
 }
 
