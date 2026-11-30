@@ -52,6 +52,7 @@
 #include "core/input.h"
 #include "games/game_ipc_client.h"
 #include "games/wine_defaults.h"
+#include "edge_back.h"
 #include "ini_set.h"
 #include "wine_view.h"
 #include "winebare_proto.h"
@@ -126,6 +127,8 @@ static struct {
 	float mouse_speed;		/* desktop pixels a count of a real mouse */
 	int edge_zone;			/* edge_zone: pixels of the screen's edge the pointer keeps
 					 * out of unless the stick pushes it there */
+	int edge_back;			/* edge_back: pixels a cursor the game holds past an
+					 * edge goes back once let go, see edge_back.h */
 	bool fill;			/* scale = fill: the whole frame, the aspect not kept */
 	bool relative;			/* mouse = relative: moves sent as moves, see move_cursor() */
 	bool no_cursor;			/* cursor = hidden: the Windows cursor never drawn */
@@ -400,8 +403,8 @@ static void print_defaults(void)
 	       cfg.park_cursor ? "corner" : cfg.no_cursor ? "hidden" : "shown", cfg.gamma);
 	printf("\n[keys]\nstick = %s\nrstick = %s\ndpad = %s\narrows = %s\n", stick_use_name(cfg.lstick),
 	       stick_use_name(cfg.rstick), stick_use_name(cfg.dpad), cfg.cursor_keys ? "cursor" : "keypad");
-	printf("cursor_speed = %.1f\nmouse_speed = %.1f\nedge_zone = %d\n", cfg.cursor_speed,
-	       cfg.mouse_speed, cfg.edge_zone);
+	printf("cursor_speed = %.1f\nmouse_speed = %.1f\nedge_zone = %d\nedge_back = %d\n", cfg.cursor_speed,
+	       cfg.mouse_speed, cfg.edge_zone, cfg.edge_back);
 	for (i = 0; i < WINE_DEFAULT_KEYS; i++)
 		if ((b = gp_button_from_name(wine_default_keys[i].control)) != GP_NONE)
 			printf("%s = %s\n", wine_default_keys[i].control, wine_default_keys[i].action);
@@ -463,6 +466,8 @@ static int read_ini(const char *path)
 				cfg.mouse_speed = strtof(value, NULL);
 			else if (!strcmp(key, "edge_zone"))
 				cfg.edge_zone = atoi(value);
+			else if (!strcmp(key, "edge_back"))
+				cfg.edge_back = atoi(value);
 			else if (!strcmp(key, "arrows"))
 				cfg.cursor_keys = !strcmp(value, "cursor");
 			else {
@@ -1991,6 +1996,7 @@ static int16_t pad_axis(float v)
 static float axis[GP_AXIS_COUNT];
 static bool dpad_dir[4];		/* dpad = mouse, scroll: held */
 static bool real_mouse_used;		/* the cursor last moved by a real mouse */
+static struct edge_back edge_held;	/* edge_back: where the game holds the cursor */
 static bool input_seen;			/* bare_app's input or a command since the start */
 static int pointer_x = -1, pointer_y = -1;	/* where the pointer was sent last */
 
@@ -2281,6 +2287,16 @@ static void on_client_msg(struct client *c, const struct wb_msg *m, int fd)
 	case WB_CURSOR_POS:
 		if (trace)
 			msg("pid %d: cursor moved to %d,%d", (int)c->pid, m->cursor_pos.x, m->cursor_pos.y);
+		edge_held.n = cfg.relative && !real_mouse_used ? cfg.edge_back : 0;
+		{
+			const int was[2] = { (int)cur_x, (int)cur_y },
+				  at[2] = { m->cursor_pos.x, m->cursor_pos.y - (int32_t)shown_top(&mode) },
+				  size[2] = { (int)mode.width, (int)shown_rows(&mode) };
+
+			edge_back_put(&edge_held, was, at, size);
+			if (trace && (edge_held.held[0] || edge_held.held[1]))
+				msg("edge_back: held %d,%d", edge_held.held[0], edge_held.held[1]);
+		}
 		cur_x = m->cursor_pos.x < 0 ? 0 : m->cursor_pos.x >= mode.width ? mode.width - 1 : m->cursor_pos.x;
 		{
 			int32_t y = m->cursor_pos.y - (int32_t)shown_top(&mode);
@@ -2796,6 +2812,8 @@ static bool moving(void)
 {
 	if (numpad.release || turn.key || scroll_waiting || ctl_move.on)
 		return true;
+	if (edge_held.held[0] || edge_held.held[1])
+		return true;	/* move_tick() lets it go once the stick does */
 	if (cfg.rstick == STICK_SCROLL && magnify && (curve(axis[GP_AXIS_RX]) || curve(axis[GP_AXIS_RY])))
 		return true;
 	if (cfg.dpad == STICK_SCROLL && magnify && (dpad_dir[0] || dpad_dir[1] || dpad_dir[2] || dpad_dir[3]))
@@ -2981,6 +2999,7 @@ static int mouse_dx, mouse_dy;
 static void on_real_mouse_move(int what, int value)
 {
 	real_mouse_used = true;
+	edge_back_forget(&edge_held);
 	if (what == GAME_MOUSE_X)
 		mouse_dx += value;
 	else if (what == GAME_MOUSE_Y)
@@ -3019,6 +3038,34 @@ static void park_tick(void)
 	send_mouse_at(x, y, 0, 0);
 }
 
+/*
+ * edge_back: a cursor the game holds past an edge (edge_held, from its
+ * SetCursorPos) goes back towards the middle once the inputs moving it,
+ * VX and VY now, no longer push it there: one move, see edge_back.h
+ */
+static void edge_back_tick_send(float vx, float vy)
+{
+	const float push[2] = { vx, vy };
+	struct client *c = input_client();
+	struct wb_msg m = { .type = WB_INPUT_MOUSE };
+	int move[2];
+
+	if (!c || !cfg.relative || real_mouse_used || !edge_back_tick(&edge_held, push, move))
+		return;
+	if (trace)
+		msg("edge_back: back by %d,%d", move[0], move[1]);
+	m.mouse.flags = WB_MOUSE_MOVE | WB_MOUSE_RELATIVE;
+	m.mouse.x = move[0];
+	m.mouse.y = move[1];
+	client_send(c, &m);
+	cur_x += (float)move[0];
+	cur_y += (float)move[1];
+	cur_x = cur_x < 0 ? 0 : cur_x > mode.width - 1 ? mode.width - 1 : cur_x;
+	cur_y = cur_y < 0 ? 0 : cur_y > shown_rows(&mode) - 1 ? shown_rows(&mode) - 1 : cur_y;
+	if (cursor_shown || magnify)
+		dirty = true;
+}
+
 /* The cursor and the wheel follow the sticks, once a tick */
 static void move_tick(void)
 {
@@ -3038,9 +3085,6 @@ static void move_tick(void)
 		magnifier_tick(dt);
 	else if (scroll_waiting)
 		scroll_update(true);
-	if (!moving())
-		return;
-	speed = cfg.cursor_speed * mode.width;
 	if (cfg.lstick == STICK_MOUSE) {
 		vx += curve(axis[GP_AXIS_LX]);
 		vy += curve(axis[GP_AXIS_LY]);
@@ -3053,6 +3097,10 @@ static void move_tick(void)
 		vx += (dpad_dir[GP_RIGHT] - dpad_dir[GP_LEFT]) * 0.25f;
 		vy += (dpad_dir[GP_DOWN] - dpad_dir[GP_UP]) * 0.25f;
 	}
+	edge_back_tick_send(vx, vy);
+	if (!moving())
+		return;
+	speed = cfg.cursor_speed * mode.width;
 	if (vx || vy)
 		move_cursor(cur_x + vx * speed * dt, cur_y + vy * speed * dt);
 	if (cfg.rstick == STICK_TURN)

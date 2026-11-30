@@ -1,6 +1,7 @@
 /*
  * bare_app_wine's pure parts on the host: "ini_set" (ports/wine/ini_set.h),
- * the magnifier's geometry at a "zoom" (ports/wine/wine_view.h).
+ * the magnifier's geometry at a "zoom" (ports/wine/wine_view.h), "edge_back"
+ * against a model of Swashbucklers' sea camera (ports/wine/edge_back.h).
  * The tree they go into, through the program itself: tests/wine_tree.py.
  */
 #include <math.h>
@@ -8,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "edge_back.h"
 #include "ini_set.h"
 #include "wine_view.h"
 
@@ -210,10 +212,153 @@ static void test_zoom(void)
 	}
 }
 
+/*
+ * Swashbucklers at sea, as its code does it (PiratesLib.dll, ICannonAim2D):
+ * each frame the cursor is read; past an edge of the aim's frame (here
+ * 212..640 x 120..360 of 854x480) the camera turns that way and the game
+ * sets the cursor 7 pixels past that edge. bare_app_wine's stick moves the
+ * cursor every 4 ms by its speed (the right stick at full: 0.8 * 854 * 0.3
+ * px/s), the game runs at 30 frames a second.
+ */
+struct sea {
+	struct edge_back e;
+	float x, y;		/* the Windows cursor */
+	int turn_x, turn_y;	/* the camera turning this frame: -1, 0, 1 */
+	int frames;
+};
+
+static void sea_frame(struct sea *s)
+{
+	const int size[2] = { 854, 480 };
+	int cur[2] = { (int)s->x, (int)s->y }, w[2] = { cur[0], cur[1] };
+
+	s->turn_x = s->x < 212 ? -1 : s->x > 640 ? 1 : 0;
+	s->turn_y = s->y < 120 ? -1 : s->y > 360 ? 1 : 0;
+	if (s->turn_x)
+		w[0] = s->turn_x < 0 ? 212 - 7 : 640 + 7;
+	if (s->turn_y)
+		w[1] = s->turn_y < 0 ? 120 - 7 : 360 + 7;
+	if (s->turn_x || s->turn_y) {
+		edge_back_put(&s->e, cur, w, size);	/* SetCursorPos */
+		s->x = (float)w[0];
+		s->y = (float)w[1];
+	}
+	s->frames++;
+}
+
+/* MS milliseconds of the stick at SX, SY (-1..1, already curved) */
+static void sea_run(struct sea *s, float sx, float sy, int ms)
+{
+	const float speed = 0.8f * 854 * 0.3f, dt = 0.004f;
+	int t;
+
+	for (t = 0; t < ms; t += 4) {
+		const float push[2] = { sx, sy };
+		int move[2];
+
+		s->x += sx * speed * dt;
+		s->y += sy * speed * dt;
+		if (edge_back_tick(&s->e, push, move)) {
+			s->x += (float)move[0];
+			s->y += (float)move[1];
+		}
+		s->x = s->x < 0 ? 0 : s->x > 853 ? 853 : s->x;
+		s->y = s->y < 0 ? 0 : s->y > 479 ? 479 : s->y;
+		if ((t / 4) % 8 == 7)	/* ~ every 32 ms */
+			sea_frame(s);
+	}
+}
+
+/* frames of the next MS at rest in which the camera turned */
+static int sea_turning(struct sea *s, int ms)
+{
+	int n = 0, t;
+
+	for (t = 0; t < ms; t += 32) {
+		sea_run(s, 0, 0, 32);
+		n += s->turn_x || s->turn_y;
+	}
+	return n;
+}
+
+static void test_edge_back(void)
+{
+	static const struct { float sx, sy; int ms; const char *what; } push[] = {
+		{ 1, 0, 3000, "right" }, { -1, 0, 3000, "left" }, { 0, -1, 2000, "up" },
+		{ 0, 1, 2000, "down" }, { 1, 1, 3000, "down right" }, { 1, 0, 5000, "right, 5 s" },
+	};
+	struct sea s;
+	size_t i;
+
+	/* without it: the stick let go, the camera turns for ever (the bug) */
+	s = (struct sea){ .e = { .n = 0 }, .x = 427, .y = 240 };
+	sea_run(&s, 1, 0, 3000);
+	CHECK(s.turn_x == 1, "no edge_back: turning right at the edge");
+	CHECK(sea_turning(&s, 3000) > 80, "no edge_back: the model turns for ever let go");
+	sea_run(&s, -1, 0, 1000);
+	CHECK(s.turn_x == 1, "no edge_back: even pushed back the camera turns on");
+
+	for (i = 0; i < sizeof(push) / sizeof(push[0]); i++) {
+		int stop;
+
+		s = (struct sea){ .e = { .n = 16 }, .x = 427, .y = 240 };
+		sea_run(&s, push[i].sx, push[i].sy, push[i].ms);
+		CHECK((push[i].sx == 0 || s.turn_x == (push[i].sx > 0 ? 1 : -1)) &&
+		      (push[i].sy == 0 || s.turn_y == (push[i].sy > 0 ? 1 : -1)),
+		      "%s: turning that way while pushed (%d,%d)", push[i].what, s.turn_x, s.turn_y);
+		/* let go: stops within 0.3 s, then stands 3 s */
+		for (stop = 0; stop < 300 && (s.turn_x || s.turn_y); stop += 32)
+			sea_run(&s, 0, 0, 32);
+		CHECK(!s.turn_x && !s.turn_y, "%s: still turning 0.3 s after letting go", push[i].what);
+		CHECK(sea_turning(&s, 3000) == 0, "%s: turned again at rest", push[i].what);
+		CHECK(s.x > 212 + 4 && s.x < 640 - 4 && s.y > 120 + 4 && s.y < 360 - 4,
+		      "%s: the aim back near the edge it was at: %.0f,%.0f", push[i].what, s.x, s.y);
+		CHECK(!s.e.held[0] && !s.e.held[1], "%s: still held", push[i].what);
+	}
+
+	/* pushed back without letting go: the turn stops, the aim comes back */
+	s = (struct sea){ .e = { .n = 16 }, .x = 427, .y = 240 };
+	sea_run(&s, 1, 0, 3000);
+	sea_run(&s, -1, 0, 200);
+	CHECK(s.turn_x == 0 && s.x < 640 - 16, "pushed back: %d at %.0f", s.turn_x, s.x);
+	sea_run(&s, -1, 0, 3000);
+	CHECK(s.turn_x == -1, "pushed on the other way: turning left");
+
+	/* pushed on: it stays held, the camera turns, nothing sent */
+	{
+		struct edge_back e = { .n = 16, .held = { 1, 0 } };
+		const float out[2] = { 0.5f, 0 }, back[2] = { -0.2f, 0 }, rest[2] = { 0, 0 };
+		int move[2];
+
+		CHECK(!edge_back_tick(&e, out, move) && e.held[0] == 1, "pushed on: nothing sent");
+		CHECK(edge_back_tick(&e, back, move) && move[0] == -16 && move[1] == 0,
+		      "pushed back: -16,0 (%d,%d)", move[0], move[1]);
+		CHECK(!edge_back_tick(&e, rest, move), "once only");
+	}
+	/* what is not a hold */
+	{
+		const int size[2] = { 854, 480 }, cur[2] = { 300, 200 }, mid[2] = { 427, 240 },
+			  same[2] = { 300, 200 }, left[2] = { 205, 200 };
+		struct edge_back e = { .n = 16 }, off = { .n = 0 };
+
+		edge_back_put(&e, cur, mid, size);
+		CHECK(!e.held[0] && !e.held[1], "a cursor put in the middle (Wine's DirectInput) is not held");
+		edge_back_put(&e, cur, same, size);
+		CHECK(!e.held[0] && !e.held[1], "a cursor put where it was is not held");
+		edge_back_put(&off, cur, left, size);
+		CHECK(!off.held[0], "edge_back 0: nothing held");
+		edge_back_put(&e, cur, left, size);
+		CHECK(e.held[0] == -1 && !e.held[1], "held left, not down: %d,%d", e.held[0], e.held[1]);
+		edge_back_forget(&e);
+		CHECK(!e.held[0], "a real mouse: forgotten");
+	}
+}
+
 int main(void)
 {
 	test_ini_set();
 	test_zoom();
+	test_edge_back();
 	if (failed) {
 		printf("%d failed\n", failed);
 		return 1;
