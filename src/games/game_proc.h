@@ -77,6 +77,9 @@ int game_proc_sibling(const char *name, char *buf, size_t size);
 /* /dev/snd/pcmC<card>D<dev>p -> plughw:<card>,<dev>, the name alsa-lib
  * opens; -1 if node is not a PCM device node */
 int game_proc_alsa_name(const char *node, char *buf, size_t size);
+/* ...or, with prefix, "<prefix>:CARD=<card>,DEV=<dev>" (a PCM of the
+ * board's alsa-lib configuration that takes those: "speaker") */
+int game_proc_alsa_out(const char *node, const char *prefix, char *buf, size_t size);
 /* dir with "~/" expanded to $HOME, created with its parents if missing */
 int game_proc_mkdir(const char *dir, char *buf, size_t size);
 
@@ -97,7 +100,7 @@ struct game_vars {
 void game_vars_add(struct game_vars *gv, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 /* SDL's sound on the ALSA PCM device node pcm (AUDIODEV), none if NULL;
  * the device name alsa-lib opens into alsa (may be NULL) */
-void game_vars_sdl_audio(struct game_vars *gv, const char *pcm, char *alsa, size_t size);
+void game_vars_sdl_audio(struct game_vars *gv, const char *pcm, const char *prefix, char *alsa, size_t size);
 /* alsa-lib's "default" on the card of the ALSA PCM device node pcm
  * ("/dev/snd/pcmC1D0p": ALSA_CARD=1, ALSA_PCM_DEVICE=0; alsa.conf takes the
  * default card, and hw's and plughw's device, from them), for a program

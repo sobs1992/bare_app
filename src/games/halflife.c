@@ -195,7 +195,7 @@ static struct game_proc *halflife_start(int entry, const struct game_env *ge)
 	game_lib("dlls", "hl", server, sizeof(server));
 	game_lib("cl_dlls", "client", client, sizeof(client));
 	if (pcm)
-		game_proc_alsa_name(pcm, alsa, sizeof(alsa));
+		game_proc_alsa_out(pcm, game_alsa_prefix(ge), alsa, sizeof(alsa));
 
 	/*
 	 * Read-only game files and a writable base directory of the engine's

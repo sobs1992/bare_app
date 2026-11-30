@@ -33,6 +33,15 @@ struct platform {
 	struct hal_dev pcm;			/* hal_pcm_ops, optional: interface sounds */
 	/* ALSA PCM device games play to (bare_app_doom -pcm), NULL: games are silent */
 	const char *game_pcm;
+	/* The headroom of game_pcm's codec: what bare_app itself writes there
+	 * (the games' sound passed on from the loopback by its route, Doom's)
+	 * is scaled by it; 0: as it is. alsa-lib's games get the same from
+	 * game_alsa below (and the system's "default") */
+	float game_pcm_gain;
+	/* alsa-lib's name of game_pcm for the games that play to it themselves
+	 * (SDL, Xash3D, the media player): "<name>:CARD=<c>,DEV=<d>", a PCM of
+	 * the board's /etc/asound.conf with the same headroom; NULL: plughw */
+	const char *game_alsa;
 	/* What the games should know of this board: "game.key=value" (homm3.view=fit),
 	 * read by the games themselves (platform_opt()); NULL-terminated, may be NULL */
 	const char *const *game_opts;

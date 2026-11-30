@@ -34,6 +34,15 @@ struct game_env {
 	const struct game_log_req *log;	/* how the launch is logged (game_spawn.log), may be NULL */
 };
 
+/*
+ * The board's codec headroom for a game playing to ge->pcm (the device,
+ * not the loopback: the stream and Bluetooth need none): the alsa-lib PCM
+ * to name instead of plughw (platform.game_alsa, NULL: plughw) and the
+ * gain for a game writing the device without alsa-lib (Doom; 0: none)
+ */
+const char *game_alsa_prefix(const struct game_env *ge);
+float game_pcm_gain(const struct game_env *ge);
+
 /* What an entry found at run time says of itself (game_def.info) */
 struct game_info {
 	const char *name;	/* NULL: the game's title */

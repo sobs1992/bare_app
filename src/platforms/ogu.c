@@ -22,6 +22,17 @@
 #endif
 #include "hal/platform.h"
 
+/*
+ * The codec's headroom: the RK817 distorts input near full scale whatever
+ * its volume (2026-11-29: Syberia's dialogues, its bell; clean 3 dB
+ * lower). What bare_app writes to the device itself (its interface
+ * sounds, the games' sound its route passes on from the loopback, Doom's)
+ * is scaled by it here; alsa-lib's programs by the same factor in
+ * /etc/asound.conf ("speaker", and "default" over it: the board's
+ * rootfs-overlay). Two places, alsa-lib's and ours: keep them equal.
+ */
+#define AUDIO_HEADROOM 0.708f	/* -3 dB */
+
 static const struct evdev_key_map ogu_keys[] = {
 	{ BTN_DPAD_UP, GP_UP }, { BTN_DPAD_DOWN, GP_DOWN },
 	{ BTN_DPAD_LEFT, GP_LEFT }, { BTN_DPAD_RIGHT, GP_RIGHT },
@@ -128,7 +139,7 @@ const struct platform platform_ogu = {
 		.dev_dir = "/dev/input", .sys_dir = "/sys/class/input" } },
 #endif
 #ifdef CONFIG_SOUND_FEEDBACK
-	.pcm = { &pcm_alsa, &(const struct pcm_alsa_params){ .device = "/dev/snd/pcmC0D0p" } },
+	.pcm = { &pcm_alsa, &(const struct pcm_alsa_params){ .device = "/dev/snd/pcmC0D0p", .gain = AUDIO_HEADROOM } },
 #endif
 #ifdef CONFIG_WIFI
 	/* no Wi-Fi of its own: a USB adapter, whenever it is plugged in */
@@ -140,6 +151,8 @@ const struct platform platform_ogu = {
 	.bt = { &bt_bluez, &(const struct bt_bluez_params){ .agent = true } },
 #endif
 	.game_pcm = "/dev/snd/pcmC0D0p",
+	.game_pcm_gain = AUDIO_HEADROOM,
+	.game_alsa = "speaker",
 	.game_opts = (const char *const[]){
 		/* VCMI's screen is 854x600, squashed to 854x480; L1 shows it at 1:1 */
 		"homm3.view=fit",

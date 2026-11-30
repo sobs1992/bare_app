@@ -12,6 +12,8 @@
 #include "core/bus.h"
 #include "core/frametimes.h"
 #include "hal/platform.h"
+#include "drivers/pcm_alsa.h"
+#include "games/game_proc.h"
 #include "core/remap.h"
 #include "stream/rtp.h"
 #include "stream/ts.h"
@@ -6847,9 +6849,64 @@ static void test_ctl_state_sound(void)
 }
 #endif
 
+/*
+ * The GO Ultra's codec headroom (docs/game-fixes-plan.md "A"): the games
+ * that play to the device itself get it from alsa-lib ("speaker:CARD=c,
+ * DEV=d" of the board's /etc/asound.conf: SDL, Xash3D, the media player),
+ * Doom and bare_app's own writes by game_pcm_gain / pcm_alsa's gain; into
+ * the loopback (the route) nothing; another board without it: plughw as
+ * before. scripts/test-asound-conf.py checks the file's gain equals ours.
+ */
+static void test_headroom(void)
+{
+	/* a board as the GO Ultra's (ogu.c: AUDIO_HEADROOM, "speaker"), one
+	 * without it (the GO Advance's) */
+	const struct platform ogu = { .name = "ogu-like", .game_pcm = "/dev/snd/pcmC0D0p",
+				      .game_pcm_gain = 0.708f, .game_alsa = "speaker" };
+	const struct platform plain = { .name = "plain", .game_pcm = "/dev/snd/pcmC0D0p" };
+	struct game_env dev = { .pf = &ogu, .pcm = "/dev/snd/pcmC0D0p" };
+	struct game_env loop = { .pf = &ogu, .pcm = "/dev/snd/pcmC1D0p", .loop = true };
+	struct game_env other = { .pf = &plain, .pcm = "/dev/snd/pcmC0D0p" };
+	struct game_vars v = { 0 };
+	char name[64];
+	int16_t in[6] = { 32767, -32768, 1000, -1000, 1, 0 }, out[6];
+
+	CHECK(game_alsa_prefix(&dev) && !strcmp(game_alsa_prefix(&dev), "speaker"));
+	CHECK(game_pcm_gain(&dev) == 0.708f);
+	CHECK(!game_alsa_prefix(&loop) && game_pcm_gain(&loop) == 0);	/* the loopback: none */
+	CHECK(!game_alsa_prefix(&other) && game_pcm_gain(&other) == 0);	/* a board without it */
+	CHECK(game_proc_alsa_out(dev.pcm, game_alsa_prefix(&dev), name, sizeof(name)) == 0 &&
+	      !strcmp(name, "speaker:CARD=0,DEV=0"));
+	CHECK(game_proc_alsa_out(loop.pcm, game_alsa_prefix(&loop), name, sizeof(name)) == 0 &&
+	      !strcmp(name, "plughw:1,0"));
+	CHECK(game_proc_alsa_out(other.pcm, game_alsa_prefix(&other), name, sizeof(name)) == 0 &&
+	      !strcmp(name, "plughw:0,0"));
+	CHECK(game_proc_alsa_out("/dev/dsp", "speaker", name, sizeof(name)) < 0);
+	game_vars_sdl_audio(&v, dev.pcm, game_alsa_prefix(&dev), name, sizeof(name));
+	CHECK(!strcmp(name, "speaker:CARD=0,DEV=0"));
+#if defined(CONFIG_SOUND_FEEDBACK) || defined(CONFIG_AUDIO_ROUTE)
+	pcm_alsa_scale(in, out, 6, 0.708f);
+	CHECK(out[0] == 23199 && out[1] == -23200 && out[2] == 708 && out[3] == -708 && out[4] == 1 && out[5] == 0);
+#else
+	(void)in;
+	(void)out;
+#endif
+#ifdef CONFIG_PLATFORM_OGU
+	{
+		extern const struct platform platform_ogu;
+		const struct pcm_alsa_params *pp = platform_ogu.pcm.params;
+
+		CHECK(platform_ogu.game_pcm_gain > 0.5f && platform_ogu.game_pcm_gain < 1);
+		CHECK(pp && pp->gain == platform_ogu.game_pcm_gain);	/* interface sounds: the same */
+		CHECK(platform_ogu.game_alsa && !strcmp(platform_ogu.game_alsa, "speaker"));
+	}
+#endif
+}
+
 int main(void)
 {
 	test_joystick();
+	test_headroom();
 	test_msgq();
 	test_ctx();
 	test_nav();

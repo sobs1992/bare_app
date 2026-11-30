@@ -66,6 +66,7 @@ static struct {
 	uint32_t users;
 	char play[32], capture[32];
 	char device[64];
+	float device_gain;	/* the device's headroom (route_set_device()) */
 	void *cap;
 	int status_fd;		/* the playback side's status in procfs, -1 none */
 	route_listener cb;
@@ -371,6 +372,10 @@ static void *route_thread(void *ud)
 	o.hp_pcm = o.hp_ctrl = -1;
 	o.dev_params.device = rt.device[0] ? rt.device : NULL;
 	o.dev_params.lead = PASS_LEAD;
+	/* the device's codec gets it with headroom (pcm_alsa scales what is
+	 * written; the queue and the lead stay); the listener and the
+	 * headphones get the loopback's sound as it is */
+	o.dev_params.gain = rt.device_gain;
 	while (atomic_load(&rt.running)) {
 		if (pcm_alsa.read(rt.cap, buf, CHUNK) == 0) {
 			if (playing())
@@ -451,9 +456,10 @@ static void stop(void)
 
 /* ---- the calls -------------------------------------------------------------- */
 
-void route_set_device(const char *node)
+void route_set_device(const char *node, float gain)
 {
 	snprintf(rt.device, sizeof(rt.device), "%s", node ? node : "");
+	rt.device_gain = gain;
 }
 
 bool route_use(enum route_user user, bool on)

@@ -254,7 +254,7 @@ static void *view_thread(void *arg)
 		/* the first snapshot took the settings in without a change to
 		 * follow: a stream switched on before starts here */
 #ifdef CONFIG_AUDIO_ROUTE
-		route_set_device(vcore.pf->game_pcm);
+		route_set_device(vcore.pf->game_pcm, vcore.pf->game_pcm_gain);
 #endif
 		view_stream_follow();
 		view_route_follow();

@@ -1,6 +1,8 @@
 /* The games of this build (game.h): one line each, in menu order */
 #include "game.h"
 
+#include "hal/platform.h"
+
 #include <errno.h>
 #include <limits.h>
 #include <stdarg.h>
@@ -924,4 +926,20 @@ void games_publish(struct game_ref running, int running_pid)
 		LOGW(TAG, "%s: %s", path, strerror(errno ? errno : EIO));
 		unlink(tmp);
 	}
+}
+
+/* The device itself (not the loopback while the route runs) */
+static bool to_device(const struct game_env *ge)
+{
+	return ge && ge->pf && ge->pcm && !ge->loop && ge->pf->game_pcm && !strcmp(ge->pcm, ge->pf->game_pcm);
+}
+
+const char *game_alsa_prefix(const struct game_env *ge)
+{
+	return to_device(ge) ? ge->pf->game_alsa : NULL;
+}
+
+float game_pcm_gain(const struct game_env *ge)
+{
+	return to_device(ge) ? ge->pf->game_pcm_gain : 0;
 }

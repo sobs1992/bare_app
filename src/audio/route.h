@@ -29,8 +29,11 @@ enum route_user {
 	ROUTE_GAME = 1u << 2,	/* a game plays into it */
 };
 
-/* The device the sound goes to without headphones ("/dev/snd/pcmC0D0p") */
-void route_set_device(const char *node);
+/* The device the sound goes to without headphones ("/dev/snd/pcmC0D0p"),
+ * and the gain of what goes there (its codec's headroom; 0: none). The
+ * loopback's sound itself, which the listener (the stream) and Bluetooth
+ * headphones get, is not scaled */
+void route_set_device(const char *node, float gain);
 /* on: starts the route if it was not running; off: stops it when nobody
  * else uses it (returns once its thread has, within a second). false: it
  * does not run (no loopback) */

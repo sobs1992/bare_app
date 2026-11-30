@@ -425,7 +425,7 @@ static struct game_proc *native_start(int i, const struct game_env *ge)
 	game_vars_add(&env, "SDL_VIDEODRIVER=bareapp");
 	/* Mesa's panfrost without AFBC: see GLES_ENV in halflife.c */
 	game_vars_add(&env, "PAN_MESA_DEBUG=noafbc");
-	game_vars_sdl_audio(&env, ge->pcm, alsa, sizeof(alsa));
+	game_vars_sdl_audio(&env, ge->pcm, game_alsa_prefix(ge), alsa, sizeof(alsa));
 	if (g->keys[0])
 		game_vars_add(&env, "SDL_BAREAPP_KEYS=%s", g->keys);
 	if (g->gamepad[0])

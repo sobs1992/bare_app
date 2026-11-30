@@ -55,9 +55,12 @@ static const char *doom_watch(void)
 static struct game_proc *doom_start(int entry, const struct game_env *ge)
 {
 	const char *pcm = ge->pcm;
-	char game[PATH_MAX], dir[PATH_MAX];
+	char game[PATH_MAX], dir[PATH_MAX], gain[16];
+	/* it writes the device itself: the codec's headroom as its -pcmgain */
 	char *const argv[] = { (char *)GAME, (char *)"-iwad", (char *)doom_wad(),
-			       (char *)(pcm ? "-pcm" : "-nosound"), (char *)pcm, NULL };
+			       (char *)(pcm ? "-pcm" : "-nosound"), (char *)pcm,
+			       pcm && game_pcm_gain(ge) > 0 ? (char *)"-pcmgain" : NULL, gain, NULL };
+
 	/* the GO Advance's one stick turns and walks (ports/doom/doom_main.c) */
 	static const char *const one_stick[] = { "DOOM_ONE_STICK=1", NULL };
 	struct game_spawn s = { .log = ge->log, .path = game, .argv = argv, .dir = dir,
@@ -66,6 +69,7 @@ static struct game_proc *doom_start(int entry, const struct game_env *ge)
 				.width = ge->width, .height = ge->height, .mouse = true };
 
 	(void)entry;
+	snprintf(gain, sizeof(gain), "%.3f", game_pcm_gain(ge));
 	if (access(doom_wad(), R_OK) < 0) {
 		LOGE(TAG, "IWAD %s: %s", doom_wad(), strerror(errno));
 		errno = ENOENT;

@@ -58,7 +58,7 @@ static struct game_proc *media_start(int entry, const struct game_env *ge)
 		errno = ENOENT;
 		return NULL;
 	}
-	if (!pcm && ge->pcm && game_proc_alsa_name(ge->pcm, alsa, sizeof(alsa)) == 0)
+	if (!pcm && ge->pcm && game_proc_alsa_out(ge->pcm, game_alsa_prefix(ge), alsa, sizeof(alsa)) == 0)
 		pcm = alsa;
 	argv[n++] = (char *)PLAYER;
 	if (pcm && *pcm) {

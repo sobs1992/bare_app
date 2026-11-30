@@ -7,6 +7,7 @@
 #include "pcm_alsa.h"
 
 #include <errno.h>
+#include <math.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <stdbool.h>
@@ -24,6 +25,7 @@
 
 struct pcm {
 	int fd;
+	float gain;		/* pcm_alsa_params.gain, 0: none */
 	int lead;		/* pcm_alsa_params.lead, frames */
 	bool led;		/* the lead is in since the device was prepared */
 };
@@ -90,7 +92,8 @@ static void *pcm_open(const void *params, int *rate)
 			h = malloc(sizeof(*h));
 			if (!h)
 				break;
-			*h = (struct pcm){ fd, p->lead > 0 ? p->lead : 0, false };
+			*h = (struct pcm){ fd, p->gain > 0 && p->gain < 1 ? p->gain : 0, p->lead > 0 ? p->lead : 0,
+					   false };
 			return h;
 		}
 	LOGW(TAG, "%s: cannot set up 16-bit stereo: %s", p->device, strerror(errno));
@@ -133,12 +136,38 @@ static int write_frames(int fd, const int16_t *frames, int count, int *done)
  * again (a game's sound passed on from the loopback crackled on and on).
  * With a lead the device starts with that much silence in hand.
  */
+/* The frames scaled by the gain (pcm_alsa_params.gain), rounded */
+void pcm_alsa_scale(const int16_t *in, int16_t *out, int samples, float gain)
+{
+	int i;
+
+	for (i = 0; i < samples; i++)
+		out[i] = (int16_t)lrintf((float)in[i] * gain);
+}
+
 static int pcm_write(void *h, const int16_t *frames, int count)
 {
 	static const int16_t silence[2 * 256];
+	int16_t scaled[2 * 512];
 	struct pcm *p = h;
 	int r, done;
 
+	if (p->gain > 0) {	/* a piece at a time through the scaled copy */
+		while (count > 0) {
+			int n = count < 512 ? count : 512;
+			struct pcm plain = *p;
+
+			pcm_alsa_scale(frames, scaled, 2 * n, p->gain);
+			plain.gain = 0;
+			r = pcm_write(&plain, scaled, n);
+			p->led = plain.led;
+			if (r < 0)
+				return -1;
+			frames += 2 * n;
+			count -= n;
+		}
+		return 0;
+	}
 	while (count > 0) {
 		while (p->lead && !p->led) {
 			int left = p->lead;

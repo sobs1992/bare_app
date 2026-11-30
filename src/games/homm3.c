@@ -100,7 +100,7 @@ static struct game_proc *homm3_start(int entry, const struct game_env *ge)
 	game_vars_add(&env, "XDG_CACHE_HOME=%s/cache", homm3_data());
 	/* VCMI's link turns it into its own language setting */
 	game_vars_add(&env, "BARE_APP_LANG=%s", ge->lang);
-	game_vars_sdl_audio(&env, ge->pcm, alsa, sizeof(alsa));
+	game_vars_sdl_audio(&env, ge->pcm, game_alsa_prefix(ge), alsa, sizeof(alsa));
 	if (opt_is(ge->pf, "homm3.view", "native"))
 		game_vars_add(&env, "BARE_APP_VCMI_NATIVE=1");
 	else if (opt_is(ge->pf, "homm3.view", "fit"))

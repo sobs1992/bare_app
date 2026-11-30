@@ -11,6 +11,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <pthread.h>
 #include <sound/asound.h>
 #include <stdio.h>
@@ -50,6 +51,7 @@ static struct {
 	pthread_t thread;
 	pthread_mutex_t lock;
 	volatile boolean quit;
+	float gain;		/* -pcmgain, 0: none */
 	struct channel ch[NUM_CHANNELS];
 } snd = { .fd = -1, .lock = PTHREAD_MUTEX_INITIALIZER };
 
@@ -154,6 +156,9 @@ static void mix(short *out, unsigned frames)
 		}
 	}
 	pthread_mutex_unlock(&snd.lock);
+	if (snd.gain > 0)	/* -pcmgain: the codec's headroom */
+		for (i = 0; i < 2 * frames; i++)
+			buf[i] = (int)lrintf((float)buf[i] * snd.gain);
 	for (i = 0; i < 2 * frames; i++)
 		out[i] = buf[i] > 32767 ? 32767 : buf[i] < -32768 ? -32768 : buf[i];
 }
@@ -183,8 +188,14 @@ static void *mixer_thread(void *arg)
 
 static boolean Snd_Init(boolean use_sfx_prefix)
 {
-	int p = M_CheckParmWithArgs("-pcm", 1);
+	int p = M_CheckParmWithArgs("-pcm", 1), g = M_CheckParmWithArgs("-pcmgain", 1);
 	const char *dev = p ? myargv[p + 1] : DEFAULT_PCM;
+
+	/* -pcmgain G (0 < G < 1): the mix scaled before it is written, the
+	 * headroom of the board's codec (bare_app's game_pcm_gain) */
+	snd.gain = g ? (float)atof(myargv[g + 1]) : 0;
+	if (snd.gain <= 0 || snd.gain >= 1)
+		snd.gain = 0;
 
 	snd.use_prefix = use_sfx_prefix;
 	snd.fd = pcm_open(dev);

@@ -10,6 +10,12 @@ struct pcm_alsa_params {
 	 * that much in hand rather than run dry at the first late write. 0:
 	 * none (the device starts with the first frames written). */
 	int lead;
+	/* Playback: the frames written are scaled by it (the codec's headroom,
+	 * platform.game_pcm_gain); 0 or 1: as they are */
+	float gain;
 };
 
 extern const struct hal_pcm_ops pcm_alsa;
+
+/* samples of in scaled by gain into out, rounded (the tests' too) */
+void pcm_alsa_scale(const int16_t *in, int16_t *out, int samples, float gain);

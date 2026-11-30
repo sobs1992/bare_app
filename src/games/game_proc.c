@@ -91,6 +91,18 @@ int game_proc_alsa_name(const char *node, char *buf, size_t size)
 	return 0;
 }
 
+int game_proc_alsa_out(const char *node, const char *prefix, char *buf, size_t size)
+{
+	unsigned card, dev;
+
+	if (!prefix || !*prefix)
+		return game_proc_alsa_name(node, buf, size);
+	if (sscanf(node, "/dev/snd/pcmC%uD%up", &card, &dev) != 2)
+		return -1;
+	snprintf(buf, size, "%s:CARD=%u,DEV=%u", prefix, card, dev);
+	return 0;
+}
+
 int game_proc_sibling(const char *name, char *buf, size_t size)
 {
 	char self[PATH_MAX], *slash;
@@ -532,11 +544,11 @@ void game_vars_alsa_default(struct game_vars *gv, const char *pcm)
 	game_vars_add(gv, "ALSA_PCM_DEVICE=%u", dev);
 }
 
-void game_vars_sdl_audio(struct game_vars *gv, const char *pcm, char *alsa, size_t size)
+void game_vars_sdl_audio(struct game_vars *gv, const char *pcm, const char *prefix, char *alsa, size_t size)
 {
-	char name[32];
+	char name[64];
 
-	if (pcm && game_proc_alsa_name(pcm, name, sizeof(name)) == 0) {
+	if (pcm && game_proc_alsa_out(pcm, prefix, name, sizeof(name)) == 0) {
 		game_vars_add(gv, "SDL_AUDIODRIVER=alsa");
 		game_vars_add(gv, "AUDIODEV=%s", name);
 	} else {

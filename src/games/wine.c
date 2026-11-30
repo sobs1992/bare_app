@@ -501,9 +501,13 @@ void wine_vars(int i, const struct game_env *ge, struct game_vars *env)
 	 * the device was busy for a moment at its start, and played unheard */
 	if (ge->pcm && !strncmp(ge->pcm, "/dev/snd/pcmC", 13))
 		game_vars_add(env, "WINEALSA_DEVICE=default");
-	if (ge->pcm && ge->loop)
+	if (ge->pcm && ge->loop) {
 		game_vars_add(env, "ALSA_CONFIG_PATH=%s",
 			      game_setting("BARE_APP_WINE_ALSA", BARE_APP_SHARE_DIR "/wine-alsa.conf"));
+		/* ...whose PCM a board's /etc/asound.conf, loaded after it, keeps
+		 * as "default" (the GO Ultra's: the speaker's headroom otherwise) */
+		game_vars_add(env, "BARE_APP_ALSA_DEFAULT=bare_app_loop");
+	}
 }
 
 static struct game_proc *wine_start(int i, const struct game_env *ge)
