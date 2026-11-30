@@ -973,6 +973,8 @@ static int make_tree(void)
 {
 	const char *prefix = getenv("WINEPREFIX"), *name = strrchr(cfg.dir, '/');
 	char tree[PATH_MAX], *slash;
+	size_t len;
+	int n;
 
 	if (cfg.ini_set[0]) {
 		ini_set_count = ini_set_parse(cfg.ini_set, ini_set_file, sizeof(ini_set_file), ini_set_edits,
@@ -987,7 +989,12 @@ static int make_tree(void)
 	snprintf(tree, sizeof(tree), "%s", prefix);
 	if ((slash = strrchr(tree, '/')))
 		*slash = '\0';
-	snprintf(tree + strlen(tree), sizeof(tree) - strlen(tree), "/games/%s", name ? name + 1 : cfg.dir);
+	len = strlen(tree);
+	n = snprintf(tree + len, sizeof(tree) - len, "/games/%s", name ? name + 1 : cfg.dir);
+	if (n < 0 || (size_t)n >= sizeof(tree) - len) {
+		msg("the game's tree: path too long");
+		return -1;
+	}
 	if (mkdirs(tree) < 0) {
 		msg("%s: %s", tree, strerror(errno));
 		return -1;
@@ -1093,12 +1100,17 @@ static void fill_profile(void)
 	const char *prefix = getenv("WINEPREFIX");
 	struct passwd *pw = getpwuid(getuid());
 	char src[PATH_MAX], dst[PATH_MAX];
+	int n, m;
 
 	if (!cfg.profile[0])
 		return;
-	snprintf(src, sizeof(src), "%s/%s", cfg.dir, cfg.profile);
+	n = snprintf(src, sizeof(src), "%s/%s", cfg.dir, cfg.profile);
 	/* Wine names the profile after the Unix user */
-	snprintf(dst, sizeof(dst), "%s/drive_c/users/%s", prefix, pw ? pw->pw_name : "root");
+	m = snprintf(dst, sizeof(dst), "%s/drive_c/users/%s", prefix, pw ? pw->pw_name : "root");
+	if (n < 0 || (size_t)n >= sizeof(src) || m < 0 || (size_t)m >= sizeof(dst)) {
+		msg("profile = %s: path too long", cfg.profile);
+		return;
+	}
 	copy_missing(src, dst);
 }
 
