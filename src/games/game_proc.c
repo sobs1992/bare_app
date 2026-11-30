@@ -21,6 +21,7 @@
 #include "core/log.h"
 #include "core/util.h"
 #include "game_ipc.h"
+#include "game_msgq.h"
 
 #define TAG "game"
 /* Room for the game's own picture (game_ipc.h) for the stream, as big as
@@ -59,6 +60,7 @@ struct game_proc {
 	uint8_t keys[32];	/* key codes below 256 sent as pressed */
 	uint8_t mouse;		/* mouse buttons sent as pressed */
 	struct game_log *log;	/* NULL: it prints to our stderr */
+	struct game_msgq input;	/* what its socket did not take yet */
 };
 
 int game_proc_mkdir(const char *dir, char *buf, size_t size)
@@ -314,6 +316,10 @@ const struct hal_fb *game_proc_frame(struct game_proc *g, bool *ended, bool *sam
 	struct game_msg m;
 	ssize_t n;
 
+	/* it reads again: what waited for it goes now */
+	if (g->input.n)
+		game_msgq_flush(&g->input, g->sock);
+
 	*same = false;
 	while (!g->ended) {
 		n = recv(g->sock, &m, sizeof(m), 0);
@@ -339,10 +345,12 @@ const struct hal_fb *game_proc_frame(struct game_proc *g, bool *ended, bool *sam
 	return &g->fb;
 }
 
+/* Sent now or as soon as the game reads (game_msgq.h): a release that its
+ * full socket refused is not lost */
 static void send_msg(struct game_proc *g, const struct game_msg *m)
 {
-	if (send(g->sock, m, sizeof(*m), MSG_DONTWAIT | MSG_NOSIGNAL) < 0) {
-		LOGD(TAG, "input %d/%d lost: %s", m->type, m->code, strerror(errno));
+	if (!game_msgq_send(&g->input, g->sock, m)) {
+		LOGD(TAG, "input %d/%d lost: the game's socket is gone", m->type, m->code);
 		return;
 	}
 	if (m->type == GAME_MSG_BUTTON && m->code < 32)

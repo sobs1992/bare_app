@@ -14,6 +14,8 @@
 #include "hal/platform.h"
 #include "drivers/pcm_alsa.h"
 #include "games/game_proc.h"
+#include "games/game_msgq.h"
+#include <sys/socket.h>
 #include "core/remap.h"
 #include "stream/rtp.h"
 #include "stream/ts.h"
@@ -6903,10 +6905,84 @@ static void test_headroom(void)
 #endif
 }
 
+/* game_msgq.h: a game that reads nothing for a while (a level loading)
+ * while the sticks move: the socket fills (about 280 messages), the
+ * release of a button held before must still come, after its press, and
+ * each stick ends where it was last; moves of a mouse on both sides of a
+ * click stay apart */
+static void test_game_msgq(void)
+{
+	struct game_msgq q = { 0 };
+	struct game_msg m, got[1024];
+	int sv[2], n = 0, i, full = 0, press = -1, release = -1, pressed_after = 0;
+	int16_t last[4] = { 0 }, seen[4] = { 0 }, mx[4];
+	int clicks = 0, moves = 0, click_at = -1;
+
+	CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, sv) == 0);
+	m = (struct game_msg){ .type = GAME_MSG_BUTTON, .code = GP_R1, .pressed = 1 };
+	CHECK(game_msgq_send(&q, sv[0], &m) && q.n == 0);
+	for (i = 0; i < 600; i++) {
+		m = (struct game_msg){ .type = GAME_MSG_AXIS, .code = (uint8_t)(i % 4), .value = (int16_t)(i * 7 - 2000) };
+		last[i % 4] = m.value;
+		CHECK(game_msgq_send(&q, sv[0], &m));
+		if (q.n && !full)
+			full = i;
+		if (i == 300) {	/* released while the game reads nothing */
+			m = (struct game_msg){ .type = GAME_MSG_BUTTON, .code = GP_R1 };
+			CHECK(game_msgq_send(&q, sv[0], &m));
+		}
+	}
+	CHECK(full > 100);		/* the socket did fill up */
+	CHECK(q.n >= 2 && q.n <= 5);	/* waiting: the release and the axes, each once */
+	/* a USB mouse: a move, a click, a move (all waiting: the socket is full) */
+	m = (struct game_msg){ .type = GAME_MSG_MOUSE_MOVE, .code = GAME_MOUSE_X, .value = 5 };
+	CHECK(game_msgq_send(&q, sv[0], &m));
+	m.value = 4;
+	CHECK(game_msgq_send(&q, sv[0], &m));	/* adds to the one before */
+	m = (struct game_msg){ .type = GAME_MSG_MOUSE_BUTTON, .code = GAME_MOUSE_LEFT, .pressed = 1 };
+	CHECK(game_msgq_send(&q, sv[0], &m));
+	m = (struct game_msg){ .type = GAME_MSG_MOUSE_MOVE, .code = GAME_MOUSE_X, .value = 3 };
+	CHECK(game_msgq_send(&q, sv[0], &m));
+	CHECK(q.dropped == 0);
+	/* the game reads, bare_app sends what waited, the game reads again */
+	for (int round = 0; round < 4; round++) {
+		while (n < (int)(sizeof(got) / sizeof(got[0])) && recv(sv[1], &got[n], sizeof(got[0]), 0) == (ssize_t)sizeof(got[0]))
+			n++;
+		game_msgq_flush(&q, sv[0]);
+	}
+	CHECK(q.n == 0);
+	for (i = 0; i < n; i++) {
+		if (got[i].type == GAME_MSG_BUTTON && got[i].code == GP_R1) {
+			if (got[i].pressed && press < 0)
+				press = i;
+			else if (got[i].pressed)
+				pressed_after = 1;
+			else
+				release = i;
+		} else if (got[i].type == GAME_MSG_AXIS && got[i].code < 4) {
+			seen[got[i].code] = got[i].value;
+		} else if (got[i].type == GAME_MSG_MOUSE_BUTTON) {
+			clicks++;
+			click_at = moves;
+		} else if (got[i].type == GAME_MSG_MOUSE_MOVE && moves < 4) {
+			mx[moves++] = got[i].value;
+		}
+	}
+	CHECK(press == 0 && release > press && !pressed_after);
+	CHECK(!memcmp(seen, last, sizeof(last)));
+	CHECK(clicks == 1 && moves == 2 && mx[0] == 9 && mx[1] == 3 && click_at == 1);
+	/* the game is gone: nothing waits for it */
+	close(sv[1]);
+	m = (struct game_msg){ .type = GAME_MSG_BUTTON, .code = GP_A, .pressed = 1 };
+	CHECK(!game_msgq_send(&q, sv[0], &m) && q.n == 0);
+	close(sv[0]);
+}
+
 int main(void)
 {
 	test_joystick();
 	test_headroom();
+	test_game_msgq();
 	test_msgq();
 	test_ctx();
 	test_nav();
