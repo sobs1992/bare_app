@@ -6978,11 +6978,243 @@ static void test_game_msgq(void)
 	close(sv[0]);
 }
 
+/* game_msgq.h, a USB mouse while the game reads nothing: helpers. The
+ * socket filled with raw sends (as a game that stopped reading leaves it) */
+static int msgq_fill(int sock)
+{
+	struct game_msg m = { .type = GAME_MSG_AXIS, .code = 7 };
+	int full = 0;
+
+	while (send(sock, &m, sizeof(m), MSG_DONTWAIT) == (ssize_t)sizeof(m))
+		full++;
+	return full;
+}
+
+static int msgq_socket(int sv[2])
+{
+	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, sv) != 0)
+		return -1;
+	return msgq_fill(sv[0]);
+}
+
+/* the game reads everything: what it got after the filler, in order */
+static int msgq_drain(struct game_msgq *q, int sv[2], struct game_msg *got, int max)
+{
+	struct game_msg m;
+	int n = 0;
+
+	for (int round = 0; round < 1000; round++) {
+		while (recv(sv[1], &m, sizeof(m), 0) == (ssize_t)sizeof(m))
+			if (!(m.type == GAME_MSG_AXIS && m.code == 7) && n < max)
+				got[n++] = m;
+		if (game_msgq_flush(q, sv[0]) == 0 && recv(sv[1], &m, sizeof(m), MSG_PEEK) < 0)
+			break;
+	}
+	return n;
+}
+
+static void mouse_move(struct game_msgq *q, int sock, int code, int value)
+{
+	struct game_msg m = { .type = GAME_MSG_MOUSE_MOVE, .code = (uint8_t)code, .value = (int16_t)value };
+
+	CHECK(game_msgq_send(q, sock, &m));
+}
+
+static void mouse_button(struct game_msgq *q, int sock, int pressed)
+{
+	struct game_msg m = { .type = GAME_MSG_MOUSE_BUTTON, .code = GAME_MOUSE_LEFT, .pressed = (uint8_t)pressed };
+
+	CHECK(game_msgq_send(q, sock, &m));
+}
+
+/* stderr into a file for a while: the warnings counted */
+static int stderr_to(const char *path)
+{
+	int saved = dup(2), fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+
+	fflush(stderr);
+	dup2(fd, 2);
+	close(fd);
+	return saved;
+}
+
+static int stderr_back(int saved, const char *path, const char *needle)
+{
+	char line[512];
+	int n = 0;
+	FILE *f;
+
+	fflush(stderr);
+	dup2(saved, 2);
+	close(saved);
+	f = fopen(path, "r");
+	while (f && fgets(line, sizeof(line), f))
+		n += strstr(line, needle) != NULL;
+	if (f)
+		fclose(f);
+	unlink(path);
+	return n;
+}
+
+/*
+ * A USB mouse sends each move as two messages, X then Y (game_proc.c
+ * hid_input). While the game reads nothing:
+ *  - a move adds to the nearest waiting move of its axis over the other
+ *    axis (and sticks), never over a button, key or click: a press, 200
+ *    moves and the release take 4 places, the release comes, and the sum
+ *    of the moves on each side of each click is what was moved there;
+ *  - a sum past a message's range waits as a second move (nothing lost);
+ *  - the queue full: moves make room for presses and releases (summed
+ *    over clicks, then given up) and no press or release is lost while
+ *    there is a move to give; what is lost is counted and warned of once
+ *    an episode (the queue empty ends it).
+ */
+static void test_game_msgq_mouse(void)
+{
+	struct game_msgq q = { 0 };
+	struct game_msg got[2048];
+	int sv[2], n, i, presses, releases, sx, sy, seg, warned, saved;
+	int segx[4] = { 0 }, segy[4] = { 0 };
+	char log[] = "/tmp/bare_app_test_msgqXXXXXX";
+
+	/* the reviewer's case: full socket, press, 200 mouse events, release */
+	CHECK(msgq_socket(sv) > 100);
+	{
+		struct game_msg b = { .type = GAME_MSG_BUTTON, .code = GP_A, .pressed = 1 };
+
+		CHECK(game_msgq_send(&q, sv[0], &b) && q.n == 1);
+		for (i = 0; i < 200; i++) {
+			mouse_move(&q, sv[0], GAME_MOUSE_X, 1);
+			mouse_move(&q, sv[0], GAME_MOUSE_Y, -2);
+		}
+		b.pressed = 0;
+		CHECK(game_msgq_send(&q, sv[0], &b));
+	}
+	CHECK(q.n == 4 && q.dropped == 0);
+	n = msgq_drain(&q, sv, got, 2048);
+	CHECK(n == 4 && q.n == 0);
+	CHECK(n == 4 && got[0].type == GAME_MSG_BUTTON && got[0].pressed && got[3].type == GAME_MSG_BUTTON &&
+	      !got[3].pressed);
+	for (i = sx = sy = 0; i < n; i++)
+		if (got[i].type == GAME_MSG_MOUSE_MOVE)
+			*(got[i].code == GAME_MOUSE_X ? &sx : &sy) += got[i].value;
+	CHECK(sx == 200 && sy == -400);
+	close(sv[0]);
+	close(sv[1]);
+
+	/* order: moves, click, moves (both axes, a stick between), release,
+	 * moves: each segment's sums on its side of the clicks */
+	CHECK(msgq_socket(sv) > 100);
+	mouse_move(&q, sv[0], GAME_MOUSE_X, 5);
+	mouse_move(&q, sv[0], GAME_MOUSE_Y, 1);
+	mouse_move(&q, sv[0], GAME_MOUSE_X, 2);
+	mouse_button(&q, sv[0], 1);
+	mouse_move(&q, sv[0], GAME_MOUSE_X, 3);
+	{
+		struct game_msg a = { .type = GAME_MSG_AXIS, .code = 0, .value = 100 };
+
+		CHECK(game_msgq_send(&q, sv[0], &a));
+	}
+	mouse_move(&q, sv[0], GAME_MOUSE_Y, 7);
+	mouse_move(&q, sv[0], GAME_MOUSE_X, 4);
+	mouse_button(&q, sv[0], 0);
+	mouse_move(&q, sv[0], GAME_MOUSE_X, -1);
+	{
+		struct game_msg k = { .type = GAME_MSG_KEY, .value = 30, .pressed = 1 };
+
+		CHECK(game_msgq_send(&q, sv[0], &k));	/* a key: ordered too */
+	}
+	mouse_move(&q, sv[0], GAME_MOUSE_X, -6);
+	n = msgq_drain(&q, sv, got, 2048);
+	for (i = seg = presses = releases = 0; i < n; i++) {
+		if (got[i].type == GAME_MSG_MOUSE_BUTTON || got[i].type == GAME_MSG_KEY) {
+			presses += got[i].type == GAME_MSG_MOUSE_BUTTON && got[i].pressed;
+			releases += got[i].type == GAME_MSG_MOUSE_BUTTON && !got[i].pressed;
+			seg++;
+		} else if (got[i].type == GAME_MSG_MOUSE_MOVE && seg < 4) {
+			*(got[i].code == GAME_MOUSE_X ? &segx[seg] : &segy[seg]) += got[i].value;
+		}
+	}
+	CHECK(seg == 3 && presses == 1 && releases == 1);
+	CHECK(segx[0] == 7 && segy[0] == 1 && segx[1] == 7 && segy[1] == 7 && segx[2] == -1 && segx[3] == -6);
+	CHECK(n == 10);		/* X Y | click | X axis Y | release | X | key | X */
+	close(sv[0]);
+	close(sv[1]);
+
+	/* a sum past a message's range: a second move, nothing lost */
+	CHECK(msgq_socket(sv) > 100);
+	mouse_move(&q, sv[0], GAME_MOUSE_X, 30000);
+	mouse_move(&q, sv[0], GAME_MOUSE_X, 30000);
+	mouse_move(&q, sv[0], GAME_MOUSE_X, -100);
+	CHECK(q.n == 2);
+	n = msgq_drain(&q, sv, got, 2048);
+	for (i = sx = 0; i < n; i++)
+		sx += got[i].value;
+	CHECK(n == 2 && sx == 59900);
+	close(sv[0]);
+	close(sv[1]);
+
+	/* full: 64 clicks with a move before each fill the 128 places; 60
+	 * more clicks and moves: moves are summed over clicks to make room,
+	 * then given up; no click lost while a move was there to give */
+	CHECK(msgq_socket(sv) > 100);
+	for (i = 0; i < 64; i++) {
+		mouse_move(&q, sv[0], GAME_MOUSE_X, 1);
+		mouse_button(&q, sv[0], !(i & 1));
+	}
+	CHECK(q.n == GAME_MSGQ_MAX && q.dropped == 0);
+	for (i = 64; i < 124; i++) {
+		mouse_move(&q, sv[0], GAME_MOUSE_X, 1);
+		mouse_button(&q, sv[0], !(i & 1));
+	}
+	CHECK(q.n == GAME_MSGQ_MAX && q.dropped == 0);	/* 124 clicks, 4 moves */
+	n = msgq_drain(&q, sv, got, 2048);
+	for (i = sx = presses = releases = 0; i < n; i++) {
+		sx += got[i].type == GAME_MSG_MOUSE_MOVE ? got[i].value : 0;
+		presses += got[i].type == GAME_MSG_MOUSE_BUTTON && got[i].pressed;
+		releases += got[i].type == GAME_MSG_MOUSE_BUTTON && !got[i].pressed;
+	}
+	CHECK(presses == 62 && releases == 62 && sx == 124);
+	for (i = 1; i < n; i++)	/* press, release, press... as sent */
+		if (got[i].type == GAME_MSG_MOUSE_BUTTON) {
+			int j = i - 1;
+
+			while (j >= 0 && got[j].type != GAME_MSG_MOUSE_BUTTON)
+				j--;
+			CHECK(j < 0 || got[j].pressed != got[i].pressed);
+		}
+	/* past that: clicks only waiting, nothing to give: lost, counted,
+	 * warned once; the next episode warns again */
+	{
+		int filled[2], counted[2], emptied[2];
+
+		CHECK(mkstemp(log) >= 0);
+		saved = stderr_to(log);	/* (CHECKs below, after it is back) */
+		for (int ep = 0; ep < 2; ep++) {
+			filled[ep] = msgq_fill(sv[0]);
+			for (i = 0; i < GAME_MSGQ_MAX + 3; i++)
+				mouse_button(&q, sv[0], !(i & 1));
+			counted[ep] = q.n == GAME_MSGQ_MAX && q.dropped == 3;
+			mouse_move(&q, sv[0], GAME_MOUSE_X, 1);	/* no room for a move either */
+			counted[ep] = counted[ep] && q.dropped == 4;
+			msgq_drain(&q, sv, got, 2048);
+			emptied[ep] = q.n == 0 && q.dropped == 0;
+		}
+		warned = stderr_back(saved, log, "more dropped");
+		for (int ep = 0; ep < 2; ep++)
+			CHECK(filled[ep] > 100 && counted[ep] && emptied[ep]);
+		CHECK(warned == 2);
+	}
+	close(sv[0]);
+	close(sv[1]);
+}
+
 int main(void)
 {
 	test_joystick();
 	test_headroom();
 	test_game_msgq();
+	test_game_msgq_mouse();
 	test_msgq();
 	test_ctx();
 	test_nav();
