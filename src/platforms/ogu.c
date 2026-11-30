@@ -28,8 +28,11 @@
  * lower). What bare_app writes to the device itself (its interface
  * sounds, the games' sound its route passes on from the loopback, Doom's)
  * is scaled by it here; alsa-lib's programs by the same factor in
- * /etc/asound.conf ("speaker", and "default" over it: the board's
- * rootfs-overlay). Two places, alsa-lib's and ours: keep them equal.
+ * /etc/asound.conf (the board's rootfs-overlay): "speaker", which
+ * game_alsa gives native games and the media player, straight onto the
+ * device at the program's own rate; "default", Windows games'
+ * (WINEALSA_DEVICE), the same onto a dmix of it at 48 kHz. Two places,
+ * alsa-lib's and ours: keep them equal.
  */
 #define AUDIO_HEADROOM 0.708f	/* -3 dB */
 
