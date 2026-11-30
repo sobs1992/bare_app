@@ -52,6 +52,7 @@
 #include "core/input.h"
 #include "games/game_ipc_client.h"
 #include "games/wine_defaults.h"
+#include "ini_set.h"
 #include "winebare_proto.h"
 
 extern char **environ;
@@ -112,6 +113,7 @@ static struct {
 	char locale[32];
 	char env[1024];			/* NAME=value, space separated */
 	char writable[512];		/* entries the game writes to, see make_tree() */
+	char ini_set[512];		/* FILE KEY=VALUE...: its lines as the recipe wants them, see ini_set.h */
 	char profile[PATH_MAX];		/* files for the user's profile, see fill_profile() */
 	char profile_restore[256];	/* names of those put back when cut short, see restore_short() */
 	int esc_delay_ms;		/* the gamepad's Esc held back that long after the start */
@@ -493,6 +495,8 @@ static int read_ini(const char *path)
 			snprintf(cfg.env, sizeof(cfg.env), "%s", value);
 		} else if (!strcmp(key, "writable")) {
 			snprintf(cfg.writable, sizeof(cfg.writable), "%s", value);
+		} else if (!strcmp(key, "ini_set")) {
+			snprintf(cfg.ini_set, sizeof(cfg.ini_set), "%s", value);
 		} else if (!strcmp(key, "profile")) {
 			snprintf(cfg.profile, sizeof(cfg.profile), "%s", value);
 		} else if (!strcmp(key, "profile_restore")) {
@@ -737,7 +741,13 @@ enum tree_kind {
 	TREE_COPY,	/* a "writable" entry: the game's own copy */
 	TREE_DIR,	/* a directory with "writable" entries deeper down: a
 			 * directory of its own, its other entries links */
+	TREE_EDIT,	/* the file of "ini_set": made anew from the game's */
 };
+
+static char ini_set_file[PATH_MAX];	/* of "ini_set", "/" between its parts */
+static struct ini_set_edit ini_set_edits[INI_SET_MAX];
+static int ini_set_count;		/* 0: no "ini_set" */
+static bool ini_set_found;		/* the game has that file */
 
 /*
  * PATH, relative to the game's directory ("Sbz1/Save"), by the "writable"
@@ -758,10 +768,14 @@ static enum tree_kind tree_kind(const char *path)
 		while (c > p + 1 && c[-1] == '/')
 			*--c = '\0';
 		if (!strcasecmp(p, path))
-			return TREE_COPY;
+			return TREE_COPY;	/* the game's own copy, as it left it */
 		if (!strncasecmp(p, path, n) && p[n] == '/')
 			kind = TREE_DIR;
 	}
+	if (ini_set_count && !strcasecmp(ini_set_file, path))
+		return TREE_EDIT;
+	if (ini_set_count && !strncasecmp(ini_set_file, path, n) && ini_set_file[n] == '/')
+		kind = TREE_DIR;
 	return kind;
 }
 
@@ -817,6 +831,68 @@ static int copy_tree(const char *src, const char *dst)
 	return 0;
 }
 
+/*
+ * "ini_set": DST made anew from the game's SRC with the recipe's lines,
+ * through a temporary file beside it (never half a file); the game's own
+ * stays as it is. A key no line of it has is said, nothing is added.
+ */
+static void edit_file(const char *src, const char *dst)
+{
+	char tmp[PATH_MAX + 16], *text = NULL, *out = NULL;
+	size_t len = 0, cap = 0, out_n;
+	ssize_t r = 0;
+	bool oom = false;
+	int in, fd, k;
+
+	snprintf(tmp, sizeof(tmp), "%s.ini-set", dst);
+	if ((in = open(src, O_RDONLY | O_CLOEXEC)) < 0) {
+		msg("ini_set: %s: %s", src, strerror(errno));
+		unlink(dst);
+		return;
+	}
+	for (;;) {
+		if (len == cap) {
+			char *t = realloc(text, cap = cap ? cap * 2 : 65536);
+
+			if (!t) {
+				oom = true;
+				break;
+			}
+			text = t;
+		}
+		if ((r = read(in, text + len, cap - len)) <= 0)
+			break;
+		len += (size_t)r;
+	}
+	close(in);
+	ini_set_found = true;
+	if (r < 0 || oom) {
+		msg("ini_set: %s: %s", src, r < 0 ? strerror(errno) : "out of memory");
+		free(text);
+		return;
+	}
+	for (k = 0; k < ini_set_count; k++)
+		ini_set_edits[k].done = false;
+	if (ini_set_apply(text, len, ini_set_edits, ini_set_count, &out, &out_n) < 0) {
+		msg("ini_set: %s: out of memory", src);
+		free(text);
+		return;
+	}
+	free(text);
+	for (k = 0; k < ini_set_count; k++)
+		if (!ini_set_edits[k].done)
+			msg("ini_set: no line of %s sets %s: left as it is", src, ini_set_edits[k].key);
+	fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	if (fd < 0 || write(fd, out, out_n) != (ssize_t)out_n || close(fd) < 0 || rename(tmp, dst) < 0) {
+		msg("ini_set: %s: %s", dst, strerror(errno));
+		if (fd >= 0)
+			unlink(tmp);
+	} else {
+		msg("%s: %s with the lines of ini_set", dst, src);
+	}
+	free(out);
+}
+
 /* The entries of the game's directory SRC (REL relative to the game's
  * directory, "" for itself) in DST, see make_tree() */
 static int fill_tree(const char *src, const char *dst, const char *rel)
@@ -844,6 +920,9 @@ static int fill_tree(const char *src, const char *dst, const char *rel)
 			msg("copying %s to %s", s2, d2);
 			if (copy_tree(s2, d2) < 0)
 				msg("%s: %s", d2, strerror(errno));
+			break;
+		case TREE_EDIT:
+			edit_file(s2, d2);
 			break;
 		case TREE_DIR:
 			if (lstat(d2, &st) == 0 && S_ISLNK(st.st_mode))
@@ -878,7 +957,15 @@ static int make_tree(void)
 	const char *prefix = getenv("WINEPREFIX"), *name = strrchr(cfg.dir, '/');
 	char tree[PATH_MAX], *slash;
 
-	if (!cfg.writable[0])
+	if (cfg.ini_set[0]) {
+		ini_set_count = ini_set_parse(cfg.ini_set, ini_set_file, sizeof(ini_set_file), ini_set_edits,
+					      INI_SET_MAX);
+		if (ini_set_count <= 0) {
+			msg("ini_set = %s?", cfg.ini_set);
+			ini_set_count = 0;
+		}
+	}
+	if (!cfg.writable[0] && !ini_set_count)
 		return 0;
 	snprintf(tree, sizeof(tree), "%s", prefix);
 	if ((slash = strrchr(tree, '/')))
@@ -890,6 +977,8 @@ static int make_tree(void)
 	}
 	if (fill_tree(cfg.dir, tree, "") < 0)
 		return -1;
+	if (ini_set_count && !ini_set_found)
+		msg("ini_set: %s not made (the game has none, or it is writable)", ini_set_file);
 	snprintf(cfg.dir, sizeof(cfg.dir), "%s", tree);
 	return 0;
 }
@@ -3161,8 +3250,29 @@ int main(int argc, char **argv)
 		print_defaults();
 		return 0;
 	}
+	if (argc == 3 && !strcmp(argv[1], "--tree")) {
+		/* the game's tree (make_tree()) as a start makes it, nothing
+		 * started: for tests, in the WINEPREFIX they name (never a
+		 * default one) */
+		const char *p = getenv("WINEPREFIX"), *merged_ini = getenv("BARE_APP_WINE_INI");
+
+		if (!p || !*p || !strchr(p, '/')) {
+			fprintf(stderr, "--tree: WINEPREFIX must name the test's prefix\n");
+			return 2;
+		}
+		snprintf(cfg.dir, sizeof(cfg.dir), "%s", argv[2]);
+		if (merged_ini && *merged_ini)
+			snprintf(ini, sizeof(ini), "%s", merged_ini);
+		else
+			snprintf(ini, sizeof(ini), "%s/wine.ini", cfg.dir);
+		set_defaults();
+		if (read_ini(ini) < 0 || make_tree() < 0)
+			return 1;
+		printf("%s\n", cfg.dir);
+		return 0;
+	}
 	if (argc != 2) {
-		fprintf(stderr, "usage: bare_app_wine <game directory> | --actions | --defaults\n");
+		fprintf(stderr, "usage: bare_app_wine <game directory> | --actions | --defaults | --tree <game directory>\n");
 		return 2;
 	}
 	if (open_shm() < 0)

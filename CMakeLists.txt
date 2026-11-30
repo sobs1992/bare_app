@@ -419,6 +419,17 @@ for f in fonts/*.c; do cmp \"$f\" \"$1/$(basename $f)\" || exit 1; done && echo 
 		add_test(NAME wine_actions
 			COMMAND ${CMAKE_COMMAND} -DWINE=$<TARGET_FILE:bare_app_wine>
 				-P ${CMAKE_CURRENT_SOURCE_DIR}/tests/wine_actions.cmake)
+		# its pure parts (ini_set), and the game's tree a start makes
+		add_executable(test_wine tests/test_wine.c)
+		target_include_directories(test_wine PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ports/wine)
+		target_compile_options(test_wine PRIVATE ${WARN})
+		target_link_libraries(test_wine PRIVATE m)
+		add_test(NAME wine_units COMMAND test_wine)
+		if(Python3_FOUND)
+			add_test(NAME wine_tree
+				COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/wine_tree.py
+					$<TARGET_FILE:bare_app_wine> ${CMAKE_CURRENT_BINARY_DIR}/wine_tree.work)
+		endif()
 	endif()
 	# the devices the controls screen draws: each description against its
 	# platform's driver and itself
