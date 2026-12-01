@@ -3043,8 +3043,9 @@ static void park_tick(void)
 
 /*
  * edge_back: a cursor the game holds past an edge (edge_held, from its
- * SetCursorPos) goes back towards the middle once the inputs moving it,
- * VX and VY now, no longer push it there: one move, see edge_back.h
+ * SetCursorPos) goes back in once the inputs moving it, VX and VY now, no
+ * longer push it there: one move, right after the game's next put, see
+ * edge_back.h
  */
 static void edge_back_tick_send(float vx, float vy)
 {
@@ -3053,7 +3054,7 @@ static void edge_back_tick_send(float vx, float vy)
 	struct wb_msg m = { .type = WB_INPUT_MOUSE };
 	int move[2];
 
-	if (!c || !cfg.relative || real_mouse_used || !edge_back_tick(&edge_held, push, move))
+	if (!c || !cfg.relative || real_mouse_used || !edge_back_tick(&edge_held, push, mono_ns() / 1000000, move))
 		return;
 	if (trace)
 		msg("edge_back: back by %d,%d", move[0], move[1]);
