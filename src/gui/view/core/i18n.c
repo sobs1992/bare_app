@@ -813,6 +813,9 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_BT_CONNECTED_N_FMT] = { "connected: %d" RU("подключено: %d") },
 	[S_BT_ADAPTER]      = { "Adapter" RU("Адаптер") },
 	[S_BT_NEARBY]       = { "Devices nearby" RU("Устройства рядом") },
+	[S_BT_IDLE]         = { "Auto disconnect" RU("Автоотключение") },
+	[S_BT_IDLE_FMT]     = { "%d min" RU("%d мин") },
+	[S_NEVER]           = { "Never" RU("Никогда") },
 	[S_BT_PAIR]         = { "Pair" RU("Сопрячь") },
 	[S_BT_CONNECT]      = { "Connect" RU("Подключить") },
 	[S_BT_DISCONNECT]   = { "Disconnect" RU("Отключить") },
@@ -991,6 +994,7 @@ static const char *const strings[S_COUNT][LANG_COUNT] = {
 	[S_OPT_DATA_PART_FMT] = { "The saves of \"%s\" were not deleted wholly: %s (%s). Delete them again."
 				  RU("Сохранения игры «%s» удалены не полностью: %s (%s). Удалите их ещё раз.") },
 	[S_NOTE_DISCONNECTED] = { "Disconnected" RU("Отключено") },
+	[S_NOTE_IDLE_OFF]   = { "Disconnected: idle" RU("Отключено: бездействие") },
 	[S_NOTE_NO_ANSWER]  = { "No answer: is it in pairing mode?" RU("Нет ответа: оно в режиме сопряжения?") },
 	[S_NOTE_REFUSED]    = { "Pairing refused" RU("Сопряжение отклонено") },
 	[S_NOTE_PAIR_FAILED] = { "Could not pair" RU("Не удалось сопрячь") },

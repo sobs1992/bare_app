@@ -248,7 +248,7 @@ enum str_id {
 	/* Bluetooth (screens/bluetooth.c, the settings' row, the toasts) */
 	S_BT,
 	S_BT_CONNECTED_N_FMT,	/* "%d": devices connected */
-	S_BT_ADAPTER, S_BT_NEARBY,
+	S_BT_ADAPTER, S_BT_NEARBY, S_BT_IDLE, S_BT_IDLE_FMT, S_NEVER,
 	S_BT_PAIR, S_BT_CONNECT, S_BT_DISCONNECT,
 	S_BT_FORGET_AGAIN_FMT,	/* "%s": device */
 	S_BT_TYPE_FMT,		/* "%s": device; the code under it */
@@ -294,7 +294,7 @@ enum str_id {
 	/* the keyboard (widgets/keyboard.c) */
 	S_KB_PAGE, S_WIFI_KEY_TITLE_FMT,
 	/* Bluetooth's notifications: what happened (the device's name under it) */
-	S_NOTE_DISCONNECTED, S_NOTE_NO_ANSWER, S_NOTE_REFUSED, S_NOTE_PAIR_FAILED, S_NOTE_CONNECT_FAILED,
+	S_NOTE_DISCONNECTED, S_NOTE_IDLE_OFF, S_NOTE_NO_ANSWER, S_NOTE_REFUSED, S_NOTE_PAIR_FAILED, S_NOTE_CONNECT_FAILED,
 	/* the controls' drawing: what bare_app keeps */
 	S_PAD_MINIMISE, S_PAD_QUICK, S_PAD_VOLUME,
 	/* the controls' caption under the drawing (round 3): the D-pad's

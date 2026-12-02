@@ -321,6 +321,7 @@ struct gui_ctx {
 		int connected;		/* of them connected */
 		bool audio;		/* the games' sound goes to these headphones: */
 		char audio_name[BT_NAME_MAX + 1];
+		int idle_min;		/* the setting: pads, headphones unused this long disconnected, 0 never */
 		struct {
 			enum bt_ask ask;
 			char addr[BT_ADDR_MAX + 1];

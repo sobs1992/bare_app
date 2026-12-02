@@ -15,9 +15,11 @@
  *
  *   Wi-Fi     the network: opens the Wi-Fi screen; the stream on or off,
  *             its address and viewers (CONFIG_STREAM); the address (CTX_WIFI)
- *   Bluetooth on, off, what is connected: opens the Bluetooth screen; the
- *             adapter itself (its USB maker and product), the device's
- *             name as others see it (CTX_BT)
+ *   Bluetooth on, off, what is connected: opens the Bluetooth screen; after
+ *             how long a pad or headphones left unused are disconnected
+ *             (never, 5, 10, 15, 30 minutes: A the next; set with no
+ *             adapter too); the adapter itself (its USB maker and
+ *             product) (CTX_BT)
  *   Screen    brightness (CTX_DISPLAY), auto sleep
  *   Sound     one volume: the output heard now's (B1, ctl_audio keeps one
  *             for each and switches them itself; the quick menu and the
@@ -85,7 +87,8 @@
 #define ROW_CELLS 2	/* a category, a setting at least */
 
 enum row_id {
-	R_BRIGHTNESS, R_AUTO_SLEEP, R_VOLUME, R_OUTPUT, R_WIFI, R_IP, R_STREAM, R_STREAM_URL, R_BT, R_BT_ADAPTER,
+	R_BRIGHTNESS, R_AUTO_SLEEP, R_VOLUME, R_OUTPUT, R_WIFI, R_IP, R_STREAM, R_STREAM_URL, R_BT, R_BT_IDLE,
+	R_BT_ADAPTER,
 	R_PAD_TRIGGERS, R_MOTION, R_LANG, R_CLOCK,
 	R_HIBERNATE, R_LOCK, R_GPU, R_DEVICE, R_UPDATE, R_MEMCAL, R_REPORT, R_AUTOBACKUP, R_WEB, R_BATTERY, R_CHARGE, R_INPUT_TEST, R_BENCH,
 	R_COUNT
@@ -136,6 +139,7 @@ struct settings {
 	bool lock_screen;
 	bool autobackup;
 	int auto_sleep;		/* minutes, shown */
+	int bt_idle;		/* minutes, shown */
 	int gpu_next;		/* the GPU top clock A chooses, MHz */
 	int charge_next;	/* the charge limit A chooses, % */
 	lv_timer_t *viewers;	/* the stream's row: its viewers change */
@@ -159,6 +163,19 @@ static int auto_sleep_next(int now)
 		if (auto_sleep_choices[i] == now)
 			return auto_sleep_choices[(i + 1) % n];
 	return 0;
+}
+
+/* Bluetooth's devices left unused: never, then these minutes; A the next */
+static const int bt_idle_choices[] = { 0, 5, 10, 15, 30 };
+
+static int bt_idle_next(int now)
+{
+	size_t i, n = sizeof(bt_idle_choices) / sizeof(bt_idle_choices[0]);
+
+	for (i = 0; i < n; i++)
+		if (bt_idle_choices[i] == now)
+			return bt_idle_choices[(i + 1) % n];
+	return bt_idle_choices[0];
 }
 
 static int kept_cat;	/* the category last shown */
@@ -500,6 +517,9 @@ static void row_change(struct row *r, int dir)
 	case R_AUTO_SLEEP:
 		gui_action_post(ACT_SET_AUTO_SLEEP, auto_sleep_next(s->auto_sleep));
 		break;
+	case R_BT_IDLE:
+		gui_action_post(ACT_SET_BT_IDLE, bt_idle_next(s->bt_idle));
+		break;
 	case R_GPU:
 		gui_action_post(ACT_SET_GPU_FREQ, s->gpu_next);
 		break;
@@ -782,6 +802,7 @@ static void build_bluetooth(struct settings *s)
 	/* as Wi-Fi's: one line, its screen; the adapter (the name others see
 	 * is no use to read here: round 2's R7) */
 	row_new(s, R_BT, ROW_LINK, S_BT);
+	row_new(s, R_BT_IDLE, ROW_CHOICE, S_BT_IDLE);
 	row_new(s, R_BT_ADAPTER, ROW_INFO, S_BT_ADAPTER);
 }
 #endif
@@ -1181,6 +1202,12 @@ static void update_bluetooth(struct settings *s, const struct gui_ctx *c)
 	console_row_disabled(s->rows[R_BT].obj, !there);
 	lv_obj_set_hidden(s->rows[R_BT_ADAPTER].obj, !there || !c->bt.model[0]);
 	ui_set_text(s->rows[R_BT_ADAPTER].value, c->bt.model);
+	s->bt_idle = c->bt.idle_min;
+	if (s->bt_idle > 0)
+		snprintf(buf, sizeof(buf), tr(S_BT_IDLE_FMT), s->bt_idle);
+	else
+		snprintf(buf, sizeof(buf), "%s", tr(S_NEVER));
+	ui_set_text(s->rows[R_BT_IDLE].value, buf);
 }
 #endif
 

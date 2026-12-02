@@ -115,6 +115,7 @@ const char *action_name(enum gui_action_type type)
 	case ACT_BT_DISCONNECT:  return "bt-disconnect";
 	case ACT_BT_FORGET:      return "bt-forget";
 	case ACT_BT_ANSWER:      return "bt-answer";
+	case ACT_SET_BT_IDLE:    return "set-bt-idle";
 	case ACT_REPORT:         return "report";
 	case ACT_GAME_HEAL:      return "game-heal";
 	case ACT_UPDATE_SCAN:    return "update-scan";

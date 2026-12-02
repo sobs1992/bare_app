@@ -25,6 +25,7 @@ enum notify_kind {
 	NOTIFY_BT_PAIRED,	/* str = the device the user paired */
 	NOTIFY_BT_FAILED,	/* value = NOTIFY_BT_FAIL(pairing, enum bt_error), str = the device */
 	NOTIFY_BT_CONNECTED,	/* value = 1 connected, 0 disconnected; str = a paired device */
+	NOTIFY_BT_IDLE,		/* str = a device disconnected for being left unused */
 	NOTIFY_REPORT,		/* ACT_REPORT done: value = 1 saved on the games card (str
 				   relative to it), 2 elsewhere (str: the path), 0 not */
 	NOTIFY_GAMES_CHANGED,	/* view core to backend: the games' ini or layers changed (FIFO

@@ -209,6 +209,7 @@ static void notify(char *arg)
 		{ "wifi-joined", NOTIFY_WIFI_CONNECTED }, { "wifi-wrong-key", NOTIFY_WIFI_WRONG_KEY },
 		{ "wifi-failed", NOTIFY_WIFI_FAILED }, { "bt-paired", NOTIFY_BT_PAIRED },
 		{ "bt-connected", NOTIFY_BT_CONNECTED }, { "bt-failed", NOTIFY_BT_FAILED },
+		{ "bt-idle", NOTIFY_BT_IDLE },
 		{ "report", NOTIFY_REPORT }, { "update-failed", NOTIFY_UPDATE_FAILED },
 	};
 	char *value = strchr(arg, ' '), *text = NULL;

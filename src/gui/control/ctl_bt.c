@@ -7,7 +7,11 @@
  * why not: EV_BT_DONE); a paired device that comes or goes by itself (a
  * pad switched on or off) gets one when it is seen to, never while it is
  * being paired, connected or disconnected on request. A pairing the user
- * cancelled is not reported as refused.
+ * cancelled is not reported as refused. A device the service disconnected
+ * for being left unused (EV_BT_IDLE) gets one of its own.
+ *
+ * The minutes a pad or headphones may stay unused (the setting bt_idle,
+ * BT_IDLE_DEFAULT; 0 never) go to the service at start and when changed.
  */
 #include <stdio.h>
 #include <string.h>
@@ -21,12 +25,16 @@
 #include "services/services.h"
 
 #define TAG "bt"
+#define BT_IDLE_DEFAULT 10	/* minutes */
+#define BT_IDLE_MAX_MIN 120
 
 _Static_assert(BT_ADDR_MAX == HAL_BT_ADDR_MAX && BT_NAME_MAX == HAL_BT_NAME_MAX &&
 	       BT_CODE_MAX == HAL_BT_CODE_MAX, "ctx.h and hal.h: the same sizes");
 
+#define SUBS 5
+
 static struct {
-	int subs[4];
+	int subs[SUBS];
 	int count;			/* of the last read */
 	struct hal_bt_dev devs[BT_MAX_DEVS];
 	char cancelled[BT_ADDR_MAX + 1];	/* the user said no to its pairing */
@@ -196,6 +204,28 @@ static void on_done(const struct ev *e, void *ud)
 		cb.cancelled[0] = '\0';
 }
 
+static void on_idle(const struct ev *e, void *ud)
+{
+	(void)ud;
+	LOGI(TAG, "%s disconnected: unused", e->u.bt_idle.addr);
+	gui_notify_post_str(NOTIFY_BT_IDLE, 0, name_of(e->u.bt_idle.addr));
+}
+
+/* Minutes as the setting may say them, the default otherwise */
+static int idle_minutes(int m)
+{
+	return m >= 0 && m <= BT_IDLE_MAX_MIN ? m : BT_IDLE_DEFAULT;
+}
+
+static void set_idle(int minutes)
+{
+	struct gui_ctx *c = ctx_lock();
+
+	c->bt.idle_min = minutes;
+	ctx_unlock(CTX_BT);
+	bt_set_idle_timeout(minutes);
+}
+
 static int bt_init(const struct control_env *env)
 {
 	struct gui_ctx *c;
@@ -208,13 +238,15 @@ static int bt_init(const struct control_env *env)
 	cb.subs[1] = bus_subscribe(EV_BT_DEVICES, on_devices, NULL);
 	cb.subs[2] = bus_subscribe(EV_BT_REQUEST, on_request, NULL);
 	cb.subs[3] = bus_subscribe(EV_BT_DONE, on_done, NULL);
-	for (i = 0; i < 4; i++)
+	cb.subs[4] = bus_subscribe(EV_BT_IDLE, on_idle, NULL);
+	for (i = 0; i < SUBS; i++)
 		if (cb.subs[i] <= 0)
 			return -1;
 	c = ctx_lock();
 	c->bt.enabled = on;
 	ctx_unlock(CTX_BT);
 	bt_set_enabled(on);	/* the service applies it once bluetoothd answers */
+	set_idle(idle_minutes(config_get_int("bt_idle", BT_IDLE_DEFAULT)));
 	return 0;
 }
 
@@ -233,6 +265,10 @@ static void bt_action(const struct gui_action *a)
 		break;
 	case ACT_BT_DISCOVER:
 		bt_set_discovery(a->arg != 0);
+		break;
+	case ACT_SET_BT_IDLE:
+		config_set_int("bt_idle", idle_minutes(a->arg));
+		set_idle(idle_minutes(a->arg));
 		break;
 	case ACT_BT_PAIR:
 		LOGI(TAG, "pair %s", a->str);
@@ -280,7 +316,7 @@ static void bt_deinit(void)
 {
 	int i;
 
-	for (i = 0; i < 4; i++)
+	for (i = 0; i < SUBS; i++)
 		bus_unsubscribe(cb.subs[i]);
 }
 

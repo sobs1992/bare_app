@@ -521,6 +521,9 @@ static void backend_notify(const struct gui_notify *n)
 										  : S_NOTE_DISCONNECTED),
 			   n->str, 0);
 		return;
+	case NOTIFY_BT_IDLE:
+		ui_note_ex(LV_SYMBOL_BLUETOOTH, UI_NOTE_INFO, tr(S_NOTE_IDLE_OFF), n->str, 0);
+		return;
 	case NOTIFY_BT_FAILED: {
 		int err = NOTIFY_BT_FAIL_ERROR(n->value);
 		bool pairing = NOTIFY_BT_FAIL_PAIRING(n->value);

@@ -43,7 +43,7 @@ ALL_FOOTERS = []
 # list of games, rows of its own: tests/ui_games.py)
 TABLE = [
     ("Wi-Fi", ["Wi-Fi", "IP address"]),
-    ("Bluetooth", ["Bluetooth", "Adapter"]),	# no "Device name": round 2's R7, removed on purpose
+    ("Bluetooth", ["Bluetooth", "Auto disconnect", "Adapter"]),	# no "Device name": round 2's R7, removed on purpose
     ("Screen", ["Brightness"]),
     ("Sound", ["Volume", "Output"]),
     ("Devices", ["Pad triggers", "Motion sensor", "Input test"]),
