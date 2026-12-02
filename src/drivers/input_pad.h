@@ -24,6 +24,23 @@ void pad_keys_as(const struct evdev_key_map *keys, int8_t as[GP_COUNT]);
 
 extern const struct hal_input_ops input_pad;
 
+/*
+ * The pads on Bluetooth open now, for the idle timeout (services/bt.c),
+ * any thread: each one's address ("AA:BB:CC:DD:EE:FF", "" not known) and
+ * when it was last used (now_ms()): opened, or what it holds changed (a
+ * button, a stick out of its dead zone, a trigger, the D-pad); a Joy-Con's
+ * use is its pair's too. Returns the count
+ */
+struct pad_use {
+	char addr[HAL_BT_ADDR_MAX + 1];
+	uint64_t used_ms;
+};
+int input_pad_bt_use(struct pad_use *out, int max);
+/* An input node's Bluetooth address from sysfs (sysfs: its root, "/sys"):
+ * the HID device's HID_UNIQ, else the input device's uniq, upper case;
+ * false (out "") none */
+bool pad_bt_addr(const char *sysfs, int node, char out[HAL_BT_ADDR_MAX + 1]);
+
 /* Exposed for the unit tests: a stick's position in -1..1 from its two
  * axes' values and ranges, with a round dead zone */
 void pad_stick(int x, int xmin, int xmax, int y, int ymin, int ymax, float *ox, float *oy);
@@ -39,3 +56,8 @@ bool pad_test(int slot, const struct pad_params *params, const uint8_t *keys, co
 	      const struct input_event *ev, int n);
 /* The slot's pad goes, as its device would */
 void pad_test_gone(int slot);
+/* The address the next pad_test() of a pad on Bluetooth (id's bustype) has
+ * (NULL, "": none known); uses told at most every ms (default 1000) */
+void pad_test_set_addr(const char *addr);
+void pad_test_use_step(unsigned ms);
+void pad_test_use_clock(uint64_t (*clock)(void));	/* NULL: now_ms() */

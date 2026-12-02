@@ -31,6 +31,16 @@
  * at every SYN_REPORT, read again from the device after a SYN_DROPPED.
  * Pads are grabbed (EVIOCGRAB): a game's own evdev reader would get them
  * twice, beside what bare_app passes on.
+ *
+ * A pad on Bluetooth is told to services/bt.c (input_pad_bt_use(): its
+ * idle timeout) with its address and when it was last used: opened (it
+ * has just connected), or what it reports changed (a button, the stick out
+ * of its dead zone, a trigger, the D-pad; the stick's jitter inside the
+ * dead zone, and the same state again, are no use). A Joy-Con used is its
+ * pair's use too: two halves are one pad, the one hand that rests is not
+ * left out. The address: the HID device's HID_UNIQ (bluez gives it the
+ * peer's, through uhid too) or the input device's uniq (hidp and
+ * hid-nintendo set it), in either case.
  */
 #include "input_pad.h"
 
@@ -39,6 +49,7 @@
 #include <linux/input.h>
 #include <math.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -57,6 +68,7 @@
 #define DEADZONE 0.12f		/* round, of the stick's reach */
 #define TRIGGER_PRESS 0.5f	/* of an analog trigger's travel */
 #define TRIGGER_RELEASE 0.3f
+#define USE_STEP_MS 1000	/* a use told at most this often */
 
 const struct evdev_key_map pad_keys_default[] = {
 	{ BTN_DPAD_UP, GP_UP }, { BTN_DPAD_DOWN, GP_DOWN },
@@ -93,6 +105,13 @@ struct pad {
 	uint32_t rail;		/* ...of a Joy-Con's rail (SL, SR) held */
 	bool l2, r2;		/* an analog trigger held */
 	bool dropped;		/* SYN_DROPPED: read it all again */
+	/* its use (input_pad_bt_use()) */
+	bool bt;		/* on Bluetooth */
+	char addr[HAL_BT_ADDR_MAX + 1];	/* "" not known */
+	uint64_t used;		/* the last use told */
+	bool reported;		/* what it holds is in: */
+	uint32_t last_buttons;
+	float last_axes[GP_AXIS_COUNT];
 };
 
 struct pads {
@@ -103,6 +122,13 @@ struct pads {
 	struct ml_timer *retry;
 	int retries;
 };
+
+/* The pads on Bluetooth, by slot: the control thread reads them */
+static struct {
+	pthread_mutex_t lock;
+	bool on[INPUT_PADS];
+	struct pad_use use[INPUT_PADS];
+} uses = { .lock = PTHREAD_MUTEX_INITIALIZER };
 
 static bool has_bit(const uint8_t *bits, unsigned n)
 {
@@ -165,6 +191,61 @@ static bool paired(const struct pad *d)
 	return false;
 }
 
+static uint64_t (*use_clock)(void) = now_ms;
+
+/* Its slot in the table: in (a pad on Bluetooth opened: a use) or out */
+static void use_set(struct pad *d, bool on)
+{
+	int slot = (int)(d - d->p->pad);
+
+	d->used = use_clock();
+	pthread_mutex_lock(&uses.lock);
+	uses.on[slot] = on && d->bt;
+	memcpy(uses.use[slot].addr, d->addr, sizeof(uses.use[slot].addr));
+	uses.use[slot].used_ms = d->used;
+	pthread_mutex_unlock(&uses.lock);
+}
+
+static unsigned use_step = USE_STEP_MS;
+
+static void stamp(struct pad *d, uint64_t now)
+{
+	if (!d->bt || now - d->used < use_step)
+		return;
+	d->used = now;
+	pthread_mutex_lock(&uses.lock);
+	uses.use[d - d->p->pad].used_ms = now;
+	pthread_mutex_unlock(&uses.lock);
+}
+
+/* What it holds changed: a use of it, and of its pair's other half */
+static void note_use(struct pad *d)
+{
+	uint64_t now = use_clock();
+
+	stamp(d, now);
+	if (d->half == HALF_NONE || !paired(d))
+		return;
+	for (int i = 0; i < INPUT_PADS; i++) {
+		struct pad *o = &d->p->pad[i];
+
+		if (o != d && o->on && o->half != HALF_NONE && o->half != d->half)
+			stamp(o, now);
+	}
+}
+
+int input_pad_bt_use(struct pad_use *out, int max)
+{
+	int n = 0;
+
+	pthread_mutex_lock(&uses.lock);
+	for (int i = 0; i < INPUT_PADS && n < max; i++)
+		if (uses.on[i])
+			out[n++] = uses.use[i];
+	pthread_mutex_unlock(&uses.lock);
+	return n;
+}
+
 static void report(struct pad *d)
 {
 	float axes[GP_AXIS_COUNT] = { 0 };
@@ -183,6 +264,13 @@ static void report(struct pad *d)
 	d->l2 = trigger(d, R_L2, d->l2);
 	d->r2 = trigger(d, R_R2, d->r2);
 	buttons |= (d->l2 ? GP_BIT(GP_L2) : 0) | (d->r2 ? GP_BIT(GP_R2) : 0);
+	if (!d->reported || buttons != d->last_buttons || memcmp(axes, d->last_axes, sizeof(axes))) {
+		if (d->reported)
+			note_use(d);
+		d->reported = true;
+		d->last_buttons = buttons;
+		memcpy(d->last_axes, axes, sizeof(axes));
+	}
 	input_report_pad((int)(d - d->p->pad), buttons, axes);
 }
 
@@ -233,6 +321,7 @@ static void detach(struct pad *d)
 	}
 	d->fd = -1;
 	d->on = false;
+	use_set(d, false);
 	input_report_pad((int)(d - d->p->pad), 0, NULL);
 	report_halves(d->p);	/* the other half alone now */
 }
@@ -296,8 +385,8 @@ static void on_readable(int fd, short revents, void *ud)
 	}
 }
 
-/* USB (3) or Bluetooth (5), from sysfs: nothing else is opened */
-static bool external(int node)
+/* Its bus from sysfs: only USB (3) and Bluetooth (5) are opened */
+static unsigned bus_of(int node)
 {
 	char path[64], buf[16];
 	FILE *f;
@@ -306,11 +395,68 @@ static bool external(int node)
 	snprintf(path, sizeof(path), "/sys/class/input/event%d/device/id/bustype", node);
 	f = fopen(path, "re");
 	if (!f)
-		return false;
+		return 0;
 	if (!fgets(buf, sizeof(buf), f) || sscanf(buf, "%x", &bus) != 1)
 		bus = 0;
 	fclose(f);
-	return bus == BUS_USB || bus == BUS_BLUETOOTH;
+	return bus;
+}
+
+/* "aa:bb:cc:dd:ee:ff" in either case, then a line's end: upper case into
+ * out; false: no address */
+static bool bt_addr_norm(const char *s, char out[HAL_BT_ADDR_MAX + 1])
+{
+	static const char hex[] = "0123456789ABCDEF";
+	int i;
+
+	for (i = 0; i < HAL_BT_ADDR_MAX; i++) {
+		char ch = s[i];
+
+		if (i % 3 == 2) {
+			if (ch != ':')
+				return false;
+			out[i] = ':';
+			continue;
+		}
+		if (ch >= 'a' && ch <= 'f')
+			ch = (char)(ch - 'a' + 'A');
+		if (!ch || !strchr(hex, ch))
+			return false;
+		out[i] = ch;
+	}
+	if (s[i] && s[i] != '\n')
+		return false;
+	out[i] = '\0';
+	return true;
+}
+
+bool pad_bt_addr(const char *sysfs, int node, char out[HAL_BT_ADDR_MAX + 1])
+{
+	char path[256], line[128];
+	bool ok = false;
+	FILE *f;
+
+	/* the HID device's: HID_UNIQ= in its uevent */
+	snprintf(path, sizeof(path), "%s/class/input/event%d/device/device/uevent", sysfs, node);
+	f = fopen(path, "re");
+	if (f) {
+		while (!ok && fgets(line, sizeof(line), f))
+			if (!strncmp(line, "HID_UNIQ=", 9))
+				ok = bt_addr_norm(line + 9, out);
+		fclose(f);
+	}
+	if (ok)
+		return true;
+	/* the input device's */
+	snprintf(path, sizeof(path), "%s/class/input/event%d/device/uniq", sysfs, node);
+	f = fopen(path, "re");
+	if (f) {
+		ok = fgets(line, sizeof(line), f) && bt_addr_norm(line, out);
+		fclose(f);
+	}
+	if (!ok)
+		out[0] = '\0';
+	return ok;
 }
 
 /* What a device has: its key, axis and property bits, its axes' ranges
@@ -396,6 +542,7 @@ static bool open_node(struct pads *p, int node)
 	struct input_id id = { 0 };
 	struct pad *d = NULL;
 	char path[32], name[128] = "";
+	unsigned bus;
 	int fd, i;
 
 	for (i = 0; i < INPUT_PADS; i++) {
@@ -404,7 +551,10 @@ static bool open_node(struct pads *p, int node)
 		if (!p->pad[i].on && !d)
 			d = &p->pad[i];
 	}
-	if (!d || !external(node))
+	if (!d)
+		return false;
+	bus = bus_of(node);
+	if (bus != BUS_USB && bus != BUS_BLUETOOTH)
 		return false;
 	snprintf(path, sizeof(path), "/dev/input/event%d", node);
 	fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
@@ -424,6 +574,10 @@ static bool open_node(struct pads *p, int node)
 	d->fd = fd;
 	d->node = node;
 	d->half = half_of(&id, &c);
+	d->bt = bus == BUS_BLUETOOTH;
+	if (d->bt && !pad_bt_addr("/sys", node, d->addr))
+		LOGW(TAG, "event%d: no Bluetooth address (its use counts for every pad's)", node);
+	use_set(d, true);
 	setup(d, &c);
 	ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name);
 	if (ioctl(fd, EVIOCGRAB, 1) < 0)
@@ -433,14 +587,31 @@ static bool open_node(struct pads *p, int node)
 	report(d);
 	report_halves(p);	/* a half: the other one's rail out */
 	report_devices(p);
-	LOGI(TAG, "%s: \"%s\" as pad %d, right stick %s, triggers %s%s", path, name, (int)(d - p->pad),
+	LOGI(TAG, "%s: \"%s\" as pad %d, right stick %s, triggers %s%s%s%s", path, name, (int)(d - p->pad),
 	     !d->axis[R_RX].has ? "none" : d->axis[R_RX].code == ABS_RX ? "RX/RY" : "Z/RZ",
 	     !d->axis[R_L2].has ? "buttons" : d->axis[R_L2].code == ABS_Z ? "Z/RZ" : "brake/gas",
-	     d->half == HALF_LEFT ? ", Joy-Con (L)" : d->half == HALF_RIGHT ? ", Joy-Con (R)" : "");
+	     d->half == HALF_LEFT ? ", Joy-Con (L)" : d->half == HALF_RIGHT ? ", Joy-Con (R)" : "",
+	     d->bt ? ", Bluetooth " : "", d->bt ? (d->addr[0] ? d->addr : "(no address)") : "");
 	return true;
 }
 
 static struct pads test_pads;
+static char test_addr[HAL_BT_ADDR_MAX + 1];
+
+void pad_test_set_addr(const char *addr)
+{
+	snprintf(test_addr, sizeof(test_addr), "%s", addr ? addr : "");
+}
+
+void pad_test_use_step(unsigned ms)
+{
+	use_step = ms;
+}
+
+void pad_test_use_clock(uint64_t (*clock)(void))
+{
+	use_clock = clock ? clock : now_ms;
+}
 
 bool pad_test(int slot, const struct pad_params *params, const uint8_t *keys, const uint8_t *abs,
 	      const uint8_t *props, const struct input_absinfo *absinfo, const struct input_id *id,
@@ -464,6 +635,9 @@ bool pad_test(int slot, const struct pad_params *params, const uint8_t *keys, co
 		return false;
 	d->on = true;
 	d->half = half_of(id, &c);
+	d->bt = id && id->bustype == BUS_BLUETOOTH;
+	memcpy(d->addr, test_addr, sizeof(d->addr));
+	use_set(d, true);
 	setup(d, &c);
 	report(d);
 	report_halves(pp);
