@@ -11,7 +11,8 @@ The settings after the plan's stage B-1 (docs/ARCHITECTURE.md "Сетка
      switches it to that output's own, the first one's comes back with it;
      the volume keys while the screen is open move the row too; Bluetooth's
      auto disconnect: minutes from the file shown as they are, A the next
-     one up (7: 10; above the last: never);
+     one up (7: 10; above the last: never); auto sleep the same (above the
+     last: off);
   3. the mark of a value changed (invariant 10): the frame limit of a game
      moved off its own gets "• " and X ("Reset") in the hints; X takes both
      away; the controls' rows the same;
@@ -190,6 +191,27 @@ for start, shown, acts in ((7, ["7 min", "10 min", "15 min", "30 min", "Never", 
     expect("auto disconnect from %d: A sets %s" % (start, acts), got_acts == acts, "%s" % got_acts)
     expect("auto disconnect from %d: the file keeps %d" % (start, acts[-1]),
            "bt_idle=%d\n" % acts[-1] in files.get("bare_app.conf", ""), "%r" % files.get("bare_app.conf"))
+
+# 2c. auto sleep (Screen), the same rule (off, 3, 5, 10, 30): minutes the
+# settings file has that are none of the choices are shown as they are; A
+# goes to the next one up (7: 10, then round the list; 31, above the last:
+# off), the file keeps it; the row is there with a suspend command only
+SLEEP_SHOWN = re.compile(r"\] D settings: auto sleep: (.*)")
+SLEEP_ACT = re.compile(r"\] D control: action set-auto-sleep (-?\d+)")
+for start, shown, acts in ((7, ["after 7 min", "after 10 min", "after 30 min", "Off", "after 3 min", "after 5 min"],
+                            [10, 30, 0, 3, 5]),
+                           (31, ["after 31 min", "Off"], [0]),
+                           (4, ["after 4 min", "after 5 min"], [5]),
+                           (5, ["after 5 min", "after 10 min"], [10])):
+    log, files = run([("ctl", "open settings"), "down wait:250 down wait:250 right wait:400 down wait:250",
+                      " ".join("a wait:400" for _ in acts)], conf="auto_sleep=%d\n" % start,
+                     extra={"BARE_APP_SUSPEND": "/bin/true"})
+    got_shown = SLEEP_SHOWN.findall(log)
+    got_acts = [int(a) for a in SLEEP_ACT.findall(log)]
+    expect("auto sleep from %d: shown %s" % (start, ", ".join(shown)), got_shown == shown, "%s" % got_shown)
+    expect("auto sleep from %d: A sets %s" % (start, acts), got_acts == acts, "%s" % got_acts)
+    expect("auto sleep from %d: the file keeps %d" % (start, acts[-1]),
+           "auto_sleep=%d\n" % acts[-1] in files.get("bare_app.conf", ""), "%r" % files.get("bare_app.conf"))
 
 # 3. invariant 10: the mark and X
 log, _ = run(["wait:2500 y wait:900 down wait:300", "right wait:400", "x wait:400",

@@ -21,7 +21,9 @@
  *             from other minutes the file has; set with no
  *             adapter too); the adapter itself (its USB maker and
  *             product) (CTX_BT)
- *   Screen    brightness (CTX_DISPLAY), auto sleep
+ *   Screen    brightness (CTX_DISPLAY), auto sleep (off, 3, 5, 10, 30
+ *             minutes: A the next one up, also from other minutes the
+ *             file has)
  *   Sound     one volume: the output heard now's (B1, ctl_audio keeps one
  *             for each and switches them itself; the quick menu and the
  *             volume keys set the same), the output (CTX_AUDIO)
@@ -153,7 +155,9 @@ struct settings {
 #endif
 };
 
-/* Auto sleep: never, then these minutes; A the next */
+/* Auto sleep: never (off), then these minutes, rising; A the next one up,
+ * also from a value the settings file has that is none of them (7: 10);
+ * from the last or above it, off */
 static const int auto_sleep_choices[] = { 0, 3, 5, 10, 30 };
 
 static int auto_sleep_next(int now)
@@ -161,9 +165,9 @@ static int auto_sleep_next(int now)
 	size_t i, n = sizeof(auto_sleep_choices) / sizeof(auto_sleep_choices[0]);
 
 	for (i = 0; i < n; i++)
-		if (auto_sleep_choices[i] == now)
-			return auto_sleep_choices[(i + 1) % n];
-	return 0;
+		if (auto_sleep_choices[i] > now)
+			return auto_sleep_choices[i];
+	return auto_sleep_choices[0];
 }
 
 /* Bluetooth's devices left unused: never, then these minutes, rising; A
@@ -768,10 +772,12 @@ static void update_auto_sleep(struct settings *s, const struct gui_ctx *c)
 	char text[32];
 
 	s->auto_sleep = c->settings.auto_sleep;
-	if (s->auto_sleep > 0)
+	if (s->auto_sleep > 0)	/* any minutes as they are (7 from the file: "7 min") */
 		snprintf(text, sizeof(text), tr(S_AUTO_SLEEP_FMT), s->auto_sleep);
 	else
 		snprintf(text, sizeof(text), "%s", tr(S_OFF));
+	if (strcmp(lv_label_get_text(s->rows[R_AUTO_SLEEP].value), text))
+		LOGD("settings", "auto sleep: %s", text);	/* tests: what the row shows */
 	ui_set_text(s->rows[R_AUTO_SLEEP].value, text);
 }
 
