@@ -148,7 +148,7 @@ add_if(CONFIG_GAME_NATIVE       src/games/native.c src/games/ini.c src/games/ini
 add_if(CONFIG_GAME_BENCH        src/games/bench.c)
 add_if(CONFIG_SCREEN_MEDIA      src/games/media.c)
 add_if(CONFIG_SYSMON            src/services/sysmon.c src/gui/control/ctl_sysmon.c)
-add_if(CONFIG_BLUETOOTH         src/services/bt.c src/gui/control/ctl_bt.c)
+add_if(CONFIG_BLUETOOTH         src/services/bt.c src/services/bt_idle.c src/gui/control/ctl_bt.c)
 add_if(CONFIG_BLUETOOTH_BLUEZ   src/drivers/bt_bluez.c src/drivers/bluealsa.c)
 add_if(CONFIG_AUDIO_ROUTE       src/audio/route.c src/drivers/pcm_alsa.c)
 add_if(CONFIG_SCREEN_FILES      src/services/files.c src/gui/control/ctl_files.c)

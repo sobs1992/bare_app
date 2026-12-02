@@ -21,6 +21,7 @@ enum ev_type {
 	EV_BT_DEVICES,		/* the devices changed: bt_devices() */
 	EV_BT_REQUEST,		/* pairing needs the user, or no longer: bt_request() */
 	EV_BT_DONE,		/* u.bt_done: a pairing or connection asked for ended */
+	EV_BT_IDLE,		/* u.bt_idle: a device left unused was disconnected */
 	EV_COUNT
 };
 
@@ -42,6 +43,9 @@ struct ev {
 			struct hal_bt_audio audio;	/* the headphones the sound goes to */
 		} bt;
 		struct hal_bt_result bt_done;
+		struct {
+			char addr[HAL_BT_ADDR_MAX + 1];
+		} bt_idle;
 	} u;
 };
 

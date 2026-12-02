@@ -15,15 +15,27 @@
  *
  * Headphones the driver has (audio()) are where the games' sound goes
  * (audio/route.h): the route opens them while sound comes.
+ *
+ * And a third: devices left unused are disconnected (bt_idle.h, the
+ * setting's minutes: bt_set_idle_timeout()): a gamepad nothing is pressed
+ * or moved on (drivers/input_pad.c tells), headphones no sound goes to
+ * (the route tells). Looked at every IDLE_CHECK_MS while Bluetooth is on
+ * and has an adapter, never while a device is being paired or connected;
+ * kept up to date with every change of the devices (one that comes back
+ * by itself counts anew). Disconnected as the screen's Disconnect does: it
+ * stays paired and trusted, comes back when it connects itself.
  */
 #include <poll.h>
 #include <string.h>
+#include <time.h>
 
 #include "core/bus.h"
+#include "core/input.h"
 #include "core/log.h"
 #include "core/mainloop.h"
 #include "core/util.h"
 #include "hal/platform.h"
+#include "bt_idle.h"
 #include "services.h"
 #ifdef CONFIG_AUDIO_ROUTE
 #include "audio/route.h"
@@ -35,6 +47,8 @@
  * bluetoothd does counts (it stops by itself too, or refused) */
 #define ASKED_MS 5000
 #define PUMP_MAX 8		/* process() rounds after a call */
+#define IDLE_CHECK_MS 20000	/* devices left unused looked for */
+#define DEVS_MAX 64
 
 static struct {
 	struct mainloop *ml;
@@ -52,7 +66,20 @@ static struct {
 	struct ml_timer *timer;
 	struct ev last;
 	bool have_last;
+	/* devices left unused */
+	struct bt_idle idle;
+	int idle_min;		/* the setting, 0 never */
+	struct ml_timer *idle_timer;
+	uint64_t (*mono)(void), (*boot)(void);	/* the clocks (tests: their own) */
 } bt = { .fd = -1, .enabled = true };
+
+static uint64_t boot_ms(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_BOOTTIME, &ts);
+	return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
+}
 
 static void post(enum ev_type type)
 {
@@ -157,6 +184,8 @@ static void follow_audio(void)
 	post_status();
 }
 
+static void idle_check(bool decide);
+
 static void drop(void)
 {
 	LOGI(TAG, "lost bluetoothd");
@@ -166,6 +195,7 @@ static void drop(void)
 	bt.fd = -1;
 	memset(&bt.st, 0, sizeof(bt.st));
 	bt.discovery_asked = bt.power_asked = false;
+	idle_check(false);	/* none: what comes back counts from then */
 	follow_audio();
 	post_status();
 	post(EV_BT_DEVICES);
@@ -198,6 +228,8 @@ static void handle(uint32_t ev)
 	}
 	if (ev & (HAL_BT_EV_AUDIO | HAL_BT_EV_DEVICES))
 		follow_audio();	/* the headphones' device may have gone */
+	if (ev & (HAL_BT_EV_STATUS | HAL_BT_EV_DEVICES | HAL_BT_EV_AUDIO))
+		idle_check(false);	/* one that came, went, came back */
 }
 
 static void on_fd(int fd, short revents, void *ud)
@@ -232,17 +264,105 @@ static void on_timer(void *ud)
 		try_open();
 }
 
+/* ---- devices left unused ------------------------------------------------ */
+
+static int dev_call(int (*fn)(void *h, const char *addr), const char *addr);
+
+static void idle_check(bool decide)
+{
+	bool look = decide;
+	struct hal_bt_dev devs[DEVS_MAX];
+	struct bt_idle_dev in[BT_IDLE_MAX];
+	char off[BT_IDLE_MAX][HAL_BT_ADDR_MAX + 1];
+	struct pad_use pads[INPUT_PADS];
+	int i, n, k, npads = 0, count;
+	uint64_t heard = 0;
+	struct ev e;
+
+	if (!bt.h || !bt.enabled || !bt.st.adapter || !bt.st.powered || !bt.idle_min) {
+		bt_idle_reset(&bt.idle);	/* counted anew from when it is on */
+		return;
+	}
+	n = bt.ops->devices(bt.h, devs, DEVS_MAX);
+	for (i = 0; i < n; i++)
+		if (devs[i].busy == HAL_BT_PAIRING || devs[i].busy == HAL_BT_CONNECTING)
+			decide = false;		/* not while a device is paired or connected */
+#ifdef CONFIG_INPUT_PAD
+	npads = input_pad_bt_use(pads, INPUT_PADS);
+#endif
+#ifdef CONFIG_AUDIO_ROUTE
+	if (bt.audio.present)
+		heard = route_headphones_heard();
+#endif
+	k = bt_idle_devs(devs, n, pads, npads, bt.audio.present ? bt.audio.addr : NULL, heard, in, BT_IDLE_MAX);
+	if (look)	/* -v: what the look saw */
+		for (i = 0; i < npads + k; i++) {
+			const char *addr = i < npads ? pads[i].addr : in[i - npads].addr;
+			uint64_t used = i < npads ? pads[i].used_ms : in[i - npads].used_ms;
+
+			LOGD(TAG, "%s %s: used %lld s ago", i < npads ? "pad node" : "device", addr[0] ? addr : "(no address)",
+			     used ? ((long long)bt.mono() - (long long)used) / 1000 : -1LL);
+		}
+	count = bt_idle_step(&bt.idle, in, k, decide, bt.mono(), bt.boot(), off, BT_IDLE_MAX);
+	for (i = 0; i < count; i++) {
+		LOGI(TAG, "%s: unused for %d min, disconnecting", off[i], bt.idle_min);
+		if (dev_call(bt.ops->disconnect, off[i]) < 0) {
+			LOGW(TAG, "%s: disconnect refused", off[i]);
+			continue;
+		}
+		memset(&e, 0, sizeof(e));
+		e.type = EV_BT_IDLE;
+		memcpy(e.u.bt_idle.addr, off[i], sizeof(e.u.bt_idle.addr));
+		bus_post(&e);
+	}
+}
+
+static void on_idle_timer(void *ud)
+{
+	(void)ud;
+	idle_check(true);
+}
+
+void bt_set_idle_timeout(int minutes)
+{
+	bt.idle_min = minutes > 0 ? minutes : 0;
+	if (!bt.mono)
+		bt.mono = now_ms;
+	bt_idle_set_timeout(&bt.idle, (uint64_t)bt.idle_min * 60000, bt.mono());
+	if (bt.idle_min)
+		LOGI(TAG, "unused devices: disconnected after %d min", bt.idle_min);
+	else
+		LOGI(TAG, "unused devices: never disconnected");
+	idle_check(false);	/* the ones connected now count from here */
+}
+
+void bt_service_test_clocks(uint64_t (*mono)(void), uint64_t (*boot)(void))
+{
+	bt.mono = mono ? mono : now_ms;
+	bt.boot = boot ? boot : boot_ms;
+}
+
+void bt_service_idle_check(void)
+{
+	idle_check(true);
+}
+
 int bt_service_start(struct mainloop *ml, const struct platform *pf)
 {
 	bt.ml = ml;
 	bt.ops = pf->bt.ops;
 	bt.params = pf->bt.params;
 	bt.have_last = false;
+	if (!bt.mono)
+		bt.mono = now_ms;
+	if (!bt.boot)
+		bt.boot = boot_ms;
 	if (!bt.ops)
 		return 0;
 	/* the first try runs in the loop, after control has set bt_set_enabled() */
 	bt.timer = mainloop_add_timer(ml, 0, RETRY_MS, on_timer, NULL);
-	return bt.timer ? 0 : -1;
+	bt.idle_timer = mainloop_add_timer(ml, IDLE_CHECK_MS, IDLE_CHECK_MS, on_idle_timer, NULL);
+	return bt.timer && bt.idle_timer ? 0 : -1;
 }
 
 void bt_service_stop(void)
@@ -250,6 +370,8 @@ void bt_service_stop(void)
 	if (!bt.ops)
 		return;
 	mainloop_timer_cancel(bt.ml, bt.timer);
+	mainloop_timer_cancel(bt.ml, bt.idle_timer);
+	bt_idle_reset(&bt.idle);
 	if (bt.h) {
 		if (bt.discovery_asked)
 			discover(false);
@@ -262,6 +384,7 @@ void bt_service_stop(void)
 	follow_audio();		/* none */
 	bt.ops = NULL;
 	bt.timer = NULL;
+	bt.idle_timer = NULL;
 }
 
 bool bt_available(void)
@@ -279,6 +402,7 @@ void bt_set_enabled(bool on)
 	follow();
 	follow_audio();
 	drain();
+	idle_check(false);	/* off: forgotten; on: counted from now */
 }
 
 void bt_set_discovery(bool on)
