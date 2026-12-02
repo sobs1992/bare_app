@@ -18,7 +18,8 @@
  *
  * And a third: devices left unused are disconnected (bt_idle.h, the
  * setting's minutes: bt_set_idle_timeout()): a gamepad nothing is pressed
- * or moved on (drivers/input_pad.c tells), headphones no sound goes to
+ * or moved on (drivers/input_pad.c tells; one it has no node of is left
+ * alone: its use is not seen), headphones no sound goes to
  * (the route tells). Looked at every IDLE_CHECK_MS while Bluetooth is on
  * and has an adapter, never while a device is being paired or connected;
  * kept up to date with every change of the devices (one that comes back

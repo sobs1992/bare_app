@@ -26,7 +26,8 @@
  * gives it (test_idle_devs), the pads' use and address (test_pad_use,
  * test_pad_bt_addr), and the whole through ctl_bt and the service with the
  * fake driver and clocks (test_idle_service): a pad left alone goes at the
- * timeout, one used, headphones playing never; a keyboard never; "never",
+ * timeout, one used, headphones playing never; a gamepad whose use is not
+ * seen (no pad node) never; a keyboard never; "never",
  * a change on the way, Bluetooth off or unpowered, a device being
  * connected, a sleep, a gap, a device back by itself, bluetoothd lost: no
  * disconnect at once; the setting kept in the settings file.
@@ -1993,10 +1994,12 @@ static void test_idle_rule(void)
 
 /*
  * What the service gives the rule (bt_idle_devs): connected only; a
- * keyboard and a mouse never, a pad's nodes in them or not; a gamepad by
- * its kind (no nodes: never used) or any device with a pad node of its
- * address (either case), used when its node was; a node whose address is
- * not known is every gamepad's use; headphones (an A2DP sink) used when
+ * keyboard and a mouse never, a pad's nodes in them or not; a pad only
+ * while its use is seen: any device with a pad node of its address
+ * (either case), used when its node was; a node whose address is not
+ * known is every gamepad's (by kind) use; a gamepad by kind without such
+ * a node (another's address only, or none at all) is left alone, by its
+ * sound alone if it is headphones too; headphones (an A2DP sink) used when
  * the sound went to them, if they are the ones it goes to
  */
 static void test_idle_devs(void)
@@ -2026,31 +2029,47 @@ static void test_idle_devs(void)
 	for (int i = 0; i < 7; i++)
 		devs[i].connected = true;
 	devs[1].busy = HAL_BT_CONNECTING;
+	devs[2].busy = HAL_BT_DISCONNECTING;
 	snprintf(pads[0].addr, sizeof(pads[0].addr), "E4:17:D8:00:00:01");
 	pads[0].used_ms = 500;
 	snprintf(pads[1].addr, sizeof(pads[1].addr), "98:b6:e9:00:00:04");
 	pads[1].used_ms = 700;
 	snprintf(pads[2].addr, sizeof(pads[2].addr), "34:88:5D:00:00:03");
 	pads[2].used_ms = 900;
+	/* the gamepad without a node of its own (only others' addresses): none */
 	n = bt_idle_devs(devs, 7, pads, 3, "ac:d6:18:00:00:09", 1200, out, 8);
-	CHECK(n == 4);
+	CHECK(n == 3);
 	CHECK(!strcmp(out[0].addr, "E4:17:D8:00:00:01") && out[0].what == BT_IDLE_PAD && out[0].used_ms == 500 &&
 	      !out[0].busy);
-	CHECK(!strcmp(out[1].addr, "E4:17:D8:00:00:02") && out[1].what == BT_IDLE_PAD && out[1].used_ms == 0 &&
+	CHECK(!strcmp(out[1].addr, "98:B6:E9:00:00:04") && out[1].what == BT_IDLE_PAD && out[1].used_ms == 700 &&
 	      out[1].busy);
-	CHECK(!strcmp(out[2].addr, "98:B6:E9:00:00:04") && out[2].what == BT_IDLE_PAD && out[2].used_ms == 700);
-	CHECK(!strcmp(out[3].addr, IHP) && out[3].what == BT_IDLE_AUDIO && out[3].used_ms == 1200);
+	CHECK(!strcmp(out[2].addr, IHP) && out[2].what == BT_IDLE_AUDIO && out[2].used_ms == 1200);
 	/* the sound goes to others: the headphones are not used */
 	n = bt_idle_devs(devs, 7, pads, 3, "AC:D6:18:00:00:0A", 1200, out, 8);
-	CHECK(n == 4 && out[3].used_ms == 0);
+	CHECK(n == 3 && out[2].used_ms == 0);
 	n = bt_idle_devs(devs, 7, pads, 3, NULL, 1200, out, 8);
-	CHECK(n == 4 && out[3].used_ms == 0);
-	/* a node without an address: every gamepad's use, not the headphones' */
+	CHECK(n == 3 && out[2].used_ms == 0);
+	/* no pad node at all (a build without input_pad, every pad past its
+	 * slots): no pad, gamepads by kind or not; the headphones still */
+	n = bt_idle_devs(devs, 7, pads, 0, IHP, 1200, out, 8);
+	CHECK(n == 1 && !strcmp(out[0].addr, IHP) && out[0].what == BT_IDLE_AUDIO);
+	/* a gamepad that is headphones too, no node: by its sound alone */
+	devs[1].audio = true;
+	n = bt_idle_devs(devs, 7, pads, 3, "e4:17:d8:00:00:02", 1500, out, 8);
+	CHECK(n == 4 && !strcmp(out[1].addr, "E4:17:D8:00:00:02") && out[1].what == BT_IDLE_AUDIO &&
+	      out[1].used_ms == 1500 && out[1].busy);
+	n = bt_idle_devs(devs, 7, pads, 3, IHP, 1500, out, 8);
+	CHECK(n == 4 && out[1].what == BT_IDLE_AUDIO && out[1].used_ms == 0);
+	devs[1].audio = false;
+	/* a node without an address: every gamepad's (by kind) use, the one
+	 * without a node of its own a pad by it; not the "other" device whose
+	 * node it was, not the headphones' */
 	pads[1].addr[0] = '\0';
 	n = bt_idle_devs(devs, 7, pads, 3, NULL, 0, out, 8);
 	CHECK(n == 3);
-	CHECK(out[0].used_ms == 700 && out[1].used_ms == 700 && out[2].what == BT_IDLE_AUDIO &&
-	      out[2].used_ms == 0);
+	CHECK(!strcmp(out[0].addr, "E4:17:D8:00:00:01") && out[0].what == BT_IDLE_PAD && out[0].used_ms == 700);
+	CHECK(!strcmp(out[1].addr, "E4:17:D8:00:00:02") && out[1].what == BT_IDLE_PAD && out[1].used_ms == 700);
+	CHECK(!strcmp(out[2].addr, IHP) && out[2].what == BT_IDLE_AUDIO && out[2].used_ms == 0);
 	/* not connected: none */
 	for (int i = 0; i < 7; i++)
 		devs[i].connected = false;
@@ -2230,11 +2249,33 @@ static uint8_t ipad_keys[KEY_MAX / 8 + 1], ipad_abs[ABS_MAX / 8 + 1], ipad_props
 static struct input_absinfo ipad_ai[ABS_CNT];
 static const struct input_id ipad_id = { BUS_BLUETOOTH, 0x045e, 0x0b13, 0 };
 
+/* The pad's node opens (input_pad, slot 0) with the address addr, on
+ * the test's clock: its use from now */
+static void ipad_open(const char *addr)
+{
+	pad_test_use_clock(f_mono);
+	pad_test_use_step(0);
+	pad_test_set_addr(addr);
+	trigger_pad_caps(1, ipad_keys, ipad_abs, ipad_ai);
+	CHECK(pad_test(0, NULL, ipad_keys, ipad_abs, ipad_props, ipad_ai, &ipad_id, NULL, 0));
+}
+
+/* ...and goes */
+static void ipad_gone(void)
+{
+	pad_test_gone(0);
+	pad_test_set_addr(NULL);
+	pad_test_use_step(1000);
+	pad_test_use_clock(NULL);
+}
+
 /*
  * Through the service's and ctl_bt's real entries: the setting (5 min) is
  * kept in the settings file and read back at the next start; a gamepad
- * left alone is disconnected at 5:00 (the driver's Disconnect: still
- * paired), once, with a toast "disconnected: idle" and its name; the
+ * whose use is not seen (no pad node of its address) never, for an hour;
+ * once its node is open, left alone it is disconnected at 5:00 (the
+ * driver's Disconnect: still paired), once, with a toast "disconnected:
+ * idle" and its name; back by itself, nothing until its node opens; the
  * keyboard beside it never; "never" disconnects nothing for an hour;
  * nothing while Bluetooth is off; nothing while another device is being
  * connected (then at the next look); waking up after an hour asleep
@@ -2249,8 +2290,14 @@ static void i_start(void)
 	snap();
 	CHECK(c.bt.idle_min == 5 && c.bt.available && c.bt.connected == 2);
 	CHECK_NOTES("");
-	/* the pad at 5:00, not before; the keyboard never */
-	CHECK(idle_until(10 * MIN_MS) == 5 * MIN_MS);
+	/* a gamepad input_pad has no node of (its slots all taken, a game
+	 * reads it itself): its use is not seen, it stays */
+	CHECK(idle_until(60 * MIN_MS) == 60 * MIN_MS);
+	CHECK_LOG("");
+	/* its node opens: a pad from the next look (nothing tells the service
+	 * of a node), at 5:00 from it, not before; the keyboard never */
+	ipad_open(PAD);
+	CHECK(idle_until(10 * MIN_MS) == 5 * MIN_MS + 20000);
 	CHECK_LOG("disconnect");
 	CHECK(fk.devs[0].busy == HAL_BT_DISCONNECTING && fk.devs[1].busy == HAL_BT_IDLE);
 }
@@ -2261,6 +2308,7 @@ static void i_gone(void)
 	CHECK_NOTES(want);
 	fk.devs[0].busy = HAL_BT_IDLE;		/* bluetoothd did it: still paired */
 	fk.devs[0].connected = false;
+	ipad_gone();				/* its node with it */
 	fk_raise(HAL_BT_EV_DEVICES);
 }
 
@@ -2278,6 +2326,11 @@ static void i_counted(void)
 {
 	snprintf(want, sizeof(want), "%d:1:Pad", NOTIFY_BT_CONNECTED);	/* as any that comes by itself */
 	CHECK_NOTES(want);
+	/* its node not open yet: no pad, looked at however long */
+	CHECK(idle_until(10 * MIN_MS) == 10 * MIN_MS);
+	CHECK_LOG("");
+	/* it opens */
+	ipad_open(PAD);
 	fmono += 4 * MIN_MS;			/* no look for 4 minutes: a gap... */
 	fboot += 4 * MIN_MS;
 	bt_service_idle_check();		/* ...counted anew from here */
@@ -2381,6 +2434,7 @@ static void i_lost(void)
 	CHECK(idle_until(10 * MIN_MS) == 5 * MIN_MS);
 	fk.devs[0].busy = HAL_BT_IDLE;
 	fk.devs[0].connected = false;		/* the pad off, headphones come */
+	ipad_gone();
 	dev_set(2, IHP, "Phones", true, true);
 	fk.devs[2].kind = HAL_BT_HEADPHONES;
 	fk.devs[2].audio = true;
@@ -2427,11 +2481,7 @@ static void i_pad(void)
 	CHECK(idle_until(20 * MIN_MS) == 20 * MIN_MS);
 	CHECK_LOG("");
 	/* its node opens (lower case, as bluez writes HID_UNIQ): from then */
-	pad_test_use_clock(f_mono);
-	pad_test_use_step(0);
-	pad_test_set_addr("e4:17:d8:00:00:01");
-	trigger_pad_caps(1, ipad_keys, ipad_abs, ipad_ai);
-	CHECK(pad_test(0, NULL, ipad_keys, ipad_abs, ipad_props, ipad_ai, &ipad_id, NULL, 0));
+	ipad_open("e4:17:d8:00:00:01");
 	CHECK(idle_until(4 * MIN_MS + 40000) == 4 * MIN_MS + 40000);
 	/* a press at 4:40: 5 minutes from it */
 	pad_set(0, EV_KEY, BTN_SOUTH, 1);
@@ -2441,10 +2491,7 @@ static void i_pad(void)
 	CHECK(idle_until(4 * MIN_MS + 40000) == 4 * MIN_MS + 40000);
 	pad_set(0, EV_ABS, ABS_X, 1500);
 	CHECK(idle_until(10 * MIN_MS) == 20000);
-	pad_test_gone(0);
-	pad_test_set_addr(NULL);
-	pad_test_use_step(1000);
-	pad_test_use_clock(NULL);
+	ipad_gone();
 }
 
 static void i_end(void)

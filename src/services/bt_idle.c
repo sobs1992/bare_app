@@ -41,7 +41,11 @@ int bt_idle_devs(const struct hal_bt_dev *devs, int n, const struct pad_use *pad
 		 const char *audio_addr, uint64_t heard_ms, struct bt_idle_dev *out, int max)
 {
 	int i, j, k = 0;
+	bool anon = false;	/* a pad node whose address is not known */
 
+	for (j = 0; j < npads; j++)
+		if (!pads[j].addr[0])
+			anon = true;
 	for (i = 0; i < n && k < max; i++) {
 		const struct hal_bt_dev *d = &devs[i];
 		struct bt_idle_dev *o = &out[k];
@@ -49,10 +53,14 @@ int bt_idle_devs(const struct hal_bt_dev *devs, int n, const struct pad_use *pad
 		if (!d->connected || !d->addr[0] || d->kind == HAL_BT_KEYBOARD || d->kind == HAL_BT_MOUSE)
 			continue;
 		memset(o, 0, sizeof(*o));
+		/* a pad only while its use is seen: a node of its address, or of
+		 * none known (a gamepad by its kind may be it). A gamepad without
+		 * one (no slot left, a game reads its evdev itself, the node not
+		 * open yet) is no pad: nobody knows whether it is used */
 		for (j = 0; j < npads; j++)
 			if (!strcasecmp(pads[j].addr, d->addr))
 				o->what |= BT_IDLE_PAD;
-		if (d->kind == HAL_BT_GAMEPAD)
+		if (d->kind == HAL_BT_GAMEPAD && anon)
 			o->what |= BT_IDLE_PAD;
 		if (o->what & BT_IDLE_PAD)
 			for (j = 0; j < npads; j++)

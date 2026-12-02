@@ -1,6 +1,7 @@
 /*
  * Bluetooth devices left unused are disconnected (services/bt.c drives it,
- * the setting bt_idle says after how long): a pad nobody touches, headphones
+ * the setting bt_idle says after how long): a pad nobody touches (one whose
+ * use input_pad sees; another is left alone), headphones
  * nothing plays to. The rule alone, without the driver and the clocks: the
  * control thread calls bt_idle_step() with what is connected now and when
  * each was last used, it says which to disconnect.
@@ -32,7 +33,7 @@
 #define BT_IDLE_SLEPT_MS 2000		/* the boot clock ahead by this much: slept */
 
 /* What a device is to the timeout */
-#define BT_IDLE_PAD (1u << 0)		/* a gamepad (its kind, or input_pad has its nodes) */
+#define BT_IDLE_PAD (1u << 0)		/* a gamepad whose use input_pad sees */
 #define BT_IDLE_AUDIO (1u << 1)		/* headphones, a speaker (an A2DP sink) */
 
 struct bt_idle_dev {
@@ -58,11 +59,15 @@ void bt_idle_init(struct bt_idle *s);
  * What bt_idle_step() takes, from what bluetoothd has (devs), the pads open
  * on Bluetooth (input_pad_bt_use()), the headphones the sound goes to
  * (audio_addr, NULL or "" none) and when it last went there (heard_ms):
- * a connected device that is no keyboard nor mouse, a gamepad (its kind,
- * or a pad open has its address: its use is theirs, and the use of a pad
- * whose address is not known is every gamepad's), headphones (an A2DP
- * sink: the sound's when it is the one it goes to). Addresses in either
- * case, out's upper case. Returns the count
+ * a connected device that is no keyboard nor mouse, a gamepad whose use
+ * is seen (a pad open has its address: its use is theirs; a pad open whose
+ * address is not known: its use is every gamepad's by kind), headphones
+ * (an A2DP sink: the sound's when it is the one it goes to). A gamepad by
+ * kind with no pad open of its address nor of an unknown one is left alone
+ * (its use is not seen: a pad past input_pad's slots, one a game reads
+ * itself, its node not open yet); if it is headphones too, the sound
+ * alone counts.
+ * Addresses in either case, out's upper case. Returns the count
  */
 int bt_idle_devs(const struct hal_bt_dev *devs, int n, const struct pad_use *pads, int npads,
 		 const char *audio_addr, uint64_t heard_ms, struct bt_idle_dev *out, int max);
