@@ -9,7 +9,9 @@ The settings after the plan's stage B-1 (docs/ARCHITECTURE.md "Сетка
   2. one volume (B1): the Sound row shows the volume of the output heard
      now; the output chosen by hand (A on "Output": speaker, headphones)
      switches it to that output's own, the first one's comes back with it;
-     the volume keys while the screen is open move the row too;
+     the volume keys while the screen is open move the row too; Bluetooth's
+     auto disconnect: minutes from the file shown as they are, A the next
+     one up (7: 10; above the last: never);
   3. the mark of a value changed (invariant 10): the frame limit of a game
      moved off its own gets "• " and X ("Reset") in the hints; X takes both
      away; the controls' rows the same;
@@ -68,10 +70,13 @@ def script_ms(words):
     return ms
 
 
-def run(steps, games=False, home_files=None, pf="pc-mem", extra=None):
+def run(steps, games=False, home_files=None, pf="pc-mem", extra=None, conf=None):
     shutil.rmtree(WORK, ignore_errors=True)
     home = os.path.join(WORK, "home")
     os.makedirs(home)
+    if conf is not None:	# the settings file it starts with
+        with open(os.path.join(WORK, "bare_app.conf"), "w") as f:
+            f.write(conf)
     for name, data in (home_files or {}).items():
         with open(os.path.join(home, name), "wb") as f:
             f.write(data)
@@ -121,6 +126,9 @@ def run(steps, games=False, home_files=None, pf="pc-mem", extra=None):
     for name in (home_files or {}):
         with open(os.path.join(home, name), "rb") as f:
             files[name] = f.read()
+    if conf is not None and os.path.exists(env["BARE_APP_CONFIG"]):
+        with open(env["BARE_APP_CONFIG"]) as f:
+            files["bare_app.conf"] = f.read()
     with open(logpath, errors="replace") as f:
         text = f.read()
     ALL_FOOTERS.extend(re.findall(r"\] D footer: (.*)", text))
@@ -165,6 +173,23 @@ if len(speaker) >= 3 and phones:
            phones[0] != first + 10 or phones[-1] == phones[0] - 5, "%s" % vols)
     expect("B1: back to the speaker: its own again, then the key's +5",
            speaker[-1] == first + 15, "speaker levels %s" % speaker)
+
+# 2b. Bluetooth's auto disconnect: minutes the settings file has that are
+# none of the choices are shown as they are; A goes to the next one up (7:
+# 10, then round the list; 31, above the last: never), the file keeps it
+IDLE_SHOWN = re.compile(r"\] D settings: auto disconnect: (.*)")
+IDLE_ACT = re.compile(r"\] D control: action set-bt-idle (-?\d+)")
+for start, shown, acts in ((7, ["7 min", "10 min", "15 min", "30 min", "Never", "5 min"], [10, 15, 30, 0, 5]),
+                           (31, ["31 min", "Never"], [0]),
+                           (10, ["10 min", "15 min"], [15])):
+    log, files = run([("ctl", "open settings"), "down wait:250 right wait:400 down wait:250",
+                      " ".join("a wait:400" for _ in acts)], conf="bt_idle=%d\n" % start)
+    got_shown = IDLE_SHOWN.findall(log)
+    got_acts = [int(a) for a in IDLE_ACT.findall(log)]
+    expect("auto disconnect from %d: shown %s" % (start, ", ".join(shown)), got_shown == shown, "%s" % got_shown)
+    expect("auto disconnect from %d: A sets %s" % (start, acts), got_acts == acts, "%s" % got_acts)
+    expect("auto disconnect from %d: the file keeps %d" % (start, acts[-1]),
+           "bt_idle=%d\n" % acts[-1] in files.get("bare_app.conf", ""), "%r" % files.get("bare_app.conf"))
 
 # 3. invariant 10: the mark and X
 log, _ = run(["wait:2500 y wait:900 down wait:300", "right wait:400", "x wait:400",

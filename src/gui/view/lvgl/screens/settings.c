@@ -17,7 +17,8 @@
  *             its address and viewers (CONFIG_STREAM); the address (CTX_WIFI)
  *   Bluetooth on, off, what is connected: opens the Bluetooth screen; after
  *             how long a pad or headphones left unused are disconnected
- *             (never, 5, 10, 15, 30 minutes: A the next; set with no
+ *             (never, 5, 10, 15, 30 minutes: A the next one up, also
+ *             from other minutes the file has; set with no
  *             adapter too); the adapter itself (its USB maker and
  *             product) (CTX_BT)
  *   Screen    brightness (CTX_DISPLAY), auto sleep
@@ -165,7 +166,9 @@ static int auto_sleep_next(int now)
 	return 0;
 }
 
-/* Bluetooth's devices left unused: never, then these minutes; A the next */
+/* Bluetooth's devices left unused: never, then these minutes, rising; A
+ * the next one up, also from a value the settings file has that is none of
+ * them (7: 10); from the last or above it, never */
 static const int bt_idle_choices[] = { 0, 5, 10, 15, 30 };
 
 static int bt_idle_next(int now)
@@ -173,8 +176,8 @@ static int bt_idle_next(int now)
 	size_t i, n = sizeof(bt_idle_choices) / sizeof(bt_idle_choices[0]);
 
 	for (i = 0; i < n; i++)
-		if (bt_idle_choices[i] == now)
-			return bt_idle_choices[(i + 1) % n];
+		if (bt_idle_choices[i] > now)
+			return bt_idle_choices[i];
 	return bt_idle_choices[0];
 }
 
@@ -1203,10 +1206,12 @@ static void update_bluetooth(struct settings *s, const struct gui_ctx *c)
 	lv_obj_set_hidden(s->rows[R_BT_ADAPTER].obj, !there || !c->bt.model[0]);
 	ui_set_text(s->rows[R_BT_ADAPTER].value, c->bt.model);
 	s->bt_idle = c->bt.idle_min;
-	if (s->bt_idle > 0)
+	if (s->bt_idle > 0)	/* any minutes as they are (7 from the file: "7 min") */
 		snprintf(buf, sizeof(buf), tr(S_BT_IDLE_FMT), s->bt_idle);
 	else
 		snprintf(buf, sizeof(buf), "%s", tr(S_NEVER));
+	if (strcmp(lv_label_get_text(s->rows[R_BT_IDLE].value), buf))
+		LOGD("settings", "auto disconnect: %s", buf);	/* tests: what the row shows */
 	ui_set_text(s->rows[R_BT_IDLE].value, buf);
 }
 #endif
