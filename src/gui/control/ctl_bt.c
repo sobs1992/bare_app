@@ -10,7 +10,7 @@
  * cancelled is not reported as refused. A device the service disconnected
  * for being left unused (EV_BT_IDLE) gets one of its own.
  *
- * The minutes a pad or headphones may stay unused (the setting bt_idle,
+ * The minutes a pad may stay unused (the setting bt_idle,
  * BT_IDLE_DEFAULT; 0 never) go to the service at start and when changed.
  */
 #include <stdio.h>

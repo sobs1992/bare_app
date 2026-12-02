@@ -79,7 +79,7 @@ int bt_disconnect(const char *addr);
 int bt_forget(const char *addr);
 int bt_answer(bool yes);
 /* Devices left unused this many minutes are disconnected (0: never): a
- * gamepad nothing is pressed on, headphones nothing plays to (bt_idle.h);
+ * gamepad nothing is pressed on; headphones never (bt_idle.h);
  * EV_BT_IDLE for each. Kept, applied at once */
 void bt_set_idle_timeout(int minutes);
 /* Tests: the clocks it reads (CLOCK_MONOTONIC and CLOCK_BOOTTIME ms; NULL:

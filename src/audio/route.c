@@ -75,7 +75,6 @@ static struct {
 	char hp_path[128];
 	int hp_rate, hp_channels;
 	unsigned hp_seq;	/* changes with every route_set_headphones() */
-	atomic_uint_least64_t hp_heard;	/* now_ms() of the last sound to them, 0 none */
 	atomic_int volume;
 } rt = { .lock = PTHREAD_MUTEX_INITIALIZER, .cb_lock = PTHREAD_MUTEX_INITIALIZER, .status_fd = -1,
 	 .volume = 100 };
@@ -335,12 +334,8 @@ static void out_write(struct out *o, const int16_t *buf, int n)
 	if (path[0] && open && o->hp_pcm < 0 && (o->hp_failed_seq != seq || now_ms() >= o->hp_retry))
 		hp_open(o, open, path, rate, channels, seq);
 	if (o->hp_pcm >= 0) {
-		if (hp_write(o, buf, n) == 0) {
-			/* the headphones are in use (services/bt.c: not idle) */
-			if (o->hp_seq == seq)
-				atomic_store(&rt.hp_heard, now_ms());
+		if (hp_write(o, buf, n) == 0)
 			return;
-		}
 		LOGI(TAG, "headphones gone");
 		hp_close(o);
 		o->hp_failed_seq = seq;
@@ -521,20 +516,9 @@ void route_set_headphones(route_opener open, const char *path, int rate, int cha
 		rt.hp_rate = ok ? rate : 0;
 		rt.hp_channels = ok ? channels : 0;
 		rt.hp_seq++;
-		atomic_store(&rt.hp_heard, 0);	/* of others */
 		LOGI(TAG, "headphones: %s", ok ? path : "none");
 	}
 	pthread_mutex_unlock(&rt.lock);
-}
-
-uint64_t route_headphones_heard(void)
-{
-	return atomic_load(&rt.hp_heard);
-}
-
-void route_test_heard(uint64_t ms)
-{
-	atomic_store(&rt.hp_heard, ms);
 }
 
 void route_set_volume(int percent)

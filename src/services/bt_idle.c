@@ -38,7 +38,7 @@ void bt_idle_reset(struct bt_idle *s)
 }
 
 int bt_idle_devs(const struct hal_bt_dev *devs, int n, const struct pad_use *pads, int npads,
-		 const char *audio_addr, uint64_t heard_ms, struct bt_idle_dev *out, int max)
+		 struct bt_idle_dev *out, int max)
 {
 	int i, j, k = 0;
 	bool anon = false;	/* a pad node whose address is not known */
@@ -66,11 +66,8 @@ int bt_idle_devs(const struct hal_bt_dev *devs, int n, const struct pad_use *pad
 			for (j = 0; j < npads; j++)
 				if ((!pads[j].addr[0] || !strcasecmp(pads[j].addr, d->addr)) && pads[j].used_ms > o->used_ms)
 					o->used_ms = pads[j].used_ms;
-		if (d->audio) {
-			o->what |= BT_IDLE_AUDIO;
-			if (audio_addr && !strcasecmp(audio_addr, d->addr) && heard_ms > o->used_ms)
-				o->used_ms = heard_ms;
-		}
+		/* headphones (d->audio) are no pad: left alone, they would not
+		 * come back by themselves */
 		if (!o->what)
 			continue;
 		for (j = 0; j < HAL_BT_ADDR_MAX && d->addr[j]; j++)

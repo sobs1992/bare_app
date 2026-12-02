@@ -16,9 +16,9 @@
  *   Wi-Fi     the network: opens the Wi-Fi screen; the stream on or off,
  *             its address and viewers (CONFIG_STREAM); the address (CTX_WIFI)
  *   Bluetooth on, off, what is connected: opens the Bluetooth screen; after
- *             how long a pad or headphones left unused are disconnected
- *             (never, 5, 10, 15, 30 minutes: A the next one up, also
- *             from other minutes the file has; set with no
+ *             how long a pad left unused is disconnected, headphones
+ *             never (never, 5, 10, 15, 30 minutes: A the next one up,
+ *             also from other minutes the file has; set with no
  *             adapter too); the adapter itself (its USB maker and
  *             product) (CTX_BT)
  *   Screen    brightness (CTX_DISPLAY), auto sleep (off, 3, 5, 10, 30

@@ -1,10 +1,12 @@
 /*
  * Bluetooth devices left unused are disconnected (services/bt.c drives it,
  * the setting bt_idle says after how long): a pad nobody touches (one whose
- * use input_pad sees; another is left alone), headphones
- * nothing plays to. The rule alone, without the driver and the clocks: the
- * control thread calls bt_idle_step() with what is connected now and when
- * each was last used, it says which to disconnect.
+ * use input_pad sees; another is left alone). Headphones never: true
+ * wireless ones do not come back by themselves once the host has
+ * disconnected them (they call it only when their case opens), so put in
+ * the ears they would stay silent. The rule alone, without the driver and
+ * the clocks: the control thread calls bt_idle_step() with what is
+ * connected now and when each was last used, it says which to disconnect.
  *
  * A device counts from the latest of: when it was first seen connected (it
  * connected, or came back by itself: a new count), when it was last used,
@@ -34,11 +36,10 @@
 
 /* What a device is to the timeout */
 #define BT_IDLE_PAD (1u << 0)		/* a gamepad whose use input_pad sees */
-#define BT_IDLE_AUDIO (1u << 1)		/* headphones, a speaker (an A2DP sink) */
 
 struct bt_idle_dev {
 	char addr[HAL_BT_ADDR_MAX + 1];
-	unsigned what;		/* BT_IDLE_*; 0: never disconnected (a keyboard, a mouse...) */
+	unsigned what;		/* BT_IDLE_*; 0: never disconnected (headphones, a keyboard...) */
 	bool busy;		/* paired, connected or disconnected on request now */
 	uint64_t used_ms;	/* monotonic ms of its last use, 0 none seen */
 };
@@ -56,21 +57,19 @@ struct bt_idle {
 
 void bt_idle_init(struct bt_idle *s);
 /*
- * What bt_idle_step() takes, from what bluetoothd has (devs), the pads open
- * on Bluetooth (input_pad_bt_use()), the headphones the sound goes to
- * (audio_addr, NULL or "" none) and when it last went there (heard_ms):
- * a connected device that is no keyboard nor mouse, a gamepad whose use
- * is seen (a pad open has its address: its use is theirs; a pad open whose
- * address is not known: its use is every gamepad's by kind), headphones
- * (an A2DP sink: the sound's when it is the one it goes to). A gamepad by
- * kind with no pad open of its address nor of an unknown one is left alone
- * (its use is not seen: a pad past input_pad's slots, one a game reads
- * itself, its node not open yet); if it is headphones too, the sound
- * alone counts.
+ * What bt_idle_step() takes, from what bluetoothd has (devs) and the pads
+ * open on Bluetooth (input_pad_bt_use()): a connected device that is no
+ * keyboard nor mouse and a gamepad whose use is seen (a pad open has its
+ * address: its use is theirs; a pad open whose address is not known: its
+ * use is every gamepad's by kind). A gamepad by kind with no pad open of
+ * its address nor of an unknown one is left alone (its use is not seen: a
+ * pad past input_pad's slots, one a game reads itself, its node not open
+ * yet). Headphones (an A2DP sink) are no pad and left alone; a pad that
+ * is headphones too goes by its pad's use alone, the sound does not count.
  * Addresses in either case, out's upper case. Returns the count
  */
 int bt_idle_devs(const struct hal_bt_dev *devs, int n, const struct pad_use *pads, int npads,
-		 const char *audio_addr, uint64_t heard_ms, struct bt_idle_dev *out, int max);
+		 struct bt_idle_dev *out, int max);
 
 /* The timeout (0: never; nothing is kept then). A change counts every
  * device anew from mono */

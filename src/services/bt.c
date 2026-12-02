@@ -19,9 +19,9 @@
  * And a third: devices left unused are disconnected (bt_idle.h, the
  * setting's minutes: bt_set_idle_timeout()): a gamepad nothing is pressed
  * or moved on (drivers/input_pad.c tells; one it has no node of is left
- * alone: its use is not seen), headphones no sound goes to
- * (the route tells). Looked at every IDLE_CHECK_MS while Bluetooth is on
- * and has an adapter, never while a device is being paired or connected;
+ * alone: its use is not seen). Headphones never (they would not come back
+ * by themselves: bt_idle.h). Looked at every IDLE_CHECK_MS while Bluetooth
+ * is on and has an adapter, never while a device is being paired or connected;
  * kept up to date with every change of the devices (one that comes back
  * by itself counts anew). Disconnected as the screen's Disconnect does: it
  * stays paired and trusted, comes back when it connects itself.
@@ -277,7 +277,6 @@ static void idle_check(bool decide)
 	char off[BT_IDLE_MAX][HAL_BT_ADDR_MAX + 1];
 	struct pad_use pads[INPUT_PADS];
 	int i, n, k, npads = 0, count;
-	uint64_t heard = 0;
 	struct ev e;
 
 	if (!bt.h || !bt.enabled || !bt.st.adapter || !bt.st.powered || !bt.idle_min) {
@@ -291,11 +290,7 @@ static void idle_check(bool decide)
 #ifdef CONFIG_INPUT_PAD
 	npads = input_pad_bt_use(pads, INPUT_PADS);
 #endif
-#ifdef CONFIG_AUDIO_ROUTE
-	if (bt.audio.present)
-		heard = route_headphones_heard();
-#endif
-	k = bt_idle_devs(devs, n, pads, npads, bt.audio.present ? bt.audio.addr : NULL, heard, in, BT_IDLE_MAX);
+	k = bt_idle_devs(devs, n, pads, npads, in, BT_IDLE_MAX);
 	if (look)	/* -v: what the look saw */
 		for (i = 0; i < npads + k; i++) {
 			const char *addr = i < npads ? pads[i].addr : in[i - npads].addr;

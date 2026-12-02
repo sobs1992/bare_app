@@ -55,10 +55,6 @@ typedef int (*route_opener)(const char *path, int *pcm_fd, int *ctrl_fd);
 /* Bluetooth headphones: bluealsa's PCM path, its rate and channels; path
  * NULL: none. The sound goes there from its next chunk */
 void route_set_headphones(route_opener open, const char *path, int rate, int channels);
-/* When sound last went to the headphones set (now_ms(): what the route
- * passed on to them, which comes while games or the interface play), 0
- * none since they were set; any thread */
-uint64_t route_headphones_heard(void);
 /* The volume (percent) of the sound to the headphones: the device has a
  * mixer, the headphones get it scaled (ctl_audio: the Bluetooth level) */
 void route_set_volume(int percent);
@@ -79,5 +75,3 @@ struct route_resampler {
 int route_resample(struct route_resampler *r, const int16_t *in, int n, int16_t *out, int max, int rate,
 		   int channels, float gain);
 float route_gain(int percent);
-/* ...and when sound last went to the headphones, as route_headphones_heard() says */
-void route_test_heard(uint64_t ms);
